@@ -3,11 +3,12 @@ package nodes
 import (
 	"bytes"
 	"fmt"
-	"github.com/psilva261/mycel/logger"
-	"github.com/psilva261/mycel/style"
-	"golang.org/x/net/html"
 	"image"
 	"strings"
+
+	log "github.com/psilva261/mycel/logger"
+	"github.com/psilva261/mycel/style"
+	"golang.org/x/net/html"
 )
 
 type Node struct {
@@ -96,13 +97,14 @@ func (n Node) Data() string {
 
 func (n *Node) Parent() (p style.DomTree, ok bool) {
 	ok = n.parent != nil && n.Data() != "html" && n.Data() != "body"
-	if n.parent == nil && n.Data() != "html" && n.Data() != "body" {
-		log.Errorf("n.Data() = %v but n.parent=nil", n.parent)
-	}
 	if ok {
 		p = n.parent
 	}
 	return
+}
+
+func (n *Node) ParentNode() *Node {
+	return n.parent
 }
 
 func (n *Node) Style() style.Map {
@@ -165,6 +167,19 @@ func (n *Node) Attr(k string) string {
 		}
 	}
 	return ""
+}
+
+func (n *Node) SetAttr(k, v string) {
+	for i, a := range n.DomSubtree.Attr {
+		if a.Key == k {
+			n.DomSubtree.Attr[i].Val = v
+			return
+		}
+	}
+	n.DomSubtree.Attr = append(n.DomSubtree.Attr, html.Attribute{
+		Key: k,
+		Val: v,
+	})
 }
 
 func (n *Node) HasAttr(k string) bool {
@@ -351,7 +366,6 @@ func (n *Node) Serialized() (string, error) {
 	return b.String(), err
 }
 
-// SetText by replacing child nodes with a TextNode containing t.
 func (n *Node) SetText(t string) {
 	d := n.DomSubtree
 
@@ -367,7 +381,7 @@ func (n *Node) SetText(t string) {
 		d.FirstChild = c
 
 		n.Children = []*Node{
-			&Node{
+			{
 				DomSubtree: c,
 				Wrappable:  true,
 				parent:     n,
@@ -375,10 +389,46 @@ func (n *Node) SetText(t string) {
 		}
 	}
 
-	n.Children[0].Text = t
 	n.Children[0].DomSubtree.Data = t
+	n.Children[0].Text = t
+}
 
-	return
+func (n *Node) AppendChild(c *Node) {
+	if c.parent != nil {
+		c.parent.RemoveChild(c)
+	}
+	n.DomSubtree.AppendChild(c.DomSubtree)
+	n.Children = append(n.Children, c)
+	c.parent = n
+}
+
+func (n *Node) RemoveChild(c *Node) {
+	n.DomSubtree.RemoveChild(c.DomSubtree)
+	for i, cc := range n.Children {
+		if cc == c {
+			n.Children = append(n.Children[:i], n.Children[i+1:]...)
+			break
+		}
+	}
+	c.parent = nil
+}
+
+func (n *Node) SetInnerHTML(h string) error {
+	nodes, err := html.ParseFragment(strings.NewReader(h), n.DomSubtree)
+	if err != nil {
+		return err
+	}
+
+	for n.DomSubtree.FirstChild != nil {
+		n.DomSubtree.RemoveChild(n.DomSubtree.FirstChild)
+	}
+	n.Children = make([]*Node, 0, len(nodes))
+
+	for _, doc := range nodes {
+		c := NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), n)
+		n.AppendChild(c)
+	}
+	return nil
 }
 
 func (n *Node) Traverse(f func(r int, c *Node)) {
@@ -414,7 +464,72 @@ func (n *Node) PrintTree() {
 		} else if n.Type() == html.TextNode {
 			fmt.Printf("\"%v\"\n", strings.TrimSpace(n.Data()))
 		} else {
-			fmt.Printf("%v\n", n.Data())
+			fmt.Printf("<%p type=%v>\n", n, n.Type())
 		}
 	})
+}
+
+func (n *Node) Clone(deep bool) *Node {
+	d := n.DomSubtree
+	cd := &html.Node{
+		Type:     d.Type,
+		DataAtom: d.DataAtom,
+		Data:     d.Data,
+		Attr:     make([]html.Attribute, len(d.Attr)),
+	}
+	copy(cd.Attr, d.Attr)
+
+	cn := &Node{
+		DomSubtree: cd,
+		Text:       n.Text,
+		Wrappable:  n.Wrappable,
+		Map:        n.Map,
+	}
+
+	if deep {
+		cn.Children = make([]*Node, 0, len(n.Children))
+		for _, c := range n.Children {
+			cc := c.Clone(true)
+			cn.AppendChild(cc)
+		}
+	}
+	return cn
+}
+
+func (n *Node) FirstChild() *Node {
+	if len(n.Children) > 0 {
+		return n.Children[0]
+	}
+	return nil
+}
+
+func (n *Node) LastChild() *Node {
+	if len(n.Children) > 0 {
+		return n.Children[len(n.Children)-1]
+	}
+	return nil
+}
+
+func (n *Node) NextSibling() *Node {
+	if n.parent == nil {
+		return nil
+	}
+	for i, c := range n.parent.Children {
+		if c == n && i+1 < len(n.parent.Children) {
+			return n.parent.Children[i+1]
+		}
+	}
+	return nil
+}
+
+func (n *Node) PrevSibling() *Node {
+	if n.parent == nil {
+		return nil
+	}
+	for i, c := range n.parent.Children {
+		if c == n && i > 0 {
+			return n.parent.Children[i-1]
+		}
+	}
+	return nil
 }
