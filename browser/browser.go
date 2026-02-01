@@ -83,7 +83,7 @@ type Label struct {
 	n *nodes.Node
 }
 
-func NewLabel(t string, n *nodes.Node) *Label {
+var NewLabelFunc = func(t string, n *nodes.Node) duit.UI {
 	return &Label{
 		Label: &duitx.Label{
 			Text: t + " ",
@@ -91,6 +91,10 @@ func NewLabel(t string, n *nodes.Node) *Label {
 		},
 		n: n,
 	}
+}
+
+func NewLabel(t string, n *nodes.Node) duit.UI {
+	return NewLabelFunc(t, n)
 }
 
 func NewText(b *Browser, content []string, n *nodes.Node) (el []*Element) {

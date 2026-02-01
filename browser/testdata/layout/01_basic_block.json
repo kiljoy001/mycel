@@ -1,0 +1,10 @@
+[
+  {
+    "name": "basic_width",
+    "html": "<html><body><div id='d1'>Content</div></body></html>",
+    "css": "#d1 { width: 100px; }",
+    "expected": {
+      "d1": { "width": 100 }
+    }
+  }
+]

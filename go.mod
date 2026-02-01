@@ -31,5 +31,6 @@ require (
 	github.com/Plan9-Archive/libauth v0.0.0-20180917063427-d1ca9e94969d // indirect
 	github.com/emersion/go-sasl v0.0.0-20200509203442-7bfe0ed36a21 // indirect
 	github.com/fhs/mux9p v0.3.1 // indirect
+	github.com/kjk/flex v0.0.0-20171203210503-ed34d6b6a425 // indirect
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 )
