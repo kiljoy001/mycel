@@ -24,8 +24,10 @@ type TestCase struct {
 }
 
 type ExpectedDim struct {
-	Width  int `json:"width"`
-	Height int `json:"height"`
+	Width  int  `json:"width"`
+	Height int  `json:"height"`
+	X      *int `json:"x,omitempty"`
+	Y      *int `json:"y,omitempty"`
 }
 
 func TestLayoutCompliance(t *testing.T) {
@@ -77,6 +79,8 @@ func runComplianceTest(t *testing.T, tc TestCase) {
 
 		w := int(fn.LayoutGetWidth())
 		h := int(fn.LayoutGetHeight())
+		x := int(fn.LayoutGetLeft())
+		y := int(fn.LayoutGetTop())
 
 		if w != expected.Width {
 			t.Errorf("#%s Width: got %d, want %d", id, w, expected.Width)
@@ -84,6 +88,14 @@ func runComplianceTest(t *testing.T, tc TestCase) {
 
 		if expected.Height > 0 && h != expected.Height {
 			t.Errorf("#%s Height: got %d, want %d", id, h, expected.Height)
+		}
+		
+		if expected.X != nil && x != *expected.X {
+			t.Errorf("#%s X: got %d, want %d", id, x, *expected.X)
+		}
+		
+		if expected.Y != nil && y != *expected.Y {
+			t.Errorf("#%s Y: got %d, want %d", id, y, *expected.Y)
 		}
 	}
 }
