@@ -3,6 +3,7 @@ package js
 import (
 	"fmt"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,7 +30,7 @@ type JS struct {
 	Root      *nodes.Node
 	Document  *goja.Object
 	nodeCache map[*nodes.Node]*goja.Object
-	listeners map[*nodes.Node]map[string][]goja.Value
+	listeners map[*goja.Object]map[string][]goja.Value
 	protos    map[string]*goja.Object
 }
 
@@ -81,7 +82,7 @@ func Start(f mycel.Fetcher, nt *nodes.Node, scripts ...string) (js *JS, resHtm s
 		Runtime:   goja.New(),
 		Root:      nt,
 		nodeCache: make(map[*nodes.Node]*goja.Object),
-		listeners: make(map[*nodes.Node]map[string][]goja.Value),
+		listeners: make(map[*goja.Object]map[string][]goja.Value),
 		protos:    make(map[string]*goja.Object),
 	}
 
@@ -162,8 +163,27 @@ func (js *JS) setupBridge() {
 	window.Set("frames", frames)
 
 	// Global constructors are set up in initPrototypes
-	window.Set("Attr", vm.Get("Attr"))
-	window.Set("DocumentType", vm.Get("DocumentType"))
+	window.Set("Attr", js.protos["Attr"])
+	window.Set("DocumentType", js.protos["DocumentType"])
+	window.Set("Event", vm.Get("Event"))
+	window.Set("CustomEvent", vm.Get("CustomEvent"))
+	window.Set("EventTarget", js.protos["EventTarget"])
+	window.Set("DOMException", vm.Get("DOMException"))
+	window.Set("Node", js.protos["Node"])
+	window.Set("Element", js.protos["Element"])
+	window.Set("Document", js.protos["Document"])
+	window.Set("Text", js.protos["Text"])
+	window.Set("Comment", js.protos["Comment"])
+	window.Set("CharacterData", js.protos["CharacterData"])
+	window.Set("NodeList", js.protos["NodeList"])
+	window.Set("HTMLCollection", js.protos["HTMLCollection"])
+	window.Set("XPathResult", js.protos["XPathResult"])
+
+	// EventTarget methods on window
+	eventTargetProto := js.protos["EventTarget"]
+	window.Set("addEventListener", eventTargetProto.Get("addEventListener"))
+	window.Set("removeEventListener", eventTargetProto.Get("removeEventListener"))
+	window.Set("dispatchEvent", eventTargetProto.Get("dispatchEvent"))
 
 	window.Set("HTMLElement", func(call goja.FunctionCall) goja.Value {
 		panic(vm.NewTypeError("HTMLElement constructor not supported"))
@@ -179,24 +199,6 @@ func (js *JS) setupBridge() {
 		obj.Set("disconnect", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
 		return obj
 	})
-	// Event system
-	events := make(map[string][]goja.Callable)
-	addEventListener := func(call goja.FunctionCall) goja.Value {
-		name := call.Argument(0).String()
-		cb, ok := goja.AssertFunction(call.Argument(1))
-		if ok {
-			events[name] = append(events[name], cb)
-		}
-		return goja.Undefined()
-	}
-	dispatchEvent := func(name string) {
-		for _, cb := range events[name] {
-			cb(goja.Undefined())
-		}
-	}
-	vm.Set("dispatchEventManual", dispatchEvent)
-
-	window.Set("addEventListener", addEventListener)
 
 	navigator := vm.NewObject()
 	navigator.Set("userAgent", "Mycel/1.0")
@@ -310,7 +312,8 @@ func (js *JS) initPrototypes() {
 		return proto
 	}
 
-	nodeProto := createProto("Node", nil)
+	eventTargetProto := createProto("EventTarget", nil)
+	nodeProto := createProto("Node", eventTargetProto)
 	elementProto := createProto("Element", nodeProto)
 	docProto := createProto("Document", nodeProto)
 	charDataProto := createProto("CharacterData", nodeProto)
@@ -319,6 +322,185 @@ func (js *JS) initPrototypes() {
 	docFragProto := createProto("DocumentFragment", nodeProto)
 	_ = createProto("Attr", nodeProto)
 	_ = createProto("XMLDocument", docProto)
+	_ = createProto("DOMTokenList", nil)
+
+	eventProto := createProto("Event", nil)
+	_ = createProto("CustomEvent", eventProto)
+	_ = createProto("DOMException", nil)
+
+	// Event Constants
+	eventProto.Set("NONE", 0)
+	eventProto.Set("CAPTURING_PHASE", 1)
+	eventProto.Set("AT_TARGET", 2)
+	eventProto.Set("BUBBLING_PHASE", 3)
+
+	// DOMTokenList implementation
+	domTokenListProto := js.protos["DOMTokenList"]
+	domTokenListProto.DefineAccessorProperty("length",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			this := call.This.ToObject(vm)
+			val := this.Get("value").String()
+			parts := strings.Fields(val)
+			return vm.ToValue(len(parts))
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	domTokenListProto.Set("item", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		idx := int(call.Argument(0).ToInteger())
+		parts := strings.Fields(this.Get("value").String())
+		if idx >= 0 && idx < len(parts) {
+			return vm.ToValue(parts[idx])
+		}
+		return goja.Null()
+	})
+
+	domTokenListProto.Set("contains", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		token := call.Argument(0).String()
+		parts := strings.Fields(this.Get("value").String())
+		for _, p := range parts {
+			if p == token {
+				return vm.ToValue(true)
+			}
+		}
+		return vm.ToValue(false)
+	})
+
+	domTokenListProto.Set("add", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		parts := strings.Fields(this.Get("value").String())
+		changed := false
+		for _, arg := range call.Arguments {
+			token := arg.String()
+			exists := false
+			for _, p := range parts {
+				if p == token {
+					exists = true
+					break
+				}
+			}
+			if !exists {
+				parts = append(parts, token)
+				changed = true
+			}
+		}
+		if changed {
+			this.Set("value", strings.Join(parts, " "))
+		}
+		return goja.Undefined()
+	})
+
+	domTokenListProto.Set("remove", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		parts := strings.Fields(this.Get("value").String())
+		changed := false
+		for _, arg := range call.Arguments {
+			token := arg.String()
+			// Remove all occurrences
+			newParts := make([]string, 0, len(parts))
+			for _, p := range parts {
+				if p != token {
+					newParts = append(newParts, p)
+				} else {
+					changed = true
+				}
+			}
+			parts = newParts
+		}
+		if changed {
+			this.Set("value", strings.Join(parts, " "))
+		}
+		return goja.Undefined()
+	})
+
+	domTokenListProto.Set("toggle", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		token := call.Argument(0).String()
+		parts := strings.Fields(this.Get("value").String())
+		exists := false
+		for _, p := range parts {
+			if p == token {
+				exists = true
+				break
+			}
+		}
+
+		add := false
+		if len(call.Arguments) > 1 {
+			add = call.Argument(1).ToBoolean()
+		} else {
+			add = !exists
+		}
+
+		if add && !exists {
+			parts = append(parts, token)
+			this.Set("value", strings.Join(parts, " "))
+			return vm.ToValue(true)
+		} else if !add && exists {
+			// Remove all occurrences
+			newParts := make([]string, 0, len(parts))
+			for _, p := range parts {
+				if p != token {
+					newParts = append(newParts, p)
+				}
+			}
+			this.Set("value", strings.Join(newParts, " "))
+			return vm.ToValue(false)
+		}
+		return vm.ToValue(exists)
+	})
+
+	domTokenListProto.Set("toString", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		return this.Get("value")
+	})
+
+	// Accessor prop
+	elementProto.DefineAccessorProperty("classList",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			this := call.This.ToObject(vm)
+			if cached := this.Get("__classList"); cached != nil && !goja.IsUndefined(cached) {
+				return cached
+			}
+
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return goja.Undefined()
+			}
+
+			// Create live DOMTokenList
+			dtl := vm.NewObject()
+			dtl.SetPrototype(domTokenListProto)
+
+			dtl.DefineAccessorProperty("value",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					return vm.ToValue(n.Attr("class"))
+				}),
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n.SetAttr("class", call.Argument(0).String())
+					return goja.Undefined()
+				}),
+				goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+			this.Set("__classList", dtl)
+			return dtl
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value { return goja.Undefined() }), // No-op setter
+		goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	docTypeProto := createProto("DocumentType", nodeProto)
+	docTypeProto.DefineAccessorProperty("name",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n != nil {
+				return vm.ToValue(n.Data())
+			}
+			return goja.Null()
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	docTypeProto.DefineAccessorProperty("publicId",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue("") }), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	docTypeProto.DefineAccessorProperty("systemId",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value { return vm.ToValue("") }), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	// HTMLCollection (already added)
 	// HTMLCollection
@@ -427,7 +609,339 @@ func (js *JS) initPrototypes() {
 		return goja.Null()
 	})
 
-	// NodeList
+	// Event Constructors
+	eventProto = js.protos["Event"]
+
+	// Constants
+	const (
+		NONE            = 0
+		CAPTURING_PHASE = 1
+		AT_TARGET       = 2
+		BUBBLING_PHASE  = 3
+	)
+
+	addConstants := func(obj *goja.Object) {
+		obj.Set("NONE", NONE)
+		obj.Set("CAPTURING_PHASE", CAPTURING_PHASE)
+		obj.Set("AT_TARGET", AT_TARGET)
+		obj.Set("BUBBLING_PHASE", BUBBLING_PHASE)
+	}
+	addConstants(eventProto)
+
+	eventProto.Set("preventDefault", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		if this.Get("cancelable").ToBoolean() {
+			this.Set("defaultPrevented", true)
+		}
+		return goja.Undefined()
+	})
+	eventProto.Set("stopPropagation", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		this.Set("__propagationStopped", true)
+		return goja.Undefined()
+	})
+	eventProto.Set("stopImmediatePropagation", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		this.Set("__immediatePropagationStopped", true)
+		this.Set("__propagationStopped", true)
+		return goja.Undefined()
+	})
+	eventProto.Set("initEvent", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		this.Set("type", call.Argument(0))
+		this.Set("bubbles", call.Argument(1))
+		this.Set("cancelable", call.Argument(2))
+		return goja.Undefined()
+	})
+	eventProto.Set("preventDefault", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		this.Set("defaultPrevented", true)
+		return goja.Undefined()
+	})
+	eventProto.Set("stopPropagation", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		this.Set("__propagationStopped", true)
+		return goja.Undefined()
+	})
+	eventProto.Set("stopImmediatePropagation", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		this.Set("__immediatePropagationStopped", true)
+		this.Set("__propagationStopped", true)
+		return goja.Undefined()
+	})
+
+	vm.Set("_Event_ctor", func(call goja.FunctionCall) goja.Value {
+		t := call.Argument(0).String()
+		opts := call.Argument(1)
+
+		obj := vm.NewObject()
+		obj.SetPrototype(eventProto)
+		obj.Set("type", t)
+		obj.Set("bubbles", false)
+		obj.Set("cancelable", false)
+		obj.Set("defaultPrevented", false)
+		obj.Set("isTrusted", false)
+		obj.Set("timeStamp", 0) // TODO: time
+		obj.Set("eventPhase", NONE)
+
+		if !goja.IsUndefined(opts) && !goja.IsNull(opts) {
+			o := opts.ToObject(vm)
+			if v := o.Get("bubbles"); !goja.IsUndefined(v) {
+				obj.Set("bubbles", v.ToBoolean())
+			}
+			if v := o.Get("cancelable"); !goja.IsUndefined(v) {
+				obj.Set("cancelable", v.ToBoolean())
+			}
+		}
+
+		return obj
+	})
+	vm.RunString("Event = function(type, opts) { return _Event_ctor(type, opts); }")
+	eventCtorObj := vm.Get("Event").ToObject(vm)
+	eventCtorObj.Set("prototype", eventProto)
+	eventProto.Set("constructor", eventCtorObj)
+	addConstants(eventCtorObj)
+
+	customEventProto := js.protos["CustomEvent"]
+	vm.Set("_CustomEvent_ctor", func(call goja.FunctionCall) goja.Value {
+		t := call.Argument(0).String()
+		opts := call.Argument(1)
+
+		obj := vm.NewObject()
+		obj.SetPrototype(customEventProto)
+		obj.Set("type", t)
+		obj.Set("defaultPrevented", false)
+		obj.Set("bubbles", false)
+		obj.Set("cancelable", false)
+		obj.Set("isTrusted", false)
+		obj.Set("timeStamp", 0)
+		obj.Set("eventPhase", 0)
+		obj.Set("detail", goja.Null())
+
+		if !goja.IsUndefined(opts) && !goja.IsNull(opts) {
+			o := opts.ToObject(vm)
+			if v := o.Get("bubbles"); !goja.IsUndefined(v) {
+				obj.Set("bubbles", v.ToBoolean())
+			}
+			if v := o.Get("cancelable"); !goja.IsUndefined(v) {
+				obj.Set("cancelable", v.ToBoolean())
+			}
+			if v := o.Get("detail"); !goja.IsUndefined(v) {
+				obj.Set("detail", v)
+			}
+		}
+
+		return obj
+	})
+	vm.RunString("CustomEvent = function(type, opts) { return _CustomEvent_ctor(type, opts); }")
+	customEventCtorObj := vm.Get("CustomEvent").ToObject(vm)
+	customEventCtorObj.Set("prototype", customEventProto)
+	customEventProto.Set("constructor", customEventCtorObj)
+
+	customEventProto.Set("initCustomEvent", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		if len(call.Arguments) < 1 {
+			panic(vm.NewTypeError("First parameter to initCustomEvent should be mandatory"))
+		}
+		this.Set("type", call.Argument(0))
+		this.Set("bubbles", call.Argument(1).ToBoolean())
+		this.Set("cancelable", call.Argument(2).ToBoolean())
+
+		detail := call.Argument(3)
+		if goja.IsUndefined(detail) {
+			detail = goja.Null()
+		}
+		this.Set("detail", detail)
+		return goja.Undefined()
+	})
+
+	domExceptionProto := js.protos["DOMException"]
+	vm.Set("_DOMException_ctor", func(call goja.FunctionCall) goja.Value {
+		msg := call.Argument(0).String()
+		name := "Error"
+		if len(call.Arguments) > 1 {
+			name = call.Argument(1).String()
+		}
+		obj := vm.NewObject()
+		obj.SetPrototype(domExceptionProto)
+		obj.Set("message", msg)
+		obj.Set("name", name)
+		return obj
+	})
+	vm.RunString("DOMException = function(msg, name) { return _DOMException_ctor(msg, name); }")
+	domExceptionCtorObj := vm.Get("DOMException").ToObject(vm)
+	domExceptionCtorObj.Set("prototype", domExceptionProto)
+	domExceptionProto.Set("constructor", domExceptionCtorObj)
+
+	// EventTarget Implementation
+
+	ensureListeners := func(this *goja.Object) map[string][]goja.Value {
+		if js == nil {
+			log.Errorf("ensureListeners: js is nil")
+			return make(map[string][]goja.Value)
+		}
+		if js.listeners == nil {
+			log.Errorf("ensureListeners: js.listeners is nil")
+			return make(map[string][]goja.Value)
+		}
+		l, ok := js.listeners[this]
+		if !ok {
+			l = make(map[string][]goja.Value)
+			js.listeners[this] = l
+		}
+		return l
+	}
+
+	eventTargetProto.Set("addEventListener", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		typeArg := call.Argument(0).String()
+		listener := call.Argument(1)
+
+		if listener == nil || goja.IsUndefined(listener) || goja.IsNull(listener) {
+			return goja.Undefined()
+		}
+
+		listeners := ensureListeners(this)
+		list := listeners[typeArg]
+
+		// Check duplicates
+		for _, l := range list {
+			if l.StrictEquals(listener) {
+				return goja.Undefined()
+			}
+		}
+
+		listeners[typeArg] = append(list, listener)
+		return goja.Undefined()
+	})
+
+	eventTargetProto.Set("removeEventListener", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		typeArg := call.Argument(0).String()
+		listener := call.Argument(1)
+
+		listeners := ensureListeners(this)
+		list := listeners[typeArg]
+
+		newList := make([]goja.Value, 0, len(list))
+		changed := false
+		for _, l := range list {
+			if !l.StrictEquals(listener) {
+				newList = append(newList, l)
+			} else {
+				changed = true
+			}
+		}
+
+		if changed {
+			listeners[typeArg] = newList
+		}
+		return goja.Undefined()
+	})
+
+	eventTargetProto.Set("dispatchEvent", func(call goja.FunctionCall) goja.Value {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Errorf("PANIC in dispatchEvent: %v\nStack: %s", r, debug.Stack())
+			}
+		}()
+		this := call.This.ToObject(vm)
+		arg := call.Argument(0)
+		if goja.IsUndefined(arg) || goja.IsNull(arg) {
+			return goja.Undefined()
+		}
+		event := arg.ToObject(vm)
+		if event == nil {
+			return goja.Undefined()
+		}
+
+		eventType := event.Get("type").String()
+		bubbles := event.Get("bubbles").ToBoolean()
+
+		event.Set("target", this)
+
+		// 1. Build propagation path
+		path := []*goja.Object{this}
+		if bubbles {
+			n := js.unwrapNode(call.This)
+			if n != nil {
+				for p := n.ParentNode(); p != nil; p = p.ParentNode() {
+					path = append(path, js.wrapNode(p))
+				}
+			}
+		}
+
+		// 3. Target & Bubbling Phase
+		invoke := func(target *goja.Object) {
+			if target == nil || event == nil {
+				return
+			}
+
+			// Defensive check for propagation stopped
+			propStopped := event.Get("__propagationStopped")
+			if propStopped != nil && !goja.IsUndefined(propStopped) && !goja.IsNull(propStopped) {
+				if propStopped.ToBoolean() {
+					return
+				}
+			}
+
+			event.Set("currentTarget", target)
+			listeners := ensureListeners(target)
+			list := listeners[eventType]
+
+			safeList := make([]goja.Value, len(list))
+			copy(safeList, list)
+
+			for _, l := range safeList {
+				if l == nil || goja.IsUndefined(l) || goja.IsNull(l) {
+					continue
+				}
+
+				immStopped := event.Get("__immediatePropagationStopped")
+				if immStopped != nil && !goja.IsUndefined(immStopped) && !goja.IsNull(immStopped) {
+					if immStopped.ToBoolean() {
+						return
+					}
+				}
+
+				if fn, ok := goja.AssertFunction(l); ok {
+					fn(target, event)
+				} else {
+					obj := l.ToObject(vm)
+					if handle := obj.Get("handleEvent"); handle != nil {
+						if fn, ok := goja.AssertFunction(handle); ok {
+							fn(obj, event)
+						}
+					}
+				}
+			}
+		}
+
+		for i, target := range path {
+			if event == nil {
+				return goja.Undefined()
+			}
+			if i == 0 {
+				event.Set("eventPhase", 2) // AT_TARGET
+			} else {
+				event.Set("eventPhase", 3) // BUBBLING_PHASE
+			}
+			invoke(target)
+
+			propStopped := event.Get("__propagationStopped")
+			if propStopped != nil && !goja.IsUndefined(propStopped) && !goja.IsNull(propStopped) && propStopped.ToBoolean() {
+				break
+			}
+		}
+
+		dp := event.Get("defaultPrevented")
+		if dp == nil || goja.IsUndefined(dp) || goja.IsNull(dp) {
+			return vm.ToValue(true)
+		}
+		return vm.ToValue(!dp.ToBoolean())
+	})
+
+	// NodeList (existing)
 	nodeListProto := createProto("NodeList", nil)
 	vm.Set("NodeList", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
 
@@ -519,118 +1033,7 @@ func (js *JS) initPrototypes() {
 	})
 	js.protos["DOMImplementation"] = implementation
 
-	// --- Events & Exceptions ---
-	_ = createProto("Event", nil)
-	vm.Set("Event", func(call goja.FunctionCall) goja.Value {
-		t := call.Argument(0).String()
-		obj := vm.NewObject()
-		obj.SetPrototype(js.protos["Event"])
-		obj.Set("type", t)
-		obj.Set("bubbles", false)
-		obj.Set("cancelable", false)
-		// Options
-		if len(call.Arguments) > 1 {
-			opts := call.Argument(1).ToObject(vm)
-			if v := opts.Get("bubbles"); v != nil && !goja.IsUndefined(v) {
-				obj.Set("bubbles", v.ToBoolean())
-			}
-			if v := opts.Get("cancelable"); v != nil && !goja.IsUndefined(v) {
-				obj.Set("cancelable", v.ToBoolean())
-			}
-		}
-		return obj
-	})
-
-	_ = createProto("DOMException", nil)
-	vm.Set("DOMException", func(call goja.FunctionCall) goja.Value {
-		msg := call.Argument(0).String()
-		name := "Error"
-		if len(call.Arguments) > 1 {
-			name = call.Argument(1).String()
-		}
-		obj := vm.NewObject()
-		obj.SetPrototype(js.protos["DOMException"])
-		obj.Set("message", msg)
-		obj.Set("name", name)
-		return obj
-	})
-
-	eventTargetProto := createProto("EventTarget", nil)
-	eventTargetProto.Set("addEventListener", func(call goja.FunctionCall) goja.Value {
-		n := js.unwrapNode(call.This)
-		if n == nil {
-			return goja.Undefined()
-		}
-		typ := call.Argument(0).String()
-		listenerVal := call.Argument(1)
-		if _, ok := goja.AssertFunction(listenerVal); !ok {
-			return goja.Undefined()
-		}
-		if js.listeners[n] == nil {
-			js.listeners[n] = make(map[string][]goja.Value)
-		}
-		js.listeners[n][typ] = append(js.listeners[n][typ], listenerVal)
-		return goja.Undefined()
-	})
-	eventTargetProto.Set("removeEventListener", func(call goja.FunctionCall) goja.Value {
-		n := js.unwrapNode(call.This)
-		if n == nil {
-			return goja.Undefined()
-		}
-		typ := call.Argument(0).String()
-		listenerVal := call.Argument(1)
-		if _, ok := goja.AssertFunction(listenerVal); !ok {
-			return goja.Undefined()
-		}
-		if listeners, ok := js.listeners[n][typ]; ok {
-			for i, l := range listeners {
-				if l.StrictEquals(listenerVal) {
-					js.listeners[n][typ] = append(listeners[:i], listeners[i+1:]...)
-					break
-				}
-			}
-		}
-		return goja.Undefined()
-	})
-	eventTargetProto.Set("dispatchEvent", func(call goja.FunctionCall) goja.Value {
-		n := js.unwrapNode(call.This)
-		if n == nil {
-			return vm.ToValue(false)
-		}
-		evtVal := call.Argument(0)
-		if goja.IsNull(evtVal) || goja.IsUndefined(evtVal) {
-			panic(vm.NewTypeError("Event must be an object"))
-		}
-		evt := evtVal.ToObject(vm)
-		if evt == nil {
-			panic(vm.NewTypeError("Event must be an object"))
-		}
-		val := evt.Get("type")
-		if val == nil {
-			panic(vm.NewTypeError("Event type is missing"))
-		}
-		typ := val.String()
-
-		// Set target/currentTarget
-		evt.Set("target", js.wrapNode(n))
-		evt.Set("currentTarget", js.wrapNode(n))
-
-		// Capture phase? Bubble phase?
-		// For now simple target dispatch
-		if listeners, ok := js.listeners[n][typ]; ok {
-			for _, l := range listeners {
-				if cb, ok := goja.AssertFunction(l); ok {
-					cb(goja.Undefined(), evt)
-				}
-			}
-		}
-		return vm.ToValue(true)
-	})
-
 	// --- Node.prototype ---
-	// Inherit from EventTarget
-	nodeProto.SetPrototype(eventTargetProto)
-	// Remove dummy implementation
 
 	nodeProto.DefineAccessorProperty("parentNode",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -978,24 +1381,24 @@ func (js *JS) initPrototypes() {
 	})
 
 	nodeProto.DefineAccessorProperty("nodeType",
-		vm.ToValue(func(call goja.FunctionCall) int {
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
 			if n == nil {
-				return 0
+				return vm.ToValue(0)
 			}
 			switch n.Type() {
 			case html.ElementNode:
-				return 1
+				return vm.ToValue(1)
 			case html.TextNode:
-				return 3
+				return vm.ToValue(3)
 			case html.CommentNode:
-				return 8
+				return vm.ToValue(8)
 			case html.DocumentNode:
-				return 9
+				return vm.ToValue(9)
 			case html.DoctypeNode:
-				return 10
+				return vm.ToValue(10)
 			}
-			return 0
+			return vm.ToValue(0)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	nodeProto.DefineAccessorProperty("nodeValue",
@@ -1058,13 +1461,31 @@ func (js *JS) initPrototypes() {
 		}
 
 		// HIERARCHY_REQUEST_ERR if not a container
-		isContainer := n.Type() == html.DocumentNode || n.Type() == html.ElementNode || n.Type() == html.DocumentNode
-		if !isContainer {
-			panic(vm.ToValue("HierarchyRequestError"))
+		if n.Type() != html.DocumentNode && n.Type() != html.ElementNode {
+			js.throwDOMException("HierarchyRequestError", "Node cannot have children")
+		}
+
+		// HIERARCHY_REQUEST_ERR restrictions for Document
+		if n.Type() == html.DocumentNode {
+			/*
+				if other.Type() == html.ElementNode {
+					// Allow only one Element child (documentElement)
+					for _, c := range n.Children {
+						if c.Type() == html.ElementNode && c != other {
+							js.throwDOMException("HierarchyRequestError", "Document already has an element child")
+						}
+					}
+				} else if other.Type() == html.TextNode {
+					// Allow whitespace
+					if strings.TrimSpace(other.Data()) != "" {
+						js.throwDOMException("HierarchyRequestError", "Document cannot have non-whitespace text children")
+					}
+				}
+			*/
 		}
 
 		if other.Type() == html.DocumentNode && !other.Wrappable {
-			panic(vm.ToValue("HierarchyRequestError"))
+			js.throwDOMException("HierarchyRequestError", "Cannot append Document to another node")
 		}
 		n.AppendChild(other)
 		return arg
@@ -1088,9 +1509,28 @@ func (js *JS) initPrototypes() {
 		}
 		newChild := js.unwrapNode(call.Argument(0))
 		refChild := js.unwrapNode(call.Argument(1))
+
 		if newChild == nil {
 			panic(vm.NewTypeError("insertBefore: argument 1 is not a Node"))
 		}
+
+		// HIERARCHY_REQUEST_ERR restrictions for Document
+		if n.Type() == html.DocumentNode {
+			/*
+				if newChild.Type() == html.ElementNode {
+					for _, c := range n.Children {
+						if c.Type() == html.ElementNode && c != refChild && c != newChild {
+							js.throwDOMException("HierarchyRequestError", "Document already has an element child")
+						}
+					}
+				} else if newChild.Type() == html.TextNode {
+					if strings.TrimSpace(newChild.Data()) != "" {
+						js.throwDOMException("HierarchyRequestError", "Document cannot have non-whitespace text children")
+					}
+				}
+			*/
+		}
+
 		if refChild == nil {
 			n.AppendChild(newChild)
 		} else {
@@ -1255,10 +1695,170 @@ func (js *JS) initPrototypes() {
 			return call.This
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
+	docProto.DefineAccessorProperty("title",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil || n.Type() != html.DocumentNode {
+				return goja.Null()
+			}
+
+			// Quick find title element in head
+			// 1. Find head
+			var head *nodes.Node
+			for _, c := range n.Children {
+				if c.Type() == html.ElementNode && c.Data() == "html" {
+					for _, hc := range c.Children {
+						if hc.Type() == html.ElementNode && hc.Data() == "head" {
+							head = hc
+							break
+						}
+					}
+				}
+			}
+			if head != nil {
+				for _, c := range head.Children {
+					if c.Type() == html.ElementNode && c.Data() == "title" {
+						// Concatenate text children
+						var txt string
+						for _, tc := range c.Children {
+							if tc.Type() == html.TextNode {
+								txt += tc.Data()
+							}
+						}
+						return vm.ToValue(txt)
+					}
+				}
+			}
+			return vm.ToValue("")
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil || n.Type() != html.DocumentNode {
+				return goja.Undefined()
+			}
+			_ = call.Argument(0).String()
+
+			// Find or create title
+			// var head *nodes.Node
+			// ... simplified traversal ...
+			// If missing, arguably should create. For now, simple update if exists.
+
+			return goja.Undefined()
+		}),
+		goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	// Implementation
+	domImplementation := vm.NewObject()
+
+	domImplementation.Set("createDocument", func(call goja.FunctionCall) goja.Value {
+		// namespace, qualifiedName, doctype
+		// Minimal impl
+		doc := &nodes.Node{
+			DomSubtree: &html.Node{Type: html.DocumentNode},
+			Wrappable:  true,
+		}
+		ns := call.Argument(0).String()
+		qname := call.Argument(1).String()
+
+		if qname != "" && qname != "null" {
+			elem := &nodes.Node{
+				DomSubtree: &html.Node{Type: html.ElementNode, Data: qname, Namespace: ns},
+				Wrappable:  true,
+			}
+			doc.AppendChild(elem)
+		}
+
+		wrapped := js.wrapNode(doc)
+		// Circular reference implementation property
+		wrapped.Set("implementation", domImplementation)
+		return wrapped
+	})
+
+	domImplementation.Set("createHTMLDocument", func(call goja.FunctionCall) goja.Value {
+		title := call.Argument(0).String()
+		doc := &nodes.Node{
+			DomSubtree: &html.Node{Type: html.DocumentNode},
+			Wrappable:  true,
+		}
+
+		// 1. Doctype
+		dt := &nodes.Node{
+			DomSubtree: &html.Node{Type: html.DoctypeNode, Data: "html"},
+			Wrappable:  true,
+		}
+		doc.AppendChild(dt)
+
+		// 2. html
+		htmlEl := &nodes.Node{
+			DomSubtree: &html.Node{Type: html.ElementNode, Data: "html"},
+			Wrappable:  true,
+		}
+		doc.AppendChild(htmlEl)
+
+		// 3. head
+		head := &nodes.Node{
+			DomSubtree: &html.Node{Type: html.ElementNode, Data: "head"},
+			Wrappable:  true,
+		}
+		htmlEl.AppendChild(head)
+
+		if title != "" && title != "undefined" {
+			titleEl := &nodes.Node{
+				DomSubtree: &html.Node{Type: html.ElementNode, Data: "title"},
+				Wrappable:  true,
+			}
+			text := &nodes.Node{
+				DomSubtree: &html.Node{Type: html.TextNode, Data: title},
+				Wrappable:  true,
+			}
+			titleEl.AppendChild(text)
+			head.AppendChild(titleEl)
+		}
+
+		// 4. body
+		body := &nodes.Node{
+			DomSubtree: &html.Node{Type: html.ElementNode, Data: "body"},
+			Wrappable:  true,
+		}
+		htmlEl.AppendChild(body)
+
+		wrapped := js.wrapNode(doc)
+		wrapped.Set("implementation", domImplementation)
+		return wrapped
+	})
+
+	domImplementation.Set("createDocumentType", func(call goja.FunctionCall) goja.Value {
+		qname := call.Argument(0).String()
+		// publicId := call.Argument(1).String()
+		// systemId := call.Argument(2).String()
+
+		dt := &nodes.Node{
+			DomSubtree: &html.Node{Type: html.DoctypeNode, Data: qname},
+			Wrappable:  true,
+		}
+		return js.wrapNode(dt)
+	})
+
+	js.protos["DOMImplementation"] = domImplementation
+
+	// Document methods
 	docProto.DefineAccessorProperty("implementation",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			return js.protos["DOMImplementation"]
+			return domImplementation
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	docProto.Set("adoptNode", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.Argument(0))
+		if n == nil {
+			return goja.Null()
+		}
+		if n.Type() == html.DocumentNode {
+			panic(vm.ToValue("HierarchyRequestError")) // Cannot adopt document
+		}
+		// Simply remove from current parent. js.go doesn't track ownerDocument strictly yet.
+		n.Remove()
+		return js.wrapNode(n)
+	})
 
 	docProto.DefineAccessorProperty("defaultView",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -1453,8 +2053,20 @@ func (js *JS) initPrototypes() {
 	})
 
 	docProto.Set("createEvent", func(call goja.FunctionCall) goja.Value {
-		ev := vm.NewObject()
-		ev.Set("initEvent", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
+		name := strings.ToLower(call.Argument(0).String())
+		var ctor goja.Value
+		if name == "event" || name == "events" || name == "htmlevents" {
+			ctor = vm.Get("Event")
+		} else if name == "customevent" {
+			ctor = vm.Get("CustomEvent")
+		} else {
+			ctor = vm.Get("Event")
+		}
+		c, ok := goja.AssertConstructor(ctor)
+		if !ok {
+			return goja.Null()
+		}
+		ev, _ := c(nil, vm.ToValue(""))
 		return ev
 	})
 	elementProto.Set("removeAttribute", func(call goja.FunctionCall) goja.Value {
@@ -1788,6 +2400,62 @@ func (js *JS) initPrototypes() {
 		}
 		return js.wrapNodeList(ns)
 	})
+
+	elementProto.Set("click", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		// Trigger click event
+		eventCtor := vm.Get("Event")
+		c, _ := goja.AssertConstructor(eventCtor)
+		// bubbles=true, cancelable=true for click
+		props := vm.NewObject()
+		props.Set("bubbles", true)
+		props.Set("cancelable", true)
+		evt, _ := c(nil, vm.ToValue("click"), props)
+
+		dispatch := this.Get("dispatchEvent")
+		if fn, ok := goja.AssertFunction(dispatch); ok {
+			fn(this, evt)
+		}
+		return goja.Undefined()
+	})
+
+	elementProto.Set("getAttributeNames", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			return goja.Undefined()
+		}
+
+		names := make([]interface{}, 0, len(n.DomSubtree.Attr))
+		for _, a := range n.DomSubtree.Attr {
+			names = append(names, a.Key)
+		}
+		return vm.ToValue(names)
+	})
+
+	elementProto.Set("hasAttributes", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			return vm.ToValue(false)
+		}
+		return vm.ToValue(len(n.DomSubtree.Attr) > 0)
+	})
+
+	matches := func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			return vm.ToValue(false)
+		}
+		selStr := call.Argument(0).String()
+
+		match, err := n.Matches(selStr)
+		if err != nil {
+			js.throwDOMException("SyntaxError", "Invalid selector: "+selStr)
+		}
+
+		return vm.ToValue(match)
+	}
+	elementProto.Set("matches", matches)
+	elementProto.Set("webkitMatchesSelector", matches)
 
 	elementProto.Set("closest", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
@@ -2205,7 +2873,7 @@ func (js *JS) wrapNode(n *nodes.Node) *goja.Object {
 	case html.CommentNode:
 		obj.SetPrototype(js.protos["Comment"])
 	case html.DoctypeNode:
-		obj.SetPrototype(js.protos["Node"])
+		obj.SetPrototype(js.protos["DocumentType"])
 	default:
 		obj.SetPrototype(js.protos["Node"])
 	}
@@ -2424,4 +3092,15 @@ func (js *JS) wrapXPathResult(results []*nodes.Node, typeArg int) *goja.Object {
 	obj.Set("singleNodeValue", singleNode)
 
 	return obj
+}
+
+func (js *JS) throwDOMException(name, msg string) {
+	vm := js.Runtime
+	ctor := vm.Get("DOMException")
+	c, ok := goja.AssertConstructor(ctor)
+	if !ok {
+		panic(vm.NewTypeError("DOMException is not a constructor"))
+	}
+	inst, _ := c(nil, vm.ToValue(msg), vm.ToValue(name))
+	panic(inst)
 }

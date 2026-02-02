@@ -1,0 +1,162 @@
+package browser
+
+import (
+	"image"
+
+	"9fans.net/go/draw"
+	"github.com/kjk/flex"
+	"github.com/mjl-/duit"
+	"github.com/psilva261/mycel/nodes"
+)
+
+type FlexBox struct {
+	Browser *Browser
+	Root    *nodes.Node
+	Flex    *flex.Node
+	UI      duit.UI
+}
+
+var _ duit.UI = &FlexBox{}
+
+func NewFlexBox(b *Browser, root *nodes.Node) *FlexBox {
+	fb := &FlexBox{
+		Browser: b,
+		Root:    root,
+	}
+	// 1. Create Flex Tree
+	fb.Flex = Flexify(root)
+	
+	// 2. Create Duit Tree (mapped to Flex Tree)
+	fb.UI = fb.flexToUI(fb.Flex)
+	
+	return fb
+}
+
+func (fb *FlexBox) Layout(dui *duit.DUI, self *duit.Kid, sizeAvail image.Point, force bool) {
+	// 1. Calculate Layout
+	// Flexbox needs explicit width/height or it calculates based on children.
+	// We pass the available size as constraints.
+	w := float32(sizeAvail.X)
+	h := float32(sizeAvail.Y)
+	
+	// If sizeAvail is infinite (e.g. inside a scroll with no limits), we might need logic.
+	// But usually Scroll passes viewport size? No, Scroll passes infinite Y.
+	// Flexbox needs a width at least.
+	
+	if w > 20000 { w = 1280 } // Fallback
+	if h > 20000 { h = float32(flex.Undefined) } // Let height be determined by content
+
+	flex.CalculateLayout(fb.Flex, w, h, flex.DirectionLTR)
+	
+	// 2. Propagate Layout to Children (via the Place)
+	fb.UI.Layout(dui, self, sizeAvail, force)
+	
+	// 3. Set our own size based on flex root
+	self.R = image.Rect(0, 0, int(fb.Flex.LayoutGetWidth()), int(fb.Flex.LayoutGetHeight()))
+}
+
+func (fb *FlexBox) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig image.Point, m draw.Mouse, force bool) {
+	fb.UI.Draw(dui, self, img, orig, m, force)
+}
+
+func (fb *FlexBox) Mouse(dui *duit.DUI, self *duit.Kid, m draw.Mouse, origM draw.Mouse, orig image.Point) (r duit.Result) {
+	return fb.UI.Mouse(dui, self, m, origM, orig)
+}
+
+func (fb *FlexBox) Key(dui *duit.DUI, self *duit.Kid, k rune, m draw.Mouse, orig image.Point) (r duit.Result) {
+	return fb.UI.Key(dui, self, k, m, orig)
+}
+
+func (fb *FlexBox) FirstFocus(dui *duit.DUI, self *duit.Kid) *image.Point {
+	return fb.UI.FirstFocus(dui, self)
+}
+
+func (fb *FlexBox) Focus(dui *duit.DUI, self *duit.Kid, o duit.UI) *image.Point {
+	return fb.UI.Focus(dui, self, o)
+}
+
+func (fb *FlexBox) Mark(self *duit.Kid, o duit.UI, forLayout bool) (marked bool) {
+	return fb.UI.Mark(self, o, forLayout)
+}
+
+func (fb *FlexBox) Print(self *duit.Kid, indent int) {
+	duit.PrintUI("FlexBox", self, indent)
+	// fb.UI.Print(self, indent+1)
+}
+
+func (fb *FlexBox) flexToUI(fn *flex.Node) duit.UI {
+	n, ok := fn.Context.(*nodes.Node)
+	if !ok {
+		// Should not happen if created via Flexify
+		return &duit.Label{Text: "Error: No Context"}
+	}
+
+	// Leaf Nodes (Text, Image, Input...)
+	// We use the existing logic (NodeToBox) but we need to ensure it doesn't recurse
+	// if we want Flex to handle children.
+	// However, NodeToBox DOES recurse. 
+	// For now, we manually handle containers.
+	
+	if len(fn.Children) > 0 {
+		// It's a container. Use duit.Place.
+		kids := make([]duit.UI, len(fn.Children))
+		for i, childFn := range fn.Children {
+			kids[i] = fb.flexToUI(childFn)
+		}
+		
+		pl := &duit.Place{
+			Kids: duit.NewKids(kids...),
+		}
+		
+		// Map background color if any
+		if bg, err := n.BoxBackground(); err == nil && bg != nil {
+			pl.Background = bg
+		}
+
+		// The Layout function for the Place.
+		// It maps the flex calculated positions to the duit kids.
+		pl.Place = func(self *duit.Kid, sizeAvail image.Point) {
+			for i, kid := range pl.Kids {
+				childFn := fn.Children[i]
+				
+				x := int(childFn.LayoutGetLeft())
+				y := int(childFn.LayoutGetTop())
+				w := int(childFn.LayoutGetWidth())
+				h := int(childFn.LayoutGetHeight())
+				
+				// Layout the child with its fixed size
+				kid.UI.Layout(dui, kid, image.Pt(w, h), true)
+				
+				// Position it
+				// Note: duit.Place coordinates are relative to the Place's origin.
+				kid.R = image.Rect(x, y, x+w, y+h)
+			}
+		}
+		
+		// Wrap in Element manually to avoid double-boxing
+		el := &Element{
+			b:  fb.Browser,
+			UI: pl,
+			n:  n,
+		}
+		n.Rectangular = el
+		return el
+	}
+
+	// It's a leaf (or empty container).
+	// We delegate to a simplified NodeToBox logic.
+	// If it's text, NewLabel.
+	// If it's img, NewImage.
+	
+	// We can try calling NodeToBox. Since it has no children (len=0), 
+	// InnerNodesToBox (if called) will return nil or empty.
+	// Warning: NodeToBox checks n.Children via CBItems.
+	// flex.Node children match n.Children usually.
+	
+	ui := NodeToBox(0, fb.Browser, n)
+	if ui == nil {
+		// Empty div or invisible
+		return &duit.Label{}
+	}
+	return ui
+}

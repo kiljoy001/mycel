@@ -580,13 +580,13 @@ func maximum(a, b int) int {
 }
 
 func debugLayout(d *duit.DUI, self *duit.Kid) {
-	if d.DebugLayout > 0 {
+	if d != nil && d.DebugLayout > 0 {
 		log.Printf("duit: Layout %T %s layout=%d draw=%d\n", self.UI, self.R, self.Layout, self.Draw)
 	}
 }
 
 func debugDraw(d *duit.DUI, self *duit.Kid) {
-	if d.DebugDraw > 0 {
+	if d != nil && d.DebugDraw > 0 {
 		log.Printf("duit: Draw %T %s layout=%d draw=%d\n", self.UI, self.R, self.Layout, self.Draw)
 	}
 }

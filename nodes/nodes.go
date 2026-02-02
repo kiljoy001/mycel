@@ -197,6 +197,19 @@ func (n *Node) SetAttr(k, v string) {
 	})
 }
 
+func (n *Node) SetAttribute(k, v string) {
+	n.SetAttr(k, v)
+}
+
+func (n *Node) RemoveAttribute(k string) {
+	for i, a := range n.DomSubtree.Attr {
+		if a.Key == k {
+			n.DomSubtree.Attr = append(n.DomSubtree.Attr[:i], n.DomSubtree.Attr[i+1:]...)
+			return
+		}
+	}
+}
+
 func (n *Node) HasAttr(k string) bool {
 	for _, a := range n.DomSubtree.Attr {
 		if a.Key == k {
@@ -204,6 +217,10 @@ func (n *Node) HasAttr(k string) bool {
 		}
 	}
 	return false
+}
+
+func (n *Node) HasAttribute(k string) bool {
+	return n.HasAttr(k)
 }
 
 // https://developer.mozilla.org/en-US/docs/Web/CSS/Containing_block#identifying_the_containing_block
@@ -428,6 +445,9 @@ func (n *Node) AppendChild(c *Node) {
 }
 
 func (n *Node) RemoveChild(c *Node) {
+	if c.DomSubtree.Parent != n.DomSubtree {
+		return
+	}
 	n.DomSubtree.RemoveChild(c.DomSubtree)
 	for i, cc := range n.Children {
 		if cc == c {
@@ -444,6 +464,9 @@ func (n *Node) SetInnerHTML(h string) error {
 		return err
 	}
 
+	for _, cc := range n.Children {
+		cc.parent = nil
+	}
 	for n.DomSubtree.FirstChild != nil {
 		n.DomSubtree.RemoveChild(n.DomSubtree.FirstChild)
 	}
@@ -577,4 +600,49 @@ func (n *Node) PrevSibling() *Node {
 		}
 	}
 	return nil
+}
+
+func (n *Node) NodeName() string {
+	if n.DomSubtree == nil {
+		return ""
+	}
+	switch n.Type() {
+	case html.ElementNode:
+		return strings.ToUpper(n.Data())
+	case html.TextNode:
+		return "#text"
+	case html.CommentNode:
+		return "#comment"
+	case html.DocumentNode:
+		return "#document"
+	}
+	return n.Data()
+}
+
+func (n *Node) TextContent() string {
+	if n.Type() == html.TextNode || n.Type() == html.CommentNode {
+		return n.Data()
+	}
+	var sb strings.Builder
+	n.collectText(&sb)
+	return sb.String()
+}
+
+func (n *Node) collectText(sb *strings.Builder) {
+	for _, c := range n.Children {
+		if c.Type() == html.TextNode {
+			sb.WriteString(c.Data())
+		} else if c.Type() == html.ElementNode {
+			c.collectText(sb)
+		}
+	}
+}
+
+func (n *Node) SetTextContent(t string) {
+	if n.Type() == html.TextNode || n.Type() == html.CommentNode {
+		n.SetData(t)
+		return
+	}
+	// For element, clear children and add a text node
+	n.SetText(t)
 }

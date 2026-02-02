@@ -105,13 +105,13 @@ func (ui *Box) Layout(dui *duit.DUI, self *duit.Kid, sizeAvail image.Point, forc
 		panic("combination ui.Width < 0 and ui.MaxWidth > 0 invalid")
 	}
 
-	padding := dui.ScaleSpace(ui.Padding)
-	margin := dui.ScaleSpace(ui.Margin)
+	padding := scaleSpace(dui, ui.Padding)
+	margin := scaleSpace(dui, ui.Margin)
 
 	// widths and heights
-	bbw := dui.Scale(ui.Width)
-	bbmaxw := dui.Scale(ui.MaxWidth)
-	bbh := dui.Scale(ui.Height)
+	bbw := scale(dui, ui.Width)
+	bbmaxw := scale(dui, ui.MaxWidth)
+	bbh := scale(dui, ui.Height)
 
 	if ui.Disp == Inline {
 		bbw = 0
@@ -222,13 +222,13 @@ func display(k *duit.Kid) (d Display) {
 }
 
 func (ui *Box) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig image.Point, m draw.Mouse, force bool) {
-	margin := dui.ScaleSpace(ui.Margin)
+	margin := scaleSpace(dui, ui.Margin)
 	orig = orig.Add(margin.Topleft())
 	duit.KidsDraw(dui, self, ui.Kids, ui.size, ui.Background, img, orig, m, force)
 }
 
 func (ui *Box) Mouse(dui *duit.DUI, self *duit.Kid, m draw.Mouse, origM draw.Mouse, orig image.Point) (r duit.Result) {
-	margin := dui.ScaleSpace(ui.Margin)
+	margin := scaleSpace(dui, ui.Margin)
 	origM.Point = origM.Point.Sub(margin.Topleft())
 	m.Point = m.Point.Sub(margin.Topleft())
 	return duit.KidsMouse(dui, self, ui.Kids, m, origM, orig)
@@ -237,7 +237,7 @@ func (ui *Box) Mouse(dui *duit.DUI, self *duit.Kid, m draw.Mouse, origM draw.Mou
 func (ui *Box) Key(dui *duit.DUI, self *duit.Kid, k rune, m draw.Mouse, orig image.Point) (r duit.Result) {
 	// nil check for tests
 	if dui != nil {
-		margin := dui.ScaleSpace(ui.Margin)
+		margin := scaleSpace(dui, ui.Margin)
 		m.Point = m.Point.Sub(margin.Topleft())
 	}
 	return duit.KidsKey(dui, self, ui.orderedKids(), k, m, orig)
@@ -270,4 +270,18 @@ func (ui *Box) Mark(self *duit.Kid, o duit.UI, forLayout bool) (marked bool) {
 func (ui *Box) Print(self *duit.Kid, indent int) {
 	duit.PrintUI("Box", self, indent)
 	duit.KidsPrint(ui.Kids, indent+1)
+}
+
+func scale(d *duit.DUI, v int) int {
+	if d == nil || d.Display == nil {
+		return v
+	}
+	return d.Scale(v)
+}
+
+func scaleSpace(d *duit.DUI, s duit.Space) duit.Space {
+	if d == nil || d.Display == nil {
+		return s
+	}
+	return d.ScaleSpace(s)
 }

@@ -2,6 +2,7 @@ package nodes
 
 import (
 	"fmt"
+
 	"github.com/andybalholm/cascadia"
 	"github.com/psilva261/mycel"
 	"golang.org/x/net/html"
@@ -68,6 +69,14 @@ func (n *Node) Query(s string) (ns []*Node, err error) {
 		}
 	}
 	return
+}
+
+func (n *Node) Matches(s string) (bool, error) {
+	cs, err := cascadia.Compile(s)
+	if err != nil {
+		return false, fmt.Errorf("cssSel compile %v: %w", s, err)
+	}
+	return cs.Match(n.DomSubtree), nil
 }
 
 func (n *Node) NumVClusters() (m int) {

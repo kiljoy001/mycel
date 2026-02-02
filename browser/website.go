@@ -4,15 +4,17 @@ import (
 	"github.com/mjl-/duit"
 	"github.com/psilva261/mycel"
 	"github.com/psilva261/mycel/browser/duitx"
+
 	//"github.com/psilva261/mycel/browser/fs"
+	"net/url"
+	"strings"
+
 	"github.com/psilva261/mycel/js"
-	"github.com/psilva261/mycel/logger"
+	log "github.com/psilva261/mycel/logger"
 	"github.com/psilva261/mycel/nodes"
 	"github.com/psilva261/mycel/style"
 	"golang.org/x/net/html"
 	"golang.org/x/text/encoding"
-	"net/url"
-	"strings"
 )
 
 const (
@@ -84,8 +86,8 @@ func (w *Website) layout(f mycel.Fetcher, htm string, layouting int) {
 	if ExperimentalJsInsecure && layouting != ClickRelayout {
 		var (
 			jsProcessed string
-			changed bool
-			err error
+			changed     bool
+			err         error
 		)
 
 		log.Printf("3rd pass")
@@ -111,7 +113,7 @@ func (w *Website) layout(f mycel.Fetcher, htm string, layouting int) {
 		w.b.fs.SetDOM(nt)
 		log.Infof("JS pipeline start")
 		w.b.js.Stop()
-		w.b.js, jsProcessed, changed, err = processJS2(f)
+		w.b.js, jsProcessed, changed, err = processJS2(f, nt)
 		if changed && err == nil {
 			htm = jsProcessed
 			if debugPrintHtml {
@@ -149,7 +151,7 @@ func (w *Website) layout(f mycel.Fetcher, htm string, layouting int) {
 		scroller.Free()
 		scroller = nil
 	}
-	scroller = duitx.NewScroll(dui, NodeToBox(0, w.b, nt))
+	scroller = duitx.NewScroll(dui, NewFlexBox(w.b, nt))
 	numElements := 0
 	TraverseTree(scroller, func(ui duit.UI) {
 		numElements++
@@ -159,7 +161,7 @@ func (w *Website) layout(f mycel.Fetcher, htm string, layouting int) {
 	if numElements < 10 {
 		log.Errorf("Less than 10 elements layouted, seems css processing failed. Will layout without css")
 		nt = nodes.NewNodeTree(body, style.Map{}, make(map[*html.Node]style.Map), nil)
-		scroller = duitx.NewScroll(dui, NodeToBox(0, w.b, nt))
+		scroller = duitx.NewScroll(dui, NewFlexBox(w.b, nt))
 		w.UI = scroller
 	}
 

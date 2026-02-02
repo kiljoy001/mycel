@@ -3,17 +3,18 @@ package js
 import (
 	"context"
 	"fmt"
-	"github.com/psilva261/mycel"
-	"github.com/psilva261/mycel/browser/fs"
-	"github.com/psilva261/mycel/logger"
-	"github.com/psilva261/mycel/nodes"
-	"github.com/psilva261/mycel/style"
-	"golang.org/x/net/html"
 	"io/ioutil"
 	"net/url"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/psilva261/mycel"
+	"github.com/psilva261/mycel/browser/fs"
+	log "github.com/psilva261/mycel/logger"
+	"github.com/psilva261/mycel/nodes"
+	"github.com/psilva261/mycel/style"
+	"golang.org/x/net/html"
 )
 
 const simpleHTML = `
@@ -74,7 +75,7 @@ func TestJQueryHide(t *testing.T) {
 	fs.SetDOM(nt)
 	fs.Update("", simpleHTML, nil, []string{string(buf), script})
 
-	svc, resHtm, changed, err := Start(f, string(buf), script)
+	svc, resHtm, changed, err := Start(f, nt, string(buf), script)
 	if err != nil {
 		t.Fatalf("%v", err)
 	}

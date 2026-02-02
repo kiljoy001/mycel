@@ -102,6 +102,22 @@ func TestWPTCollectionsBatch(t *testing.T) {
 	}
 }
 
+func TestWPTFlexboxBatch(t *testing.T) {
+	files, err := ioutil.ReadDir(filepath.Join(wptRoot, "css/css-flexbox"))
+	if err != nil {
+		t.Skip("WPT css/css-flexbox not found")
+	}
+
+	for _, f := range files {
+		// Only run .html files, skip reftests if they don't have scripts (harness might fail)
+		if !f.IsDir() && strings.HasSuffix(f.Name(), ".html") {
+			t.Run(f.Name(), func(t *testing.T) {
+				runWPT(t, filepath.Join("css/css-flexbox", f.Name()))
+			})
+		}
+	}
+}
+
 func TestManualHarness(t *testing.T) {
 	s, _, _, _ := Start(nil, nil)
 	s.Runtime.Set("report_result", func(name string, status int) {
@@ -152,12 +168,15 @@ func runWPT(t *testing.T, relPath string) {
 			if src == "" && n.FirstChild != nil {
 				scripts = append(scripts, script{name: "inline", code: n.FirstChild.Data})
 			} else if src != "" {
+				var absSrc string
 				if strings.HasPrefix(src, "/resources/") {
-					absSrc := filepath.Join(wptRoot, src)
-					s, err := ioutil.ReadFile(absSrc)
-					if err == nil {
-						scripts = append(scripts, script{name: src, code: string(s)})
-					}
+					absSrc = filepath.Join(wptRoot, src)
+				} else {
+					absSrc = filepath.Join(filepath.Dir(absPath), src)
+				}
+				s, err := ioutil.ReadFile(absSrc)
+				if err == nil {
+					scripts = append(scripts, script{name: src, code: string(s)})
 				}
 			}
 		}
@@ -185,8 +204,13 @@ func runWPT(t *testing.T, relPath string) {
 	_, err = s.Runtime.RunString(`
 		var tests = [];
 		function test(fn, name) {
+			var t = {
+				step_func: function(f) { return f; },
+				step: function(f) { try { f(); } catch(e) { report_result(name, 1, e.message); } },
+				done: function() { report_result(name, 0, ""); }
+			};
 			try {
-				fn();
+				fn.call(t, t);
 				report_result(name || "test", 0, "");
 			} catch (e) {
 				report_result(name || "test", 1, e.message + "\nStack: " + e.stack);
@@ -236,6 +260,28 @@ func runWPT(t *testing.T, relPath string) {
 		function assert_any(fn, vals, msg) {
 			// Stub
 			try { fn(vals[0]); } catch (e) {}
+		}
+		function async_test(fn, name) {
+			if (typeof fn === 'function') {
+				test(fn, name);
+			} else if (typeof fn === 'string') {
+				name = fn;
+			}
+			return {
+				step: function(f) { try { f(); } catch(e) { report_result(name, 1, e.message); } },
+				done: function() { report_result(name, 0, ""); },
+				step_func: function(f) { return f; }
+			};
+		}
+		function promise_test(fn, name) {
+			test(fn, name);
+		}
+		function step_func(fn) { return fn; }
+		function step_timeout(fn, timeout) { setTimeout(fn, timeout); }
+		function setup(func_or_props) {
+			if (typeof func_or_props === 'function') {
+				func_or_props();
+			}
 		}
 	`)
 	if err != nil {

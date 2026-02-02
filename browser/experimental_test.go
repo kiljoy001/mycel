@@ -3,17 +3,18 @@ package browser
 import (
 	"context"
 	"fmt"
-	"github.com/psilva261/mycel"
-	"github.com/psilva261/mycel/browser/fs"
-	"github.com/psilva261/mycel/logger"
-	"github.com/psilva261/mycel/js"
-	"github.com/psilva261/mycel/nodes"
-	"github.com/psilva261/mycel/style"
-	"golang.org/x/net/html"
 	"io/ioutil"
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/psilva261/mycel"
+	"github.com/psilva261/mycel/browser/fs"
+	"github.com/psilva261/mycel/js"
+	log "github.com/psilva261/mycel/logger"
+	"github.com/psilva261/mycel/nodes"
+	"github.com/psilva261/mycel/style"
+	"golang.org/x/net/html"
 )
 
 func init() {
@@ -21,7 +22,7 @@ func init() {
 	style.Init(nil)
 }
 
-type TestFetcher struct {}
+type TestFetcher struct{}
 
 func (tf *TestFetcher) Ctx() context.Context {
 	return context.Background()
@@ -73,8 +74,8 @@ func TestProcessJS2SkipFailure(t *testing.T) {
 	go fs.Srv9p()
 	fs.SetDOM(nt)
 	fs.Update("", h, nil, scripts)
-	js.Start(f)
-	s, h, _, err := processJS2(f)
+	js.Start(f, nt)
+	s, h, _, err := processJS2(f, nt)
 	if err != nil {
 		t.Errorf(err.Error())
 	}

@@ -2,13 +2,15 @@ package browser
 
 import (
 	"fmt"
+	"log"
+
 	"github.com/psilva261/mycel"
 	"github.com/psilva261/mycel/js"
-	"github.com/psilva261/mycel/logger"
+	"github.com/psilva261/mycel/nodes"
 )
 
-func processJS2(f  mycel.Fetcher) (s *js.JS, resHtm string, changed bool, err error) {
-	s, resHtm, changed, err = js.Start(f)
+func processJS2(f mycel.Fetcher, nt *nodes.Node) (s *js.JS, resHtm string, changed bool, err error) {
+	s, resHtm, changed, err = js.Start(f, nt)
 	if err != nil {
 		return nil, "", false, fmt.Errorf("start: %w", err)
 	}
