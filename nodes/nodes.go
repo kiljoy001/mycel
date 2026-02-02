@@ -95,6 +95,21 @@ func (n Node) Data() string {
 	return n.DomSubtree.Data
 }
 
+func (n *Node) SetData(d string) {
+	if n.DomSubtree != nil {
+		n.DomSubtree.Data = d
+		if n.Type() == html.TextNode {
+			n.Text = d
+		}
+	}
+}
+
+func (n *Node) Remove() {
+	if n.parent != nil {
+		n.parent.RemoveChild(n)
+	}
+}
+
 func (n *Node) Parent() (p style.DomTree, ok bool) {
 	ok = n.parent != nil && n.Data() != "html" && n.Data() != "body"
 	if ok {
@@ -366,6 +381,16 @@ func (n *Node) Serialized() (string, error) {
 	return b.String(), err
 }
 
+func (n *Node) InnerHTML() (string, error) {
+	var b bytes.Buffer
+	for c := n.DomSubtree.FirstChild; c != nil; c = c.NextSibling {
+		if err := html.Render(&b, c); err != nil {
+			return "", err
+		}
+	}
+	return b.String(), nil
+}
+
 func (n *Node) SetText(t string) {
 	d := n.DomSubtree
 
@@ -467,6 +492,26 @@ func (n *Node) PrintTree() {
 			fmt.Printf("<%p type=%v>\n", n, n.Type())
 		}
 	})
+}
+
+func (n *Node) InsertBefore(new, ref *Node) {
+	if new.parent != nil {
+		new.parent.RemoveChild(new)
+	}
+	idx := -1
+	for i, c := range n.Children {
+		if c == ref {
+			idx = i
+			break
+		}
+	}
+	if idx == -1 {
+		n.AppendChild(new)
+		return
+	}
+	n.DomSubtree.InsertBefore(new.DomSubtree, ref.DomSubtree)
+	n.Children = append(n.Children[:idx], append([]*Node{new}, n.Children[idx:]...)...)
+	new.parent = n
 }
 
 func (n *Node) Clone(deep bool) *Node {

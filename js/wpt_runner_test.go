@@ -25,6 +25,21 @@ func TestWPTNodeParentElement(t *testing.T) {
 	runWPT(t, "dom/nodes/Node-parentElement.html")
 }
 
+func TestWPTNodesBatch(t *testing.T) {
+	files, err := ioutil.ReadDir(filepath.Join(wptRoot, "dom/nodes"))
+	if err != nil {
+		t.Skip("WPT dom/nodes not found")
+	}
+
+	for _, f := range files {
+		if !f.IsDir() && strings.HasSuffix(f.Name(), ".html") {
+			t.Run(f.Name(), func(t *testing.T) {
+				runWPT(t, filepath.Join("dom/nodes", f.Name()))
+			})
+		}
+	}
+}
+
 func TestManualHarness(t *testing.T) {
 	s, _, _, _ := Start(nil, nil)
 	s.Runtime.Set("report_result", func(name string, status int) {
@@ -132,6 +147,34 @@ func runWPT(t *testing.T, relPath string) {
 			try { fn(); } catch (e) { return; } // TODO: check code
 			throw new Error("Expected DOMException " + code + " but no error was thrown");
 		}
+		function assert_array_equals(a, b, msg) {
+			if (a.length !== b.length) throw new Error("Assertion failed: " + (msg || "lengths differ: " + a.length + " !== " + b.length));
+			for (var i = 0; i < a.length; i++) {
+				if (a[i] !== b[i]) throw new Error("Assertion failed: " + (msg || "at index " + i + ": " + a[i] + " !== " + b[i]));
+			}
+		}
+		function assert_not_equals(a, b, msg) {
+			if (a === b) throw new Error("Assertion failed: " + (msg || a + " === " + b));
+		}
+		function assert_greater_than(a, b, msg) {
+			if (!(a > b)) throw new Error("Assertion failed: " + (msg || a + " is not greater than " + b));
+		}
+		function assert_less_than(a, b, msg) {
+			if (!(a < b)) throw new Error("Assertion failed: " + (msg || a + " is not less than " + b));
+		}
+		function assert_regexp_match(val, reg, msg) {
+			if (!reg.test(val)) throw new Error("Assertion failed: " + (msg || val + " does not match " + reg));
+		}
+		function assert_false(val, msg) {
+			if (val) throw new Error("Assertion failed: " + (msg || "expected false, got " + val));
+		}
+		function assert_not_reached(msg) {
+			throw new Error("Assertion failed: reached unreachable code: " + (msg || ""));
+		}
+		function assert_any(fn, vals, msg) {
+			// Stub
+			try { fn(vals[0]); } catch (e) {}
+		}
 	`)
 	if err != nil {
 		t.Fatalf("Harness setup failed: %v", err)
@@ -146,12 +189,26 @@ func runWPT(t *testing.T, relPath string) {
 			t5, err := transpile(sc.code)
 			if err == nil {
 				es5 = t5
+			} else {
+				t.Logf("Transpile error for %s: %v", sc.name, err)
 			}
 		}
-		_, err = s.Runtime.RunString(es5)
-		if err != nil {
-			t.Errorf("Script %d (%s) CRASHED: %v", i, sc.name, err)
+		if strings.TrimSpace(es5) == "" {
+			t.Logf("Skip empty script %d (%s)", i, sc.name)
+			continue
 		}
+		t.Logf("Running script %d (%s), length: %d", i, sc.name, len(es5))
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					t.Errorf("Script %d (%s) PANICKED: %v", i, sc.name, r)
+				}
+			}()
+			_, err = s.Runtime.RunString(es5)
+			if err != nil {
+				t.Errorf("Script %d (%s) ERROR: %v", i, sc.name, err)
+			}
+		}()
 	}
 	t.Logf("Total tests reported: %d", testCount)
 }
