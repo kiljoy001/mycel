@@ -17,6 +17,9 @@ exclude github.com/hanwen/go-fuse/v2 v2.1.0
 require (
 	9fans.net/go v0.0.2
 	github.com/andybalholm/cascadia v1.3.1
+	github.com/dop251/goja v0.0.0-20260106131823-651366fbe6e3
+	github.com/evanw/esbuild v0.27.2
+	github.com/kjk/flex v0.0.0-20171203210503-ed34d6b6a425
 	github.com/knusbaum/go9p v1.18.0
 	github.com/mjl-/duit v0.0.0-20200330125617-580cb0b2843f
 	github.com/srwiley/oksvg v0.0.0-20220731023508-a61f04f16b76
@@ -29,8 +32,13 @@ require (
 
 require (
 	github.com/Plan9-Archive/libauth v0.0.0-20180917063427-d1ca9e94969d // indirect
+	github.com/antchfx/xmlquery v1.5.0 // indirect
+	github.com/antchfx/xpath v1.3.5 // indirect
+	github.com/dlclark/regexp2 v1.11.4 // indirect
 	github.com/emersion/go-sasl v0.0.0-20200509203442-7bfe0ed36a21 // indirect
 	github.com/fhs/mux9p v0.3.1 // indirect
-	github.com/kjk/flex v0.0.0-20171203210503-ed34d6b6a425 // indirect
-	gopkg.in/yaml.v2 v2.4.0 // indirect
+	github.com/go-sourcemap/sourcemap v2.1.3+incompatible // indirect
+	github.com/golang/groupcache v0.0.0-20210331224755-41bb18bfe9da // indirect
+	github.com/google/pprof v0.0.0-20230207041349-798e818bf904 // indirect
+	golang.org/x/sys v0.31.0 // indirect
 )

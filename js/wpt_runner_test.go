@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"runtime/debug"
+
 	"github.com/psilva261/mycel/nodes"
 	"github.com/psilva261/mycel/style"
 	"golang.org/x/net/html"
@@ -35,6 +37,66 @@ func TestWPTNodesBatch(t *testing.T) {
 		if !f.IsDir() && strings.HasSuffix(f.Name(), ".html") {
 			t.Run(f.Name(), func(t *testing.T) {
 				runWPT(t, filepath.Join("dom/nodes", f.Name()))
+			})
+		}
+	}
+}
+
+func TestWPTDomparsingBatch(t *testing.T) {
+	files, err := ioutil.ReadDir(filepath.Join(wptRoot, "domparsing"))
+	if err != nil {
+		t.Skip("WPT domparsing not found")
+	}
+
+	for _, f := range files {
+		if !f.IsDir() && strings.HasSuffix(f.Name(), ".html") {
+			t.Run(f.Name(), func(t *testing.T) {
+				runWPT(t, filepath.Join("domparsing", f.Name()))
+			})
+		}
+	}
+}
+
+func TestWPTXPathBatch(t *testing.T) {
+	files, err := ioutil.ReadDir(filepath.Join(wptRoot, "domxpath"))
+	if err != nil {
+		t.Skip("WPT domxpath not found")
+	}
+
+	for _, f := range files {
+		if !f.IsDir() && strings.HasSuffix(f.Name(), ".html") {
+			t.Run(f.Name(), func(t *testing.T) {
+				runWPT(t, filepath.Join("domxpath", f.Name()))
+			})
+		}
+	}
+}
+
+func TestWPTEventsBatch(t *testing.T) {
+	files, err := ioutil.ReadDir(filepath.Join(wptRoot, "dom/events"))
+	if err != nil {
+		t.Skip("WPT dom/events not found")
+	}
+
+	for _, f := range files {
+		if !f.IsDir() && strings.HasSuffix(f.Name(), ".html") {
+			t.Run(f.Name(), func(t *testing.T) {
+				runWPT(t, filepath.Join("dom/events", f.Name()))
+			})
+		}
+	}
+}
+
+func TestWPTCollectionsBatch(t *testing.T) {
+	files, err := ioutil.ReadDir(filepath.Join(wptRoot, "dom/collections"))
+	if err != nil {
+		t.Skip("WPT dom/collections not found")
+	}
+
+	for _, f := range files {
+		if !f.IsDir() && strings.HasSuffix(f.Name(), ".html") {
+			t.Run(f.Name(), func(t *testing.T) {
+				runWPT(t, filepath.Join("dom/collections", f.Name()))
 			})
 		}
 	}
@@ -201,7 +263,7 @@ func runWPT(t *testing.T, relPath string) {
 		func() {
 			defer func() {
 				if r := recover(); r != nil {
-					t.Errorf("Script %d (%s) PANICKED: %v", i, sc.name, r)
+					t.Errorf("Script %d (%s) PANICKED: %v\n%s", i, sc.name, r, debug.Stack())
 				}
 			}()
 			_, err = s.Runtime.RunString(es5)
