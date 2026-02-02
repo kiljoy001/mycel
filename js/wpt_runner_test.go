@@ -206,6 +206,11 @@ func runWPT(t *testing.T, relPath string) {
 		function test(fn, name) {
 			var t = {
 				step_func: function(f) { return f; },
+				step_func_done: function(f) { 
+					return function() {
+						try { f.apply(this, arguments); } finally { report_result(name || "test", 0, ""); }
+					}
+				},
 				step: function(f) { try { f(); } catch(e) { report_result(name, 1, e.message); } },
 				done: function() { report_result(name, 0, ""); }
 			};
@@ -230,8 +235,20 @@ func runWPT(t *testing.T, relPath string) {
 			throw new Error("Expected " + errType.name + " but no error was thrown");
 		}
 		function assert_throws_dom(code, fn) {
-			try { fn(); } catch (e) { return; } // TODO: check code
+			try { fn(); } catch (e) { 
+				if (e.name === code || e.code === code) return;
+				throw new Error("Expected DOMException " + code + " but got " + e.name);
+			}
 			throw new Error("Expected DOMException " + code + " but no error was thrown");
+		}
+		function assert_false(val, msg) {
+			if (val) throw new Error("Assertion failed: " + (msg || "expected false, got " + val));
+		}
+		function format_value(v) {
+			if (v === null) return "null";
+			if (v === undefined) return "undefined";
+			if (typeof v === "string") return '"' + v + '"';
+			return v.toString();
 		}
 		function assert_array_equals(a, b, msg) {
 			if (a.length !== b.length) throw new Error("Assertion failed: " + (msg || "lengths differ: " + a.length + " !== " + b.length));

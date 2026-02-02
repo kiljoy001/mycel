@@ -1467,21 +1467,32 @@ func (js *JS) initPrototypes() {
 
 		// HIERARCHY_REQUEST_ERR restrictions for Document
 		if n.Type() == html.DocumentNode {
-			/*
-				if other.Type() == html.ElementNode {
-					// Allow only one Element child (documentElement)
-					for _, c := range n.Children {
-						if c.Type() == html.ElementNode && c != other {
-							js.throwDOMException("HierarchyRequestError", "Document already has an element child")
-						}
-					}
-				} else if other.Type() == html.TextNode {
-					// Allow whitespace
-					if strings.TrimSpace(other.Data()) != "" {
-						js.throwDOMException("HierarchyRequestError", "Document cannot have non-whitespace text children")
+			if other.Type() == html.ElementNode {
+				// Allow only one Element child (documentElement)
+				for _, c := range n.Children {
+					if c.Type() == html.ElementNode && c != other {
+						js.throwDOMException("HierarchyRequestError", "Document already has an element child")
 					}
 				}
-			*/
+			} else if other.Type() == html.TextNode {
+				// Allow whitespace
+				if strings.TrimSpace(other.Data()) != "" {
+					js.throwDOMException("HierarchyRequestError", "Document cannot have non-whitespace text children")
+				}
+			}
+		}
+
+		// Check for recursive ancestor
+		curr := n
+		for curr != nil {
+			if curr == other {
+				js.throwDOMException("HierarchyRequestError", "Node is a host-including inclusive ancestor of parent")
+			}
+			p, ok := curr.Parent()
+			if !ok {
+				break
+			}
+			curr = p.(*nodes.Node)
 		}
 
 		if other.Type() == html.DocumentNode && !other.Wrappable {
@@ -1516,19 +1527,32 @@ func (js *JS) initPrototypes() {
 
 		// HIERARCHY_REQUEST_ERR restrictions for Document
 		if n.Type() == html.DocumentNode {
-			/*
-				if newChild.Type() == html.ElementNode {
-					for _, c := range n.Children {
-						if c.Type() == html.ElementNode && c != refChild && c != newChild {
-							js.throwDOMException("HierarchyRequestError", "Document already has an element child")
-						}
-					}
-				} else if newChild.Type() == html.TextNode {
-					if strings.TrimSpace(newChild.Data()) != "" {
-						js.throwDOMException("HierarchyRequestError", "Document cannot have non-whitespace text children")
+			if newChild.Type() == html.ElementNode {
+				for _, c := range n.Children {
+					if c.Type() == html.ElementNode && c != refChild && c != newChild {
+						js.throwDOMException("HierarchyRequestError", "Document already has an element child")
 					}
 				}
-			*/
+			} else if newChild.Type() == html.TextNode {
+				if strings.TrimSpace(newChild.Data()) != "" {
+					js.throwDOMException("HierarchyRequestError", "Document cannot have non-whitespace text children")
+				}
+			}
+		}
+
+		// Check for recursive ancestor
+		if newChild != nil {
+			curr := n
+			for curr != nil {
+				if curr == newChild {
+					js.throwDOMException("HierarchyRequestError", "Node is a host-including inclusive ancestor of parent")
+				}
+				p, ok := curr.Parent()
+				if !ok {
+					break
+				}
+				curr = p.(*nodes.Node)
+			}
 		}
 
 		if refChild == nil {
@@ -1549,9 +1573,48 @@ func (js *JS) initPrototypes() {
 		if newChild == nil || oldChild == nil {
 			panic(vm.NewTypeError("replaceChild: argument 1 and 2 must be Nodes"))
 		}
+
+		// HIERARCHY_REQUEST_ERR restrictions for Document
+		if n.Type() == html.DocumentNode {
+			if newChild.Type() == html.ElementNode {
+				for _, c := range n.Children {
+					if c.Type() == html.ElementNode && c != oldChild && c != newChild {
+						js.throwDOMException("HierarchyRequestError", "Document already has an element child")
+					}
+				}
+			} else if newChild.Type() == html.TextNode {
+				if strings.TrimSpace(newChild.Data()) != "" {
+					js.throwDOMException("HierarchyRequestError", "Document cannot have non-whitespace text children")
+				}
+			}
+		}
+
+		// Check for recursive ancestor
+		curr := n
+		for curr != nil {
+			if curr == newChild {
+				js.throwDOMException("HierarchyRequestError", "Node is a host-including inclusive ancestor of parent")
+			}
+			p, ok := curr.Parent()
+			if !ok {
+				break
+			}
+			curr = p.(*nodes.Node)
+		}
+
 		n.InsertBefore(newChild, oldChild)
 		n.RemoveChild(oldChild)
 		return call.Argument(1)
+	})
+
+	nodeProto.Set("remove", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n != nil {
+			if p, ok := n.Parent(); ok {
+				p.(*nodes.Node).RemoveChild(n)
+			}
+		}
+		return goja.Undefined()
 	})
 
 	nodeProto.Set("isEqualNode", func(call goja.FunctionCall) goja.Value {
@@ -2047,8 +2110,29 @@ func (js *JS) initPrototypes() {
 		return js.wrapNode(n)
 	})
 
+	docProto.Set("createCDATASection", func(call goja.FunctionCall) goja.Value {
+		txt := call.Argument(0).String()
+		n := &nodes.Node{
+			DomSubtree: &html.Node{
+				Type: html.TextNode,
+				Data: txt,
+			},
+			Text:      txt,
+			Wrappable: true,
+		}
+		return js.wrapNode(n)
+	})
+
 	docProto.Set("createProcessingInstruction", func(call goja.FunctionCall) goja.Value {
-		n := &nodes.Node{DomSubtree: &html.Node{Type: html.CommentNode, Data: "PI:" + call.Argument(0).String()}, Wrappable: true}
+		target := call.Argument(0).String()
+		data := call.Argument(1).String()
+		n := &nodes.Node{
+			DomSubtree: &html.Node{
+				Type: html.CommentNode,
+				Data: "PI:" + target + " " + data,
+			},
+			Wrappable: true,
+		}
 		return js.wrapNode(n)
 	})
 
@@ -2888,9 +2972,9 @@ func (js *JS) wrapStaticNodeList(ns []*nodes.Node) *goja.Object {
 	obj := vm.NewObject()
 	obj.SetPrototype(js.protos["NodeList"])
 	obj.Set("__list", ns)
-	obj.Set("length", len(ns))
+	obj.DefineDataProperty("length", vm.ToValue(len(ns)), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	for i, n := range ns {
-		obj.Set(strconv.Itoa(i), js.wrapNode(n))
+		obj.DefineDataProperty(strconv.Itoa(i), js.wrapNode(n), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	}
 	return obj
 }

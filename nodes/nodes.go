@@ -540,10 +540,11 @@ func (n *Node) InsertBefore(new, ref *Node) {
 func (n *Node) Clone(deep bool) *Node {
 	d := n.DomSubtree
 	cd := &html.Node{
-		Type:     d.Type,
-		DataAtom: d.DataAtom,
-		Data:     d.Data,
-		Attr:     make([]html.Attribute, len(d.Attr)),
+		Type:      d.Type,
+		DataAtom:  d.DataAtom,
+		Data:      d.Data,
+		Namespace: d.Namespace,
+		Attr:      make([]html.Attribute, len(d.Attr)),
 	}
 	copy(cd.Attr, d.Attr)
 
