@@ -1,0 +1,5 @@
+# command-line-arguments [command-line-arguments.test]
+js/js.go:2753:2: syntax error: unexpected newline in argument list; possibly missing comma or )
+js/js.go:2755:15: syntax error: unexpected name wrapNode at end of statement
+FAIL	command-line-arguments [build failed]
+FAIL

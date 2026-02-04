@@ -4,33 +4,35 @@ import (
 	"bufio"
 	"encoding/json"
 	"fmt"
-	go9pfs "github.com/knusbaum/go9p/fs"
-	"github.com/knusbaum/go9p/proto"
-	"github.com/psilva261/mycel"
-	"github.com/psilva261/mycel/logger"
-	"github.com/psilva261/mycel/nodes"
 	"net"
 	"net/http"
 	"os/user"
 	"strings"
 	"sync"
+
+	go9pfs "github.com/knusbaum/go9p/fs"
+	"github.com/knusbaum/go9p/proto"
+	"github.com/psilva261/mycel"
+	log "github.com/psilva261/mycel/logger"
+	"github.com/psilva261/mycel/nodes"
 )
 
 type FS struct {
 	mu *sync.RWMutex
 	c  *sync.Cond
 
-	root     *go9pfs.FS
-	oFS     *go9pfs.FS
-	un      string
-	gn      string
-	url     string
-	htm     string
-	cssDir  *go9pfs.StaticDir
-	jsDir   *go9pfs.StaticDir
-	rt      *Node
-	Client  *http.Client
-	Fetcher mycel.Fetcher
+	root        *go9pfs.FS
+	oFS         *go9pfs.FS
+	un          string
+	gn          string
+	url         string
+	htm         string
+	cssDir      *go9pfs.StaticDir
+	jsDir       *go9pfs.StaticDir
+	rt          *Node
+	Client      *http.Client
+	Fetcher     mycel.Fetcher
+	ServiceName string
 }
 
 func New() *FS {
@@ -38,6 +40,7 @@ func New() *FS {
 	fs.mu = &sync.RWMutex{}
 	fs.c = sync.NewCond(fs.mu)
 	fs.SetDOM(nil)
+	fs.ServiceName = "mycel"
 
 	return fs
 }
@@ -127,7 +130,7 @@ func (fs *FS) Srv9p() {
 	fs.c.Broadcast()
 	fs.c.L.Unlock()
 
-	if err := post(fs.oFS.Server()); err != nil {
+	if err := post(fs.ServiceName, fs.oFS.Server()); err != nil {
 		log.Errorf("srv9p: %v", err)
 	}
 }

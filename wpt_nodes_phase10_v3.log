@@ -1,0 +1,4 @@
+# command-line-arguments [command-line-arguments.test]
+js/js.go:2570:1: undefined: ic
+FAIL	command-line-arguments [build failed]
+FAIL

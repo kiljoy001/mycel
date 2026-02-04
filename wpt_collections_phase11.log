@@ -1,0 +1,269 @@
+=== RUN   TestWPTCollectionsBatch
+=== RUN   TestWPTCollectionsBatch/HTMLCollection-as-prototype.html
+2026/02/02 02:28:04 Start Goja JS Engine
+    wpt_runner_test.go:262: Running script 2 (inline), length: 776
+    wpt_runner_test.go:180: FAIL: HTMLCollection as a prototype should not allow getting .length on the base object - Expected TypeError but no error was thrown
+        Stack: Error: Expected TypeError but no error was thrown
+        	at assert_throws_js (<eval>:22:10(37))
+        	at <eval>:3:19(12)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:180: FAIL: HTMLCollection as a prototype and setting own properties - Object has no member 'add_cleanup'
+        Stack: TypeError: Object has no member 'add_cleanup'
+        	at <eval>:11:19(19)
+        	at test (<eval>:5:7(4))
+        	at <eval>:7:5(8)
+    wpt_runner_test.go:275: Total tests reported: 2
+=== RUN   TestWPTCollectionsBatch/HTMLCollection-delete.html
+2026/02/02 02:28:04 Start Goja JS Engine
+    wpt_runner_test.go:262: Running script 2 (inline), length: 788
+    wpt_runner_test.go:271: Script 2 (inline) ERROR: ReferenceError: setup is not defined at <eval>:2:6(7)
+    wpt_runner_test.go:275: Total tests reported: 0
+=== RUN   TestWPTCollectionsBatch/HTMLCollection-empty-name.html
+2026/02/02 02:28:04 Start Goja JS Engine
+    wpt_runner_test.go:262: Running script 2 (inline), length: 2881
+    wpt_runner_test.go:180: FAIL: Empty string as a name for Document.getElementsByTagName - Object has no member 'namedItem'
+        Stack: TypeError: Object has no member 'namedItem'
+        	at <eval>:5:28(24)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:178: PASS: Empty string as a name for Element.getElementsByTagName
+    wpt_runner_test.go:180: FAIL: Empty string as a name for Document.getElementsByTagNameNS - Object has no member 'namedItem'
+        Stack: TypeError: Object has no member 'namedItem'
+        	at <eval>:18:28(25)
+        	at test (<eval>:5:7(4))
+        	at <eval>:14:5(13)
+    wpt_runner_test.go:180: FAIL: Empty string as a name for Element.getElementsByTagNameNS - Object has no member 'namedItem'
+        Stack: TypeError: Object has no member 'namedItem'
+        	at <eval>:25:28(30)
+        	at test (<eval>:5:7(4))
+        	at <eval>:20:5(18)
+    wpt_runner_test.go:180: FAIL: Empty string as a name for Document.getElementsByClassName - Object has no member 'namedItem'
+        Stack: TypeError: Object has no member 'namedItem'
+        	at <eval>:31:28(24)
+        	at test (<eval>:5:7(4))
+        	at <eval>:27:5(23)
+    wpt_runner_test.go:180: FAIL: Empty string as a name for Element.getElementsByClassName - Object has no member 'namedItem'
+        Stack: TypeError: Object has no member 'namedItem'
+        	at <eval>:38:28(29)
+        	at test (<eval>:5:7(4))
+        	at <eval>:33:5(28)
+    wpt_runner_test.go:180: FAIL: Empty string as a name for Element.children - Object has no member 'namedItem'
+        Stack: TypeError: Object has no member 'namedItem'
+        	at <eval>:45:28(27)
+        	at test (<eval>:5:7(4))
+        	at <eval>:40:5(33)
+    wpt_runner_test.go:275: Total tests reported: 7
+=== RUN   TestWPTCollectionsBatch/HTMLCollection-iterator.html
+2026/02/02 02:28:04 Start Goja JS Engine
+    wpt_runner_test.go:262: Running script 2 (inline), length: 816
+    wpt_runner_test.go:178: PASS: HTMLCollection has length method.
+    wpt_runner_test.go:178: PASS: HTMLCollection does not have iterable's values method.
+    wpt_runner_test.go:178: PASS: HTMLCollection does not have iterable's entries method.
+    wpt_runner_test.go:180: FAIL: HTMLCollection does not have iterable's forEach method. - Assertion failed: expected false, got true
+        Stack: Error: Assertion failed: expected false, got true
+        	at assert_false (<eval>:47:19(11))
+        	at <eval>:13:15(5)
+        	at test (<eval>:5:7(4))
+        	at <eval>:12:5(24)
+    wpt_runner_test.go:178: PASS: HTMLCollection has Symbol.iterator.
+    wpt_runner_test.go:178: PASS: HTMLCollection is iterable via for-of loop.
+    wpt_runner_test.go:275: Total tests reported: 6
+=== RUN   TestWPTCollectionsBatch/HTMLCollection-own-props.html
+2026/02/02 02:28:04 Start Goja JS Engine
+    wpt_runner_test.go:262: Running script 2 (inline), length: 2912
+    wpt_runner_test.go:180: FAIL: Setting non-array index while named property exists (loose) - Object has no member 'add_cleanup'
+        Stack: TypeError: Object has no member 'add_cleanup'
+        	at append (<eval>:7:16(20))
+        	at <eval>:15:23(15)
+        	at test (<eval>:5:7(4))
+        	at <eval>:12:5(5)
+    wpt_runner_test.go:180: FAIL: Setting non-array index while named property exists (strict) - Cannot read property 'add_cleanup' of undefined or null
+        Stack: TypeError: Cannot read property 'add_cleanup' of undefined or null
+        	at append (<eval>:7:3(18))
+        	at <eval>:24:23(14)
+        	at test (<eval>:5:7(4))
+        	at <eval>:20:5(10)
+    wpt_runner_test.go:180: FAIL: Setting non-array index while named property doesn't exist (loose) - Object has no member 'add_cleanup'
+        Stack: TypeError: Object has no member 'add_cleanup'
+        	at append (<eval>:7:16(20))
+        	at <eval>:37:23(33)
+        	at test (<eval>:5:7(4))
+        	at <eval>:31:5(15)
+    wpt_runner_test.go:180: FAIL: Setting non-array index while named property doesn't exist (strict) - Cannot read property 'add_cleanup' of undefined or null
+        Stack: TypeError: Cannot read property 'add_cleanup' of undefined or null
+        	at append (<eval>:7:3(18))
+        	at <eval>:48:23(32)
+        	at test (<eval>:5:7(4))
+        	at <eval>:41:5(20)
+    wpt_runner_test.go:180: FAIL: Setting array index while indexed property exists (loose) - Object has no member 'add_cleanup'
+        Stack: TypeError: Object has no member 'add_cleanup'
+        	at append (<eval>:7:16(20))
+        	at <eval>:55:23(12)
+        	at test (<eval>:5:7(4))
+        	at <eval>:52:5(25)
+    wpt_runner_test.go:180: FAIL: Setting array index while indexed property exists (strict) - Cannot read property 'add_cleanup' of undefined or null
+        Stack: TypeError: Cannot read property 'add_cleanup' of undefined or null
+        	at append (<eval>:7:3(18))
+        	at <eval>:64:23(11)
+        	at test (<eval>:5:7(4))
+        	at <eval>:60:5(30)
+    wpt_runner_test.go:180: FAIL: Setting array index while indexed property doesn't exist (loose) - Assertion failed: foo !== undefined
+        Stack: Error: Assertion failed: foo !== undefined
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:76:16(25)
+        	at test (<eval>:5:7(4))
+        	at <eval>:71:5(35)
+    wpt_runner_test.go:180: FAIL: Setting array index while indexed property doesn't exist (strict) - Expected TypeError but no error was thrown
+        Stack: Error: Expected TypeError but no error was thrown
+        	at assert_throws_js (<eval>:22:10(37))
+        	at <eval>:85:19(18)
+        	at test (<eval>:5:7(4))
+        	at <eval>:80:5(40)
+    wpt_runner_test.go:275: Total tests reported: 8
+=== RUN   TestWPTCollectionsBatch/HTMLCollection-supported-property-indices.html
+2026/02/02 02:28:04 Start Goja JS Engine
+    wpt_runner_test.go:262: Running script 2 (inline), length: 5793
+    wpt_runner_test.go:180: FAIL: Handling of property names that look like negative integers - Object has no member 'namedItem'
+        Stack: TypeError: Object has no member 'namedItem'
+        	at <eval>:5:37(29)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:180: FAIL: Handling of property names that look like small nonnegative integers - Object has no member 'namedItem'
+        Stack: TypeError: Object has no member 'namedItem'
+        	at <eval>:14:37(32)
+        	at test (<eval>:5:7(4))
+        	at <eval>:10:5(8)
+    wpt_runner_test.go:180: FAIL: Handling of property names that look like integers around 2^31 - Object has no member 'namedItem'
+        Stack: TypeError: Object has no member 'namedItem'
+        	at <eval>:27:25(50)
+        	at test (<eval>:5:7(4))
+        	at <eval>:19:5(13)
+    wpt_runner_test.go:180: FAIL: Handling of property names that look like integers around 2^32 - Assertion failed: null !== [object Object]
+        Stack: Error: Assertion failed: null !== [object Object]
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:57:16(39)
+        	at test (<eval>:5:7(4))
+        	at <eval>:52:5(18)
+    wpt_runner_test.go:180: FAIL: Trying to set an expando that would shadow an already-existing indexed property - Assertion failed: expected false, got true
+        Stack: Error: Assertion failed: expected false, got true
+        	at assert_false (<eval>:47:19(11))
+        	at <eval>:92:15(35)
+        	at test (<eval>:5:7(4))
+        	at <eval>:85:5(23)
+    wpt_runner_test.go:180: FAIL: Trying to set an expando with an indexed property name past the end of the list - Assertion failed: 5 !== undefined
+        Stack: Error: Assertion failed: 5 !== undefined
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:118:16(38)
+        	at test (<eval>:5:7(4))
+        	at <eval>:110:5(28)
+    wpt_runner_test.go:180: FAIL: Trying to delete an indexed property name should never work - Assertion failed: expected false, got true
+        Stack: Error: Assertion failed: expected false, got true
+        	at assert_false (<eval>:47:19(11))
+        	at <eval>:139:15(36)
+        	at test (<eval>:5:7(4))
+        	at <eval>:132:5(33)
+    wpt_runner_test.go:275: Total tests reported: 7
+=== RUN   TestWPTCollectionsBatch/HTMLCollection-supported-property-names.html
+2026/02/02 02:28:04 Start Goja JS Engine
+    wpt_runner_test.go:262: Running script 2 (inline), length: 3733
+    wpt_runner_test.go:180: FAIL: Object.getOwnPropertyNames on HTMLCollection - Assertion failed: lengths differ: 10 !== 12
+        Stack: Error: Assertion failed: lengths differ: 10 !== 12
+        	at assert_array_equals (<eval>:29:37(21))
+        	at <eval>:3:22(36)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:180: FAIL: Object.getOwnPropertyNames on HTMLCollection with non-HTML namespace - Object has no member 'add_cleanup'
+        Stack: TypeError: Object has no member 'add_cleanup'
+        	at <eval>:10:19(11)
+        	at test (<eval>:5:7(4))
+        	at <eval>:8:5(8)
+    wpt_runner_test.go:180: FAIL: Object.getOwnPropertyNames on HTMLCollection with expando object - Object has no member 'add_cleanup'
+        Stack: TypeError: Object has no member 'add_cleanup'
+        	at <eval>:20:19(10)
+        	at test (<eval>:5:7(4))
+        	at <eval>:18:5(13)
+    wpt_runner_test.go:180: FAIL: Trying to set an expando that would shadow an already-existing named property - Cannot read property 'value' of undefined
+        Stack: TypeError: Cannot read property 'value' of undefined
+        	at <eval>:32:26(17)
+        	at test (<eval>:5:7(4))
+        	at <eval>:28:5(18)
+    wpt_runner_test.go:180: FAIL: Trying to set an expando that shadows a named property that gets added later - Object has no member 'add_cleanup'
+        Stack: TypeError: Object has no member 'add_cleanup'
+        	at <eval>:62:19(43)
+        	at test (<eval>:5:7(4))
+        	at <eval>:53:5(23)
+    wpt_runner_test.go:180: FAIL: Trying to set a non-configurable expando that shadows a named property that gets added later - Object has no member 'add_cleanup'
+        Stack: TypeError: Object has no member 'add_cleanup'
+        	at <eval>:81:19(53)
+        	at test (<eval>:5:7(4))
+        	at <eval>:72:5(28)
+    wpt_runner_test.go:275: Total tests reported: 6
+=== RUN   TestWPTCollectionsBatch/domstringmap-supported-property-names.html
+2026/02/02 02:28:04 Start Goja JS Engine
+    wpt_runner_test.go:262: Running script 2 (inline), length: 1307
+    wpt_runner_test.go:180: FAIL: Object.getOwnPropertyNames on DOMStringMap, empty data attribute - Cannot convert undefined or null to object
+        Stack: TypeError: Cannot convert undefined or null to object
+        	at getOwnPropertyNames (native)
+        	at <eval>:4:31(11)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:180: FAIL: Object.getOwnPropertyNames on DOMStringMap, data attribute trailing hyphen - Cannot convert undefined or null to object
+        Stack: TypeError: Cannot convert undefined or null to object
+        	at getOwnPropertyNames (native)
+        	at <eval>:11:31(11)
+        	at test (<eval>:5:7(4))
+        	at <eval>:8:5(8)
+    wpt_runner_test.go:180: FAIL: Object.getOwnPropertyNames on DOMStringMap, multiple data attributes - Cannot convert undefined or null to object
+        Stack: TypeError: Cannot convert undefined or null to object
+        	at getOwnPropertyNames (native)
+        	at <eval>:18:31(11)
+        	at test (<eval>:5:7(4))
+        	at <eval>:15:5(13)
+    wpt_runner_test.go:180: FAIL: Object.getOwnPropertyNames on DOMStringMap, attribute set on dataset in JS - Cannot convert undefined or null to object
+        Stack: TypeError: Cannot convert undefined or null to object
+        	at <eval>:24:19(9)
+        	at test (<eval>:5:7(4))
+        	at <eval>:22:5(18)
+    wpt_runner_test.go:180: FAIL: Object.getOwnPropertyNames on DOMStringMap, attribute set on element in JS - Cannot convert undefined or null to object
+        Stack: TypeError: Cannot convert undefined or null to object
+        	at getOwnPropertyNames (native)
+        	at <eval>:34:31(17)
+        	at test (<eval>:5:7(4))
+        	at <eval>:30:5(23)
+    wpt_runner_test.go:275: Total tests reported: 5
+=== RUN   TestWPTCollectionsBatch/namednodemap-supported-property-names.html
+2026/02/02 02:28:04 Start Goja JS Engine
+    wpt_runner_test.go:262: Running script 2 (inline), length: 783
+    wpt_runner_test.go:180: FAIL: Object.getOwnPropertyNames on NamedNodeMap - Cannot convert undefined or null to object
+        Stack: TypeError: Cannot convert undefined or null to object
+        	at getOwnPropertyNames (native)
+        	at <eval>:4:31(11)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:180: FAIL: Object.getOwnPropertyNames on NamedNodeMap of input - Cannot convert undefined or null to object
+        Stack: TypeError: Cannot convert undefined or null to object
+        	at getOwnPropertyNames (native)
+        	at <eval>:11:31(11)
+        	at test (<eval>:5:7(4))
+        	at <eval>:8:5(8)
+    wpt_runner_test.go:180: FAIL: Object.getOwnPropertyNames on NamedNodeMap after attribute removal - Cannot convert undefined or null to object
+        Stack: TypeError: Cannot convert undefined or null to object
+        	at getOwnPropertyNames (native)
+        	at <eval>:19:31(16)
+        	at test (<eval>:5:7(4))
+        	at <eval>:15:5(13)
+    wpt_runner_test.go:275: Total tests reported: 3
+--- FAIL: TestWPTCollectionsBatch (0.03s)
+    --- FAIL: TestWPTCollectionsBatch/HTMLCollection-as-prototype.html (0.00s)
+    --- FAIL: TestWPTCollectionsBatch/HTMLCollection-delete.html (0.00s)
+    --- FAIL: TestWPTCollectionsBatch/HTMLCollection-empty-name.html (0.00s)
+    --- FAIL: TestWPTCollectionsBatch/HTMLCollection-iterator.html (0.00s)
+    --- FAIL: TestWPTCollectionsBatch/HTMLCollection-own-props.html (0.00s)
+    --- FAIL: TestWPTCollectionsBatch/HTMLCollection-supported-property-indices.html (0.00s)
+    --- FAIL: TestWPTCollectionsBatch/HTMLCollection-supported-property-names.html (0.00s)
+    --- FAIL: TestWPTCollectionsBatch/domstringmap-supported-property-names.html (0.00s)
+    --- FAIL: TestWPTCollectionsBatch/namednodemap-supported-property-names.html (0.00s)
+FAIL
+FAIL	command-line-arguments	2.040s
+FAIL

@@ -1,14 +1,8 @@
 package style
 
 import (
-	"9fans.net/go/draw"
 	"bytes"
 	"fmt"
-	"github.com/andybalholm/cascadia"
-	"github.com/mjl-/duit"
-	"github.com/psilva261/mycel/logger"
-	"golang.org/x/image/colornames"
-	"golang.org/x/net/html"
 	"image"
 	"math"
 	"os/exec"
@@ -16,6 +10,13 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"9fans.net/go/draw"
+	"github.com/andybalholm/cascadia"
+	"github.com/mjl-/duit"
+	log "github.com/psilva261/mycel/logger"
+	"golang.org/x/image/colornames"
+	"golang.org/x/net/html"
 )
 
 var fontCache = make(map[string]*draw.Font)
@@ -29,16 +30,21 @@ var WindowWidth = 1280
 var WindowHeight = 1080
 
 var MediaValues = map[string]string{
-	"type": "screen",
-	"width": fmt.Sprintf("%vpx", WindowWidth),
-	"orientation": "landscape",
+	"type":                 "screen",
+	"width":                fmt.Sprintf("%vpx", WindowWidth),
+	"orientation":          "landscape",
 	"prefers-color-scheme": "dark",
 }
 
 const AddOnCSS = `
 /* https://developer.mozilla.org/en-US/docs/Web/HTML/Inline_elements */
-a, abbr, acronym, audio, b, bdi, bdo, big, br, button, canvas, cite, code, data, datalist, del, dfn, em, embed, i, iframe, img, input, ins, kbd, label, map, mark, meter, noscript, object, output, picture, progress, q, ruby, s, samp, script, select, slot, small, span, strong, sub, sup, svg, template, textarea, time, u, tt, var, video, wbr {
+a, abbr, acronym, audio, b, bdi, bdo, big, br, button, canvas, cite, code, data, datalist, del, dfn, em, embed, i, iframe, img, input, ins, kbd, label, map, mark, meter, object, output, picture, progress, q, ruby, s, samp, select, slot, small, span, strong, sub, sup, svg, textarea, time, u, tt, var, video, wbr {
   display: inline;
+}
+
+/* Hidden elements */
+script, style, template, noscript, title, head {
+  display: none;
 }
 
 /* non-HTML5 elements: https://www.w3schools.com/tags/ref_byfunc.asp */
@@ -126,7 +132,7 @@ func FetchNodeRules(doc *html.Node, cssText string) (m map[*html.Node][]Rule, rV
 		return nil, nil, fmt.Errorf("parse: %w", err)
 	}
 	processRule := func(m map[*html.Node][]Rule, r Rule) (err error) {
-		for i, sel := range r.Selectors {
+		for _, sel := range r.Selectors {
 			if sel.Val == ":root" {
 				for _, d := range r.Declarations {
 					rVars[d.Prop] = d.Val
@@ -137,27 +143,23 @@ func FetchNodeRules(doc *html.Node, cssText string) (m map[*html.Node][]Rule, rV
 				log.Printf("cssSel compile %v: %v", sel.Val, err)
 				continue
 			}
-			var cs cascadia.Sel
-			if n := len(csg); n == 1 {
-				cs = csg[0]
-			} else {
-				log.Errorf("csg len %v", n)
-			}
-			for _, el := range cascadia.QueryAll(doc, cs) {
-				existing, ok := m[el]
-				if !ok {
-					existing = make([]Rule, 0, 3)
+			for _, cs := range csg {
+				for _, el := range cascadia.QueryAll(doc, cs) {
+					existing, ok := m[el]
+					if !ok {
+						existing = make([]Rule, 0, 3)
+					}
+					var sr Rule
+					sr = r
+					sr.Selectors = []Selector{sel}
+					for j := range sr.Declarations {
+						sr.Declarations[j].Specificity[0] = cs.Specificity()[0]
+						sr.Declarations[j].Specificity[1] = cs.Specificity()[1]
+						sr.Declarations[j].Specificity[2] = cs.Specificity()[2]
+					}
+					existing = append(existing, sr)
+					m[el] = existing
 				}
-				var sr Rule
-				sr = r
-				sr.Selectors = []Selector{r.Selectors[i]}
-				for j := range sr.Declarations {
-					sr.Declarations[j].Specificity[0] = cs.Specificity()[0]
-					sr.Declarations[j].Specificity[1] = cs.Specificity()[1]
-					sr.Declarations[j].Specificity[2] = cs.Specificity()[2]
-				}
-				existing = append(existing, sr)
-				m[el] = existing
 			}
 		}
 		return
@@ -290,7 +292,7 @@ func (cs Map) Font() *draw.Font {
 	log.Infof("call dui.Display.OpenFont(%v)", fn)
 	font, err := dui.Display.OpenFont(fn)
 	if err != nil {
-		log.Errorf("%v is not avail", fn)
+		log.Errorf("failed to open font %v: %v. Falling back to default font.", fn, err)
 		font = dui.Display.Font
 	}
 	fontCache[fn] = font
@@ -367,67 +369,87 @@ func (cs Map) Color() draw.Color {
 
 func colorHex(propVal string) (c draw.Color, ok bool) {
 	var r, g, b uint32
-	var x uint32
+	var a uint32
 	if strings.HasPrefix(propVal, "rgb") {
+		alpha := uint32(255) // Default to opaque
 		val := propVal[3:]
-		val = strings.TrimPrefix(val, "a")
+		isRGBA := false
+		if strings.HasPrefix(val, "a") {
+			isRGBA = true
+			val = val[1:]
+		}
 		val = strings.TrimPrefix(val, "(")
 		val = strings.TrimSuffix(val, ")")
 		vals := strings.Split(val, ",")
+
+		if isRGBA {
+			if len(vals) < 4 {
+				log.Errorf("rgba: expected 4 values, got %d", len(vals))
+				goto default_value
+			}
+			aFloat, err := strconv.ParseFloat(strings.TrimSpace(vals[3]), 64)
+			if err != nil {
+				log.Errorf("rgba alpha parse error: %v", err)
+				goto default_value
+			}
+			alpha = uint32(aFloat * 255)
+			vals = vals[:3] // Keep only RGB
+		}
+
 		if len(vals) < 3 {
-			log.Errorf("vals=%+v", vals)
+			log.Errorf("rgb: expected 3 values, got %d", len(vals))
 			return
 		}
-		rr, err := strconv.ParseInt(vals[0], 10, 32)
+
+		rr, err := strconv.ParseUint(strings.TrimSpace(vals[0]), 10, 8)
 		if err != nil {
+			log.Errorf("rgb red parse error: %v", err)
 			goto default_value
 		}
-		gg, err := strconv.ParseInt(vals[1], 10, 32)
+		gg, err := strconv.ParseUint(strings.TrimSpace(vals[1]), 10, 8)
 		if err != nil {
+			log.Errorf("rgb green parse error: %v", err)
 			goto default_value
 		}
-		bb, err := strconv.ParseInt(vals[2], 10, 32)
+		bb, err := strconv.ParseUint(strings.TrimSpace(vals[2]), 10, 8)
 		if err != nil {
+			log.Errorf("rgb blue parse error: %v", err)
 			goto default_value
 		}
-		r = uint32(rr) * 256
-		g = uint32(gg) * 256
-		b = uint32(bb) * 256
+		r = uint32(rr)
+		g = uint32(gg)
+		b = uint32(bb)
+		a = alpha
+
 	} else if strings.HasPrefix(propVal, "#") {
 		hexColor := propVal[1:]
+		var parsed int64
+		var err error
 
 		if len(hexColor) == 3 {
-			rr, err := strconv.ParseInt(hexColor[0:1], 16, 32)
+			// #RGB -> #RRGGBB
+			hexColor = string([]byte{hexColor[0], hexColor[0], hexColor[1], hexColor[1], hexColor[2], hexColor[2]})
+		}
+
+		if len(hexColor) == 6 {
+			parsed, err = strconv.ParseInt(hexColor, 16, 32)
 			if err != nil {
 				goto default_value
 			}
-			gg, err := strconv.ParseInt(hexColor[1:2], 16, 32)
+			r = uint32((parsed >> 16) & 0xFF)
+			g = uint32((parsed >> 8) & 0xFF)
+			b = uint32(parsed & 0xFF)
+			a = 255 // Opaque by default for #RRGGBB
+		} else if len(hexColor) == 8 {
+			// #RRGGBBAA
+			parsed, err = strconv.ParseInt(hexColor, 16, 32)
 			if err != nil {
 				goto default_value
 			}
-			bb, err := strconv.ParseInt(hexColor[2:3], 16, 32)
-			if err != nil {
-				goto default_value
-			}
-			r = uint32(rr) * 256 * 0x11
-			g = uint32(gg) * 256 * 0x11
-			b = uint32(bb) * 256 * 0x11
-		} else if len(hexColor) == 6 {
-			rr, err := strconv.ParseInt(hexColor[0:2], 16, 32)
-			if err != nil {
-				goto default_value
-			}
-			gg, err := strconv.ParseInt(hexColor[2:4], 16, 32)
-			if err != nil {
-				goto default_value
-			}
-			bb, err := strconv.ParseInt(hexColor[4:6], 16, 32)
-			if err != nil {
-				goto default_value
-			}
-			r = uint32(rr) * 256
-			g = uint32(gg) * 256
-			b = uint32(bb) * 256
+			r = uint32((parsed >> 24) & 0xFF)
+			g = uint32((parsed >> 16) & 0xFF)
+			b = uint32((parsed >> 8) & 0xFF)
+			a = uint32(parsed & 0xFF)
 		} else {
 			goto default_value
 		}
@@ -435,19 +457,22 @@ func colorHex(propVal string) (c draw.Color, ok bool) {
 		// TODO: handle properly
 		goto default_value
 	} else {
+		// Try colornames
 		colorRGBA, ok := colornames.Map[propVal]
 		if !ok {
 			goto default_value
 		}
-		r, g, b, _ = colorRGBA.RGBA()
+		r, g, b, a = colorRGBA.RGBA()
+		r /= 257 // Convert 0-65535 to 0-255
+		g /= 257
+		b /= 257
+		a /= 257
 	}
 
-	x = (r / 256) << 24
-	x = x | ((g / 256) << 16)
-	x = x | ((b / 256) << 8)
-	x = x | 0x000000ff
+	// Correctly assemble ARGB32
+	c = draw.Color((a << 24) | (r << 16) | (g << 8) | b)
+	return draw.Color(c), true
 
-	return draw.Color(uint32(x)), true
 default_value:
 	log.Printf("could not interpret %v", propVal)
 	return 0, false
@@ -751,4 +776,16 @@ func (cs Map) SetCss(k, v string) {
 		Prop: k,
 		Val:  v,
 	}
+}
+
+// FixColor converts RGBA (9fans/go/draw.Color) to ARGB (Plan 9 standard),
+// correcting the channel order for AllocImage on surfaces that expect ARGB.
+// RGBA: 0xRRGGBBAA
+// ARGB: 0xAARRGGBB
+func FixColor(c draw.Color) draw.Color {
+	r := (c >> 24) & 0xFF
+	g := (c >> 16) & 0xFF
+	b := (c >> 8) & 0xFF
+	a := c & 0xFF
+	return (a << 24) | (r << 16) | (g << 8) | b
 }

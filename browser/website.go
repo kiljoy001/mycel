@@ -74,6 +74,9 @@ func (w *Website) layout(f mycel.Fetcher, htm string, layouting int) {
 
 	log.Printf("1st pass")
 	doc, _ := pass(htm)
+	if doc == nil {
+		return
+	}
 
 	log.Printf("2nd pass")
 	log.Printf("Download style...")
@@ -113,7 +116,7 @@ func (w *Website) layout(f mycel.Fetcher, htm string, layouting int) {
 		w.b.fs.SetDOM(nt)
 		log.Infof("JS pipeline start")
 		w.b.js.Stop()
-		w.b.js, jsProcessed, changed, err = processJS2(f, nt)
+		w.b.js, jsProcessed, changed, err = processJS2(f, nt, scripts...)
 		if changed && err == nil {
 			htm = jsProcessed
 			if debugPrintHtml {

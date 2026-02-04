@@ -1,0 +1,10 @@
+# command-line-arguments [command-line-arguments.test]
+./js.go:4183:6: cannot use n.Type (variable of type "golang.org/x/net/html".NodeType) as *"golang.org/x/net/html".Node value in struct literal
+./js.go:4184:1: cannot use n.DataAtom (variable of type atom.Atom) as *"golang.org/x/net/html".Node value in struct literal
+./js.go:4185:5: cannot use n.Data (variable of type string) as *"golang.org/x/net/html".Node value in struct literal
+./js.go:4186:1: mixture of field:value and value elements in struct literal
+./js.go:4187:5: cannot use make([]html.Attribute, len(n.Attr)) (value of type []"golang.org/x/net/html".Attribute) as *"golang.org/x/net/html".Node value in struct literal
+./js.go:4188:1: too few values in struct literal of type "golang.org/x/net/html".Node
+./js.go:4191:1: undefined: e
+FAIL	command-line-arguments [build failed]
+FAIL

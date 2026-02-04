@@ -1,0 +1,718 @@
+=== RUN   TestWPTXPathBatch
+=== RUN   TestWPTXPathBatch/booleans.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 1881
+    wpt_runner_test.go:148: FAIL: "or" operator depending on the context node - evaluateBoolean is not defined
+        Stack: ReferenceError: evaluateBoolean is not defined
+        	at <eval>:4:30(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:148: FAIL: "=" operator depending on the context node - evaluateBoolean is not defined
+        Stack: ReferenceError: evaluateBoolean is not defined
+        	at <eval>:9:30(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:6:5(8)
+    wpt_runner_test.go:148: FAIL: "!=" operator depending on the context node - evaluateBoolean is not defined
+        Stack: ReferenceError: evaluateBoolean is not defined
+        	at <eval>:14:31(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:11:5(13)
+    wpt_runner_test.go:148: FAIL: "<" operator depending on the context node - evaluateBoolean is not defined
+        Stack: ReferenceError: evaluateBoolean is not defined
+        	at <eval>:19:30(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:16:5(18)
+    wpt_runner_test.go:148: FAIL: ">" operator depending on the context node - evaluateBoolean is not defined
+        Stack: ReferenceError: evaluateBoolean is not defined
+        	at <eval>:24:31(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:21:5(23)
+    wpt_runner_test.go:148: FAIL: ">=" operator depending on the context node - evaluateBoolean is not defined
+        Stack: ReferenceError: evaluateBoolean is not defined
+        	at <eval>:29:31(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:26:5(28)
+    wpt_runner_test.go:148: FAIL: "<=" operator depending on the context node - evaluateBoolean is not defined
+        Stack: ReferenceError: evaluateBoolean is not defined
+        	at <eval>:34:30(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:31:5(33)
+    wpt_runner_test.go:243: Total tests reported: 7
+=== RUN   TestWPTXPathBatch/document.tentative.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 689
+    wpt_runner_test.go:148: FAIL: test - Assertion failed: lengths differ: 0 !== 1
+        Stack: Error: Assertion failed: lengths differ: 0 !== 1
+        	at assert_array_equals (<eval>:29:37(21))
+        	at <eval>:18:22(32)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(2)
+    wpt_runner_test.go:243: Total tests reported: 1
+=== RUN   TestWPTXPathBatch/elements-are-parents-of-their-attributes.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 586
+    wpt_runner_test.go:148: FAIL: Elements are parents of their attributes - Assertion failed: null !== [object Object]
+        Stack: Error: Assertion failed: null !== [object Object]
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:10:16(16)
+        	at test (<eval>:5:7(4))
+        	at <eval>:2:5(9)
+    wpt_runner_test.go:148: FAIL: Attributes are not children of their parents - Assertion failed: [object Object] !== null
+        Stack: Error: Assertion failed: [object Object] !== null
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:21:16(16)
+        	at test (<eval>:5:7(4))
+        	at <eval>:13:5(14)
+    wpt_runner_test.go:243: Total tests reported: 2
+=== RUN   TestWPTXPathBatch/evaluator-constructor.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 234
+    wpt_runner_test.go:148: FAIL: Constructor with 'new' - XPathEvaluator is not defined
+        Stack: ReferenceError: XPathEvaluator is not defined
+        	at <eval>:2:15(1)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:146: PASS: Constructor without 'new'
+    wpt_runner_test.go:243: Total tests reported: 2
+=== RUN   TestWPTXPathBatch/evaluator-cross-realm.tentative.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 3283
+    wpt_runner_test.go:239: Script 2 (inline) ERROR: ReferenceError: promise_test is not defined at <eval>:33:13(25)
+    wpt_runner_test.go:243: Total tests reported: 0
+=== RUN   TestWPTXPathBatch/evaluator-different-document.tentative.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 2101
+    wpt_runner_test.go:148: FAIL: evaluate operation on XML document, context node in XML document, no namespace resolver - Assertion failed: lengths differ: 1 !== 0
+        Stack: Error: Assertion failed: lengths differ: 1 !== 0
+        	at assert_array_equals (<eval>:29:37(21))
+        	at <eval>:21:22(10)
+        	at test (<eval>:5:7(4))
+        	at <eval>:20:5(23)
+    wpt_runner_test.go:148: FAIL: evaluate operation on HTML document, context node in HTML document, no namespace resolver - Assertion failed: at index 0: [object Object] !== [object Object]
+        Stack: Error: Assertion failed: at index 0: [object Object] !== [object Object]
+        	at assert_array_equals (<eval>:31:30(58))
+        	at <eval>:24:22(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:23:5(28)
+    wpt_runner_test.go:148: FAIL: evaluate operation on XML document, context node in HTML document, no namespace resolver - Assertion failed: at index 0: [object Object] !== [object Object]
+        Stack: Error: Assertion failed: at index 0: [object Object] !== [object Object]
+        	at assert_array_equals (<eval>:31:30(58))
+        	at <eval>:27:22(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:26:5(33)
+    wpt_runner_test.go:148: FAIL: evaluate operation on HTML document, context node in XML document, no namespace resolver - Assertion failed: lengths differ: 1 !== 0
+        Stack: Error: Assertion failed: lengths differ: 1 !== 0
+        	at assert_array_equals (<eval>:29:37(21))
+        	at <eval>:30:22(10)
+        	at test (<eval>:5:7(4))
+        	at <eval>:29:5(38)
+    wpt_runner_test.go:148: FAIL: evaluate operation on XML document, context node in XML document, with namespace resolver - Assertion failed: lengths differ: 1 !== 0
+        Stack: Error: Assertion failed: lengths differ: 1 !== 0
+        	at assert_array_equals (<eval>:29:37(21))
+        	at <eval>:33:22(11)
+        	at test (<eval>:5:7(4))
+        	at <eval>:32:5(43)
+    wpt_runner_test.go:148: FAIL: evaluate operation on HTML document, context node in HTML document, with namespace resolver - Assertion failed: at index 0: [object Object] !== [object Object]
+        Stack: Error: Assertion failed: at index 0: [object Object] !== [object Object]
+        	at assert_array_equals (<eval>:31:30(58))
+        	at <eval>:36:22(14)
+        	at test (<eval>:5:7(4))
+        	at <eval>:35:5(48)
+    wpt_runner_test.go:148: FAIL: evaluate operation on XML document, context node in HTML document, with namespace resolver - Assertion failed: at index 0: [object Object] !== [object Object]
+        Stack: Error: Assertion failed: at index 0: [object Object] !== [object Object]
+        	at assert_array_equals (<eval>:31:30(58))
+        	at <eval>:39:22(14)
+        	at test (<eval>:5:7(4))
+        	at <eval>:38:5(53)
+    wpt_runner_test.go:148: FAIL: evaluate operation on HTML document, context node in XML document, with namespace resolver - Assertion failed: lengths differ: 1 !== 0
+        Stack: Error: Assertion failed: lengths differ: 1 !== 0
+        	at assert_array_equals (<eval>:29:37(21))
+        	at <eval>:42:22(11)
+        	at test (<eval>:5:7(4))
+        	at <eval>:41:5(58)
+    wpt_runner_test.go:243: Total tests reported: 8
+=== RUN   TestWPTXPathBatch/expression-cross-realm.tentative.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 3287
+    wpt_runner_test.go:239: Script 2 (inline) ERROR: ReferenceError: promise_test is not defined at <eval>:33:13(25)
+    wpt_runner_test.go:243: Total tests reported: 0
+=== RUN   TestWPTXPathBatch/expression-different-document.tentative.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 2573
+    wpt_runner_test.go:148: FAIL: expression from XML document, context node in XML document, no namespace resolver - Object has no member 'createExpression'
+        Stack: TypeError: Object has no member 'createExpression'
+        	at <eval>:21:52(4)
+        	at test (<eval>:5:7(4))
+        	at <eval>:20:5(23)
+    wpt_runner_test.go:148: FAIL: expression from HTML document, context node in HTML document, no namespace resolver - Object has no member 'createExpression'
+        Stack: TypeError: Object has no member 'createExpression'
+        	at <eval>:25:54(4)
+        	at test (<eval>:5:7(4))
+        	at <eval>:24:5(28)
+    wpt_runner_test.go:148: FAIL: expression from XML document, context node in HTML document, no namespace resolver - Object has no member 'createExpression'
+        Stack: TypeError: Object has no member 'createExpression'
+        	at <eval>:29:52(4)
+        	at test (<eval>:5:7(4))
+        	at <eval>:28:5(33)
+    wpt_runner_test.go:148: FAIL: expression from HTML document, context node in XML document, no namespace resolver - Object has no member 'createExpression'
+        Stack: TypeError: Object has no member 'createExpression'
+        	at <eval>:33:54(4)
+        	at test (<eval>:5:7(4))
+        	at <eval>:32:5(38)
+    wpt_runner_test.go:148: FAIL: expression from XML document, context node in XML document, with namespace resolver - Object has no member 'createExpression'
+        Stack: TypeError: Object has no member 'createExpression'
+        	at <eval>:37:52(5)
+        	at test (<eval>:5:7(4))
+        	at <eval>:36:5(43)
+    wpt_runner_test.go:148: FAIL: expression from HTML document, context node in HTML document, with namespace resolver - Object has no member 'createExpression'
+        Stack: TypeError: Object has no member 'createExpression'
+        	at <eval>:41:54(5)
+        	at test (<eval>:5:7(4))
+        	at <eval>:40:5(48)
+    wpt_runner_test.go:148: FAIL: expression from XML document, context node in HTML document, with namespace resolver - Object has no member 'createExpression'
+        Stack: TypeError: Object has no member 'createExpression'
+        	at <eval>:45:52(5)
+        	at test (<eval>:5:7(4))
+        	at <eval>:44:5(53)
+    wpt_runner_test.go:148: FAIL: expression from HTML document, context node in XML document, with namespace resolver - Object has no member 'createExpression'
+        Stack: TypeError: Object has no member 'createExpression'
+        	at <eval>:49:54(5)
+        	at test (<eval>:5:7(4))
+        	at <eval>:48:5(58)
+    wpt_runner_test.go:243: Total tests reported: 8
+=== RUN   TestWPTXPathBatch/fn-concat.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 271
+    wpt_runner_test.go:148: FAIL: concat() arguments depending on the context node - evaluateString is not defined
+        Stack: ReferenceError: evaluateString is not defined
+        	at <eval>:4:31(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:243: Total tests reported: 1
+=== RUN   TestWPTXPathBatch/fn-contains.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 278
+    wpt_runner_test.go:148: FAIL: contains() arguments depending on the context node - evaluateBoolean is not defined
+        Stack: ReferenceError: evaluateBoolean is not defined
+        	at <eval>:4:30(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:243: Total tests reported: 1
+=== RUN   TestWPTXPathBatch/fn-id.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 1468
+    wpt_runner_test.go:148: FAIL: id("test1"): undefined - Assertion failed: Expected IDs test1, got 
+        Stack: Error: Assertion failed: Expected IDs test1, got 
+        	at assert_array_equals (<eval>:29:37(21))
+        	at <eval>:12:24(65)
+        	at test (<eval>:5:7(4))
+        	at testIdFunction (<eval>:3:7(18))
+        	at <eval>:15:15(8)
+    wpt_runner_test.go:148: FAIL: id("test1 test2"): undefined - Assertion failed: Expected IDs test1,test2, got 
+        Stack: Error: Assertion failed: Expected IDs test1,test2, got 
+        	at assert_array_equals (<eval>:29:37(21))
+        	at <eval>:12:24(65)
+        	at test (<eval>:5:7(4))
+        	at testIdFunction (<eval>:3:7(18))
+        	at <eval>:16:15(18)
+    wpt_runner_test.go:146: PASS: id("nonexistent"): undefined
+    wpt_runner_test.go:146: PASS: id("Test1"): undefined
+    wpt_runner_test.go:148: FAIL: id("duplicate"): undefined - Assertion failed: Expected IDs duplicate,duplicate, got 
+        Stack: Error: Assertion failed: Expected IDs duplicate,duplicate, got 
+        	at assert_array_equals (<eval>:29:37(21))
+        	at <eval>:12:24(65)
+        	at test (<eval>:5:7(4))
+        	at testIdFunction (<eval>:3:7(18))
+        	at <eval>:19:15(40)
+    wpt_runner_test.go:148: FAIL: id("test-1"): undefined - Assertion failed: Expected IDs test-1, got 
+        Stack: Error: Assertion failed: Expected IDs test-1, got 
+        	at assert_array_equals (<eval>:29:37(21))
+        	at <eval>:12:24(65)
+        	at test (<eval>:5:7(4))
+        	at testIdFunction (<eval>:3:7(18))
+        	at <eval>:20:15(48)
+    wpt_runner_test.go:146: PASS: id(""): undefined
+    wpt_runner_test.go:148: FAIL: id(" test1 "): undefined - Assertion failed: Expected IDs test1, got 
+        Stack: Error: Assertion failed: Expected IDs test1, got 
+        	at assert_array_equals (<eval>:29:37(21))
+        	at <eval>:12:24(65)
+        	at test (<eval>:5:7(4))
+        	at testIdFunction (<eval>:3:7(18))
+        	at <eval>:22:15(62)
+    wpt_runner_test.go:243: Total tests reported: 8
+=== RUN   TestWPTXPathBatch/fn-lang.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 989
+    wpt_runner_test.go:148: FAIL: lang("en"): undefined - Assertion failed: undefined !== false
+        Stack: Error: Assertion failed: undefined !== false
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:7:18(31)
+        	at test (<eval>:5:7(4))
+        	at testFirstChild (<eval>:3:7(18))
+        	at <eval>:10:15(5)
+    wpt_runner_test.go:148: FAIL: lang("en"): undefined - Assertion failed: undefined !== false
+        Stack: Error: Assertion failed: undefined !== false
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:7:18(31)
+        	at test (<eval>:5:7(4))
+        	at testFirstChild (<eval>:3:7(18))
+        	at <eval>:11:15(10)
+    wpt_runner_test.go:148: FAIL: lang("en"): undefined - Assertion failed: undefined !== false
+        Stack: Error: Assertion failed: undefined !== false
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:7:18(31)
+        	at test (<eval>:5:7(4))
+        	at testFirstChild (<eval>:3:7(18))
+        	at <eval>:12:15(15)
+    wpt_runner_test.go:148: FAIL: lang("en"): undefined - Assertion failed: undefined !== false
+        Stack: Error: Assertion failed: undefined !== false
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:7:18(31)
+        	at test (<eval>:5:7(4))
+        	at testFirstChild (<eval>:3:7(18))
+        	at <eval>:13:15(20)
+    wpt_runner_test.go:148: FAIL: lang("ja"): undefined - Assertion failed: undefined !== false
+        Stack: Error: Assertion failed: undefined !== false
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:7:18(31)
+        	at test (<eval>:5:7(4))
+        	at testFirstChild (<eval>:3:7(18))
+        	at <eval>:14:15(25)
+    wpt_runner_test.go:148: FAIL: lang("ja"): undefined - Assertion failed: undefined !== false
+        Stack: Error: Assertion failed: undefined !== false
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:7:18(31)
+        	at test (<eval>:5:7(4))
+        	at testFirstChild (<eval>:3:7(18))
+        	at <eval>:15:15(30)
+    wpt_runner_test.go:148: FAIL: lang("ko"): undefined - Assertion failed: undefined !== false
+        Stack: Error: Assertion failed: undefined !== false
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:7:18(31)
+        	at test (<eval>:5:7(4))
+        	at testFirstChild (<eval>:3:7(18))
+        	at <eval>:16:15(35)
+    wpt_runner_test.go:243: Total tests reported: 7
+=== RUN   TestWPTXPathBatch/fn-normalize-space.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 539
+    wpt_runner_test.go:148: FAIL: normalize-space() without arguments - Assertion failed: undefined !== a b
+        Stack: Error: Assertion failed: undefined !== a b
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:5:16(12)
+        	at test (<eval>:5:7(4))
+        	at <eval>:4:5(5)
+    wpt_runner_test.go:148: FAIL: normalize-space() should handle only #x20, #x9, #xD, and #xA - Assertion failed: undefined !== a b c
+        Stack: Error: Assertion failed: undefined !== a b c
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:8:16(6)
+        	at test (<eval>:5:7(4))
+        	at <eval>:7:5(10)
+    wpt_runner_test.go:243: Total tests reported: 2
+=== RUN   TestWPTXPathBatch/fn-starts-with.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 280
+    wpt_runner_test.go:148: FAIL: starts-with() arguments depending on the context node - evaluateBoolean is not defined
+        Stack: ReferenceError: evaluateBoolean is not defined
+        	at <eval>:4:30(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:243: Total tests reported: 1
+=== RUN   TestWPTXPathBatch/fn-substring-after.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 300
+    wpt_runner_test.go:148: FAIL: substring-after() arguments depending on the context node - evaluateString is not defined
+        Stack: ReferenceError: evaluateString is not defined
+        	at <eval>:4:31(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:243: Total tests reported: 1
+=== RUN   TestWPTXPathBatch/fn-substring-before.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 302
+    wpt_runner_test.go:148: FAIL: substring-before() arguments depending on the context node - evaluateString is not defined
+        Stack: ReferenceError: evaluateString is not defined
+        	at <eval>:4:31(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:243: Total tests reported: 1
+=== RUN   TestWPTXPathBatch/fn-substring.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 294
+    wpt_runner_test.go:148: FAIL: substring() arguments depending on the context node - evaluateString is not defined
+        Stack: ReferenceError: evaluateString is not defined
+        	at <eval>:4:31(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:243: Total tests reported: 1
+=== RUN   TestWPTXPathBatch/fn-translate.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 316
+    wpt_runner_test.go:148: FAIL: translate() arguments depending on the context node - evaluateString is not defined
+        Stack: ReferenceError: evaluateString is not defined
+        	at <eval>:4:31(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:243: Total tests reported: 1
+=== RUN   TestWPTXPathBatch/lexical-structure.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 712
+    wpt_runner_test.go:148: FAIL: Literal: Only ' and " should be handled as literal quotes. - Expected DOMException SyntaxError but no error was thrown
+        Stack: Error: Expected DOMException SyntaxError but no error was thrown
+        	at assert_throws_dom (<eval>:26:10(21))
+        	at <eval>:7:20(12)
+        	at test (<eval>:5:7(4))
+        	at <eval>:4:5(5)
+    wpt_runner_test.go:148: FAIL: ExprWhitespace: Only #x20 #x9 #xD or #xA must be handled as a whitespace. - Expected DOMException SyntaxError but no error was thrown
+        Stack: Error: Expected DOMException SyntaxError but no error was thrown
+        	at assert_throws_dom (<eval>:26:10(21))
+        	at <eval>:13:20(8)
+        	at test (<eval>:5:7(4))
+        	at <eval>:11:5(10)
+    wpt_runner_test.go:243: Total tests reported: 2
+=== RUN   TestWPTXPathBatch/node-set-tree-order.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 498
+    wpt_runner_test.go:148: FAIL: Temporary node sets created during evaluation must be in tree order - Assertion failed: lengths differ: 0 !== 1
+        Stack: Error: Assertion failed: lengths differ: 0 !== 1
+        	at assert_array_equals (<eval>:29:37(21))
+        	at <eval>:13:22(21)
+        	at test (<eval>:5:7(4))
+        	at <eval>:11:5(10)
+    wpt_runner_test.go:243: Total tests reported: 1
+=== RUN   TestWPTXPathBatch/node-sets.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 623
+    wpt_runner_test.go:148: FAIL: | operator should evaluate both sides of expressions with the same context node - Assertion failed: 1 !== 2
+        Stack: Error: Assertion failed: 1 !== 2
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:12:16(23)
+        	at test (<eval>:5:7(4))
+        	at <eval>:8:5(5)
+    wpt_runner_test.go:243: Total tests reported: 1
+=== RUN   TestWPTXPathBatch/numbers.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 1366
+    wpt_runner_test.go:148: FAIL: "+" operator depending on the context node - evaluateNumber is not defined
+        Stack: ReferenceError: evaluateNumber is not defined
+        	at <eval>:4:31(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:148: FAIL: "-" operator depending on the context node - evaluateNumber is not defined
+        Stack: ReferenceError: evaluateNumber is not defined
+        	at <eval>:9:31(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:6:5(8)
+    wpt_runner_test.go:148: FAIL: "*" operator depending on the context node - evaluateNumber is not defined
+        Stack: ReferenceError: evaluateNumber is not defined
+        	at <eval>:14:31(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:11:5(13)
+    wpt_runner_test.go:148: FAIL: "div" operator depending on the context node - evaluateNumber is not defined
+        Stack: ReferenceError: evaluateNumber is not defined
+        	at <eval>:19:31(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:16:5(18)
+    wpt_runner_test.go:148: FAIL: "mod" operator depending on the context node - evaluateNumber is not defined
+        Stack: ReferenceError: evaluateNumber is not defined
+        	at <eval>:24:31(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:21:5(23)
+    wpt_runner_test.go:243: Total tests reported: 5
+=== RUN   TestWPTXPathBatch/predicates.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 622
+    wpt_runner_test.go:148: FAIL: An expression in a predicate should not change the context node - Assertion failed: 0 !== 1
+        Stack: Error: Assertion failed: 0 !== 1
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:12:16(23)
+        	at test (<eval>:5:7(4))
+        	at <eval>:8:5(5)
+    wpt_runner_test.go:243: Total tests reported: 1
+=== RUN   TestWPTXPathBatch/resolver-callback-interface-cross-realm.tentative.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 2901
+    wpt_runner_test.go:239: Script 2 (inline) ERROR: ReferenceError: setup is not defined at <eval>:1:6(8)
+    wpt_runner_test.go:243: Total tests reported: 0
+=== RUN   TestWPTXPathBatch/resolver-callback-interface.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 3100
+    wpt_runner_test.go:148: FAIL: callable resolver - Assertion failed: 0 !== 1
+        Stack: Error: Assertion failed: 0 !== 1
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:8:16(14)
+        	at test (<eval>:5:7(4))
+        	at <eval>:2:5(3)
+    wpt_runner_test.go:148: FAIL: callable resolver: result is not cached - Assertion failed: 0 !== 2
+        Stack: Error: Assertion failed: 0 !== 2
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:18:16(24)
+        	at test (<eval>:5:7(4))
+        	at <eval>:10:5(8)
+    wpt_runner_test.go:239: Script 2 (inline) ERROR: ReferenceError: promise_test is not defined at <eval>:20:13(13)
+    wpt_runner_test.go:243: Total tests reported: 2
+=== RUN   TestWPTXPathBatch/resolver-non-string-result.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 1099
+    wpt_runner_test.go:239: Script 2 (inline) ERROR: ReferenceError: promise_test is not defined at <eval>:2:13(3)
+    wpt_runner_test.go:243: Total tests reported: 0
+=== RUN   TestWPTXPathBatch/result-iterateNext.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 2730
+    wpt_runner_test.go:148: FAIL: Using an ordered iterator without modifying the dom should yield the expected elements in correct order without errors. - Assertion failed: [object Object] !== [object Object]
+        Stack: Error: Assertion failed: [object Object] !== [object Object]
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:19:16(14)
+        	at test (<eval>:5:7(4))
+        	at <eval>:17:5(6)
+    wpt_runner_test.go:146: PASS: Using an unordered iterator without modifying the dom should yield the correct number of elements without errors.
+    wpt_runner_test.go:148: FAIL: invalidIteratorState should be false for non-iterable results. - Cannot read property 'add_cleanup' of undefined or null
+        Stack: TypeError: Cannot read property 'add_cleanup' of undefined or null
+        	at invalidate_iterator (<eval>:13:3(15))
+        	at <eval>:34:22(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:31:5(16)
+    wpt_runner_test.go:148: FAIL: Calling iterateNext on a non-iterable XPathResult should throw a TypeError. - Expected TypeError but no error was thrown
+        Stack: Error: Expected TypeError but no error was thrown
+        	at assert_throws_js (<eval>:22:10(37))
+        	at <eval>:39:19(9)
+        	at test (<eval>:5:7(4))
+        	at <eval>:37:5(21)
+    wpt_runner_test.go:148: FAIL: Calling iterateNext on a non-iterable XPathResult after modifying the DOM should throw a TypeError. - Cannot read property 'add_cleanup' of undefined or null
+        Stack: TypeError: Cannot read property 'add_cleanup' of undefined or null
+        	at invalidate_iterator (<eval>:13:3(15))
+        	at <eval>:43:22(8)
+        	at test (<eval>:5:7(4))
+        	at <eval>:41:5(26)
+    wpt_runner_test.go:148: FAIL: Calling iterateNext after having modified the DOM should throw an exception. - Cannot read property 'add_cleanup' of undefined or null
+        Stack: TypeError: Cannot read property 'add_cleanup' of undefined or null
+        	at invalidate_iterator (<eval>:13:3(15))
+        	at <eval>:49:22(12)
+        	at test (<eval>:5:7(4))
+        	at <eval>:46:5(31)
+    wpt_runner_test.go:148: FAIL: Calling iterateNext after having modified the DOM should throw an exception even if the iterator is exhausted. - Cannot read property 'add_cleanup' of undefined or null
+        Stack: TypeError: Cannot read property 'add_cleanup' of undefined or null
+        	at invalidate_iterator (<eval>:13:3(15))
+        	at <eval>:59:22(16)
+        	at test (<eval>:5:7(4))
+        	at <eval>:55:5(36)
+    wpt_runner_test.go:243: Total tests reported: 7
+=== RUN   TestWPTXPathBatch/text-html-attributes.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 3042
+    wpt_runner_test.go:148: FAIL: Select html element based on attribute - Assertion failed: at index 0: [object Object] !== [object Object]
+        Stack: Error: Assertion failed: at index 0: [object Object] !== [object Object]
+        	at assert_array_equals (<eval>:31:30(58))
+        	at test_xpath_succeeds (<eval>:12:22(44))
+        	at <eval>:31:22(9)
+        	at test (<eval>:5:7(4))
+        	at <eval>:30:5(7)
+    wpt_runner_test.go:148: FAIL: Select html element based on attribute mixed case - Assertion failed: lengths differ: 0 !== 1
+        Stack: Error: Assertion failed: lengths differ: 0 !== 1
+        	at assert_array_equals (<eval>:29:37(21))
+        	at test_xpath_succeeds (<eval>:12:22(44))
+        	at <eval>:34:22(9)
+        	at test (<eval>:5:7(4))
+        	at <eval>:33:5(12)
+    wpt_runner_test.go:148: FAIL: Select both HTML and SVG elements based on attribute - Assertion failed: at index 0: [object Object] !== [object Object]
+        Stack: Error: Assertion failed: at index 0: [object Object] !== [object Object]
+        	at assert_array_equals (<eval>:31:30(58))
+        	at test_xpath_succeeds (<eval>:12:22(44))
+        	at <eval>:37:22(20)
+        	at test (<eval>:5:7(4))
+        	at <eval>:36:5(17)
+    wpt_runner_test.go:148: FAIL: Select HTML element with non-ascii attribute 1 - Assertion failed: at index 0: [object Object] !== [object Object]
+        Stack: Error: Assertion failed: at index 0: [object Object] !== [object Object]
+        	at assert_array_equals (<eval>:31:30(58))
+        	at test_xpath_succeeds (<eval>:12:22(44))
+        	at <eval>:40:22(9)
+        	at test (<eval>:5:7(4))
+        	at <eval>:39:5(22)
+    wpt_runner_test.go:146: PASS: Select HTML element with non-ascii attribute 2
+    wpt_runner_test.go:148: FAIL: Select HTML element with non-ascii attribute 3 - Assertion failed: lengths differ: 0 !== 1
+        Stack: Error: Assertion failed: lengths differ: 0 !== 1
+        	at assert_array_equals (<eval>:29:37(21))
+        	at test_xpath_succeeds (<eval>:12:22(44))
+        	at <eval>:46:22(9)
+        	at test (<eval>:5:7(4))
+        	at <eval>:45:5(32)
+    wpt_runner_test.go:146: PASS: Select SVG element based on mixed case attribute
+    wpt_runner_test.go:148: FAIL: Select both HTML and SVG elements based on mixed case attribute - Assertion failed: lengths differ: 0 !== 1
+        Stack: Error: Assertion failed: lengths differ: 0 !== 1
+        	at assert_array_equals (<eval>:29:37(21))
+        	at test_xpath_succeeds (<eval>:12:22(44))
+        	at <eval>:52:22(9)
+        	at test (<eval>:5:7(4))
+        	at <eval>:51:5(42)
+    wpt_runner_test.go:148: FAIL: Select SVG elements with refX attribute - Assertion failed: at index 0: [object Object] !== [object Object]
+        Stack: Error: Assertion failed: at index 0: [object Object] !== [object Object]
+        	at assert_array_equals (<eval>:31:30(58))
+        	at test_xpath_succeeds (<eval>:12:22(44))
+        	at <eval>:55:22(9)
+        	at test (<eval>:5:7(4))
+        	at <eval>:54:5(47)
+    wpt_runner_test.go:146: PASS: Select SVG elements with refX attribute incorrect case
+    wpt_runner_test.go:146: PASS: Select SVG elements with refX attribute lowercase
+    wpt_runner_test.go:148: FAIL: Select SVG element with non-ascii attribute 1 - Assertion failed: at index 0: [object Object] !== [object Object]
+        Stack: Error: Assertion failed: at index 0: [object Object] !== [object Object]
+        	at assert_array_equals (<eval>:31:30(58))
+        	at test_xpath_succeeds (<eval>:12:22(44))
+        	at <eval>:64:22(9)
+        	at test (<eval>:5:7(4))
+        	at <eval>:63:5(62)
+    wpt_runner_test.go:146: PASS: Select SVG element with non-ascii attribute 2
+    wpt_runner_test.go:148: FAIL: xmlns attribute - Assertion failed: lengths differ: 1 !== 0
+        Stack: Error: Assertion failed: lengths differ: 1 !== 0
+        	at assert_array_equals (<eval>:29:37(21))
+        	at test_xpath_succeeds (<eval>:12:22(44))
+        	at <eval>:70:22(4)
+        	at test (<eval>:5:7(4))
+        	at <eval>:69:5(72)
+    wpt_runner_test.go:148: FAIL: svg element with XLink attribute - Assertion failed: lengths differ: 0 !== 1
+        Stack: Error: Assertion failed: lengths differ: 0 !== 1
+        	at assert_array_equals (<eval>:29:37(21))
+        	at test_xpath_succeeds (<eval>:12:22(44))
+        	at <eval>:73:22(10)
+        	at test (<eval>:5:7(4))
+        	at <eval>:72:5(77)
+    wpt_runner_test.go:243: Total tests reported: 15
+=== RUN   TestWPTXPathBatch/text-html-elements.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 2264
+    wpt_runner_test.go:148: FAIL: HTML elements no namespace prefix - Assertion failed: at index 0: [object Object] !== [object Object]
+        Stack: Error: Assertion failed: at index 0: [object Object] !== [object Object]
+        	at assert_array_equals (<eval>:31:30(58))
+        	at test_xpath_succeeds (<eval>:12:22(44))
+        	at <eval>:30:22(7)
+        	at test (<eval>:5:7(4))
+        	at <eval>:29:5(7)
+    wpt_runner_test.go:148: FAIL: HTML elements namespace prefix - Assertion failed: lengths differ: 0 !== 2
+        Stack: Error: Assertion failed: lengths differ: 0 !== 2
+        	at assert_array_equals (<eval>:29:37(21))
+        	at test_xpath_succeeds (<eval>:12:22(44))
+        	at <eval>:33:22(8)
+        	at test (<eval>:5:7(4))
+        	at <eval>:32:5(12)
+    wpt_runner_test.go:148: FAIL: HTML elements mixed use of prefix - Assertion failed: lengths differ: 0 !== 2
+        Stack: Error: Assertion failed: lengths differ: 0 !== 2
+        	at assert_array_equals (<eval>:29:37(21))
+        	at test_xpath_succeeds (<eval>:12:22(44))
+        	at <eval>:36:22(8)
+        	at test (<eval>:5:7(4))
+        	at <eval>:35:5(17)
+    wpt_runner_test.go:148: FAIL: SVG elements no namespace prefix - Assertion failed: lengths differ: 2 !== 0
+        Stack: Error: Assertion failed: lengths differ: 2 !== 0
+        	at assert_array_equals (<eval>:29:37(21))
+        	at test_xpath_succeeds (<eval>:12:22(44))
+        	at <eval>:39:22(4)
+        	at test (<eval>:5:7(4))
+        	at <eval>:38:5(22)
+    wpt_runner_test.go:148: FAIL: SVG elements namespace prefix - Assertion failed: lengths differ: 0 !== 2
+        Stack: Error: Assertion failed: lengths differ: 0 !== 2
+        	at assert_array_equals (<eval>:29:37(21))
+        	at test_xpath_succeeds (<eval>:12:22(44))
+        	at <eval>:42:22(8)
+        	at test (<eval>:5:7(4))
+        	at <eval>:41:5(27)
+    wpt_runner_test.go:148: FAIL: HTML elements mixed case - Assertion failed: lengths differ: 0 !== 2
+        Stack: Error: Assertion failed: lengths differ: 0 !== 2
+        	at assert_array_equals (<eval>:29:37(21))
+        	at test_xpath_succeeds (<eval>:12:22(44))
+        	at <eval>:45:22(7)
+        	at test (<eval>:5:7(4))
+        	at <eval>:44:5(32)
+    wpt_runner_test.go:146: PASS: SVG elements mixed case selector
+    wpt_runner_test.go:148: FAIL: Non-ascii HTML element - Assertion failed: at index 0: [object Object] !== [object Object]
+        Stack: Error: Assertion failed: at index 0: [object Object] !== [object Object]
+        	at assert_array_equals (<eval>:31:30(58))
+        	at test_xpath_succeeds (<eval>:12:22(44))
+        	at <eval>:51:22(8)
+        	at test (<eval>:5:7(4))
+        	at <eval>:50:5(42)
+    wpt_runner_test.go:146: PASS: Non-ascii HTML element2
+    wpt_runner_test.go:148: FAIL: Non-ascii HTML element3 - Assertion failed: lengths differ: 0 !== 1
+        Stack: Error: Assertion failed: lengths differ: 0 !== 1
+        	at assert_array_equals (<eval>:29:37(21))
+        	at test_xpath_succeeds (<eval>:12:22(44))
+        	at <eval>:57:22(8)
+        	at test (<eval>:5:7(4))
+        	at <eval>:56:5(52)
+    wpt_runner_test.go:148: FAIL: Throw with invalid prefix - Expected DOMException NAMESPACE_ERR but no error was thrown
+        Stack: Error: Expected DOMException NAMESPACE_ERR but no error was thrown
+        	at assert_throws_dom (<eval>:26:10(21))
+        	at test_xpath_throws (<eval>:16:20(10))
+        	at <eval>:60:20(4)
+        	at test (<eval>:5:7(4))
+        	at <eval>:59:5(57)
+    wpt_runner_test.go:243: Total tests reported: 11
+=== RUN   TestWPTXPathBatch/variables-in-expression-crash.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 0 (inline), length: 58
+    wpt_runner_test.go:243: Total tests reported: 0
+=== RUN   TestWPTXPathBatch/xml_xpath_runner.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 1762
+    wpt_runner_test.go:239: Script 2 (inline) ERROR: ReferenceError: setup is not defined at <eval>:1:6(7)
+    wpt_runner_test.go:243: Total tests reported: 0
+=== RUN   TestWPTXPathBatch/xpath-evaluate-crash.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 1 (inline), length: 255
+    wpt_runner_test.go:239: Script 1 (inline) ERROR: ReferenceError: XPathEvaluator is not defined at <eval>:10:7(27)
+    wpt_runner_test.go:243: Total tests reported: 0
+=== RUN   TestWPTXPathBatch/xpath-shadow-dom.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 1407
+    wpt_runner_test.go:148: FAIL: XPath //span should find element in Declarative Shadow DOM when evaluated on the element itself - Cannot read property 'getElementById' of undefined or null
+        Stack: TypeError: Cannot read property 'getElementById' of undefined or null
+        	at <eval>:3:21(8)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:148: FAIL: XPath //span should find element in Imperative Shadow DOM when evaluated on the element itself - Class extends value is not a constructor or null
+        Stack: TypeError: Class extends value is not a constructor or null
+        	at <eval>:11:3(3)
+        	at test (<eval>:5:7(4))
+        	at <eval>:10:5(8)
+    wpt_runner_test.go:243: Total tests reported: 2
+=== RUN   TestWPTXPathBatch/xpathevaluatorbase-creatensresolver.html
+2026/02/01 21:03:19 Start Goja JS Engine
+    wpt_runner_test.go:230: Running script 2 (inline), length: 1863
+    wpt_runner_test.go:239: Script 2 (inline) ERROR: ReferenceError: XPathEvaluator is not defined at <eval>:1:16(3)
+    wpt_runner_test.go:243: Total tests reported: 0
+--- FAIL: TestWPTXPathBatch (0.06s)
+    --- FAIL: TestWPTXPathBatch/booleans.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/document.tentative.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/elements-are-parents-of-their-attributes.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/evaluator-constructor.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/evaluator-cross-realm.tentative.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/evaluator-different-document.tentative.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/expression-cross-realm.tentative.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/expression-different-document.tentative.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/fn-concat.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/fn-contains.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/fn-id.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/fn-lang.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/fn-normalize-space.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/fn-starts-with.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/fn-substring-after.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/fn-substring-before.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/fn-substring.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/fn-translate.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/lexical-structure.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/node-set-tree-order.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/node-sets.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/numbers.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/predicates.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/resolver-callback-interface-cross-realm.tentative.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/resolver-callback-interface.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/resolver-non-string-result.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/result-iterateNext.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/text-html-attributes.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/text-html-elements.html (0.00s)
+    --- PASS: TestWPTXPathBatch/variables-in-expression-crash.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/xml_xpath_runner.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/xpath-evaluate-crash.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/xpath-shadow-dom.html (0.00s)
+    --- FAIL: TestWPTXPathBatch/xpathevaluatorbase-creatensresolver.html (0.00s)
+FAIL
+FAIL	command-line-arguments	2.072s
+FAIL

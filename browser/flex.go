@@ -47,7 +47,7 @@ func createFlexNode(n *nodes.Node) *flex.Node {
 
 			ui := NewLabelFunc(txt, n)
 			kid := &duit.Kid{UI: ui}
-			
+
 			avail := 10000
 			if widthMode == flex.MeasureModeExactly || widthMode == flex.MeasureModeAtMost {
 				avail = int(width)
@@ -78,13 +78,13 @@ func createFlexNode(n *nodes.Node) *flex.Node {
 
 func applyStyles(n *nodes.Node, fn *flex.Node) {
 	// Dimensions
-	if w := n.Map.Width(); w > 0 {
+	if w, err := n.CssPx("width"); err == nil {
 		fn.StyleSetWidth(float32(w))
 	}
-	if h := n.Map.Height(); h > 0 {
+	if h, err := n.CssPx("height"); err == nil {
 		fn.StyleSetHeight(float32(h))
 	}
-	
+
 	// Min/Max Dimensions
 	if minW, err := n.CssPx("min-width"); err == nil && minW > 0 {
 		fn.StyleSetMinWidth(float32(minW))
@@ -134,12 +134,12 @@ func applyStyles(n *nodes.Node, fn *flex.Node) {
 			fn.StyleSetFlexShrink(float32(f))
 		}
 	}
-	
+
 	// Wrap
 	if val := n.Css("flex-wrap"); val != "" {
 		fn.StyleSetFlexWrap(parseWrap(val))
 	}
-	
+
 	// Alignments
 	if val := n.Css("justify-content"); val != "" {
 		fn.StyleSetJustifyContent(parseJustify(val))
@@ -169,9 +169,9 @@ func applyStyles(n *nodes.Node, fn *flex.Node) {
 		fn.StyleSetMargin(flex.EdgeLeft, float32(m.Left))
 		fn.StyleSetMargin(flex.EdgeRight, float32(m.Right))
 	}
-	
+
 	// Border
-	// Tlbr usually handles top/bottom/left/right properties. 
+	// Tlbr usually handles top/bottom/left/right properties.
 	// We try "border-width" first, then fallbacks.
 	if b, err := n.Tlbr("border-width"); err == nil {
 		fn.StyleSetBorder(flex.EdgeTop, float32(b.Top))

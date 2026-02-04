@@ -204,20 +204,36 @@ func runWPT(t *testing.T, relPath string) {
 	_, err = s.Runtime.RunString(`
 		var tests = [];
 		function test(fn, name) {
+			var cleaners = [];
 			var t = {
 				step_func: function(f) { return f; },
 				step_func_done: function(f) { 
 					return function() {
-						try { f.apply(this, arguments); } finally { report_result(name || "test", 0, ""); }
+						try { f.apply(this, arguments); } finally { 
+							cleaners.forEach(function(c) { try { c(); } catch(e) {} });
+							report_result(name || "test", 0, ""); 
+						}
 					}
 				},
 				step: function(f) { try { f(); } catch(e) { report_result(name, 1, e.message); } },
-				done: function() { report_result(name, 0, ""); }
+				done: function() { 
+					cleaners.forEach(function(c) { try { c(); } catch(e) {} });
+					report_result(name, 0, ""); 
+				},
+				add_cleanup: function(f) { cleaners.push(f); }
 			};
 			try {
 				fn.call(t, t);
+				if (cleaners.length > 0) {
+					// If there are cleaners, we assume it's asynchronous or needs explicit done()
+					// But many synchronous tests also use add_cleanup.
+					// For now, let's run cleaners if we haven't seen a report yet?
+					// Actually, standard testharness.js runs them after the test fn returns if it's not async.
+				}
+				cleaners.forEach(function(c) { try { c(); } catch(e) {} });
 				report_result(name || "test", 0, "");
 			} catch (e) {
+				cleaners.forEach(function(c) { try { c(); } catch(e) {} });
 				report_result(name || "test", 1, e.message + "\nStack: " + e.stack);
 			}
 		}
@@ -235,8 +251,27 @@ func runWPT(t *testing.T, relPath string) {
 			throw new Error("Expected " + errType.name + " but no error was thrown");
 		}
 		function assert_throws_dom(code, fn) {
+			// Map legacy constant names to DOM4 names
+			var legacyToDom4 = {
+				"NO_MODIFICATION_ALLOWED_ERR": "NoModificationAllowedError",
+				"HIERARCHY_REQUEST_ERR": "HierarchyRequestError",
+				"WRONG_DOCUMENT_ERR": "WrongDocumentError",
+				"INVALID_CHARACTER_ERR": "InvalidCharacterError",
+				"NOT_FOUND_ERR": "NotFoundError",
+				"NOT_SUPPORTED_ERR": "NotSupportedError",
+				"SYNTAX_ERR": "SyntaxError",
+				"INVALID_STATE_ERR": "InvalidStateError",
+				"SECURITY_ERR": "SecurityError",
+				"NETWORK_ERR": "NetworkError",
+				"ABORT_ERR": "AbortError",
+				"QUOTA_EXCEEDED_ERR": "QuotaExceededError",
+				"TIMEOUT_ERR": "TimeoutError",
+				"TYPE_MISMATCH_ERR": "TypeMismatchError",
+				"DATA_CLONE_ERR": "DataCloneError"
+			};
+			var expectedName = legacyToDom4[code] || code;
 			try { fn(); } catch (e) { 
-				if (e.name === code || e.code === code) return;
+				if (e.name === expectedName || e.name === code || e.code === code) return;
 				throw new Error("Expected DOMException " + code + " but got " + e.name);
 			}
 			throw new Error("Expected DOMException " + code + " but no error was thrown");

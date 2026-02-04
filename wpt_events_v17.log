@@ -1,0 +1,12 @@
+=== RUN   TestWPTEventsBatch
+=== RUN   TestWPTEventsBatch/CustomEvent.html
+2026/02/02 03:16:23 Start Goja JS Engine
+    wpt_runner_test.go:308: Running script 2 (inline), length: 866
+    wpt_runner_test.go:197: PASS: CustomEvent dispatching.
+    wpt_runner_test.go:197: PASS: First parameter to initCustomEvent should be mandatory.
+    wpt_runner_test.go:197: PASS: initCustomEvent's default parameter values.
+    wpt_runner_test.go:321: Total tests reported: 3
+--- PASS: TestWPTEventsBatch (0.01s)
+    --- PASS: TestWPTEventsBatch/CustomEvent.html (0.00s)
+PASS
+ok  	command-line-arguments	2.019s

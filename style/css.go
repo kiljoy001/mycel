@@ -3,13 +3,14 @@ package style
 import (
 	"bytes"
 	"fmt"
-	"github.com/andybalholm/cascadia"
-	"github.com/psilva261/mycel"
-	"github.com/psilva261/mycel/logger"
-	"github.com/tdewolff/parse/v2"
-	"github.com/tdewolff/parse/v2/css"
 	"io"
 	"strings"
+
+	"github.com/andybalholm/cascadia"
+	"github.com/psilva261/mycel"
+	log "github.com/psilva261/mycel/logger"
+	"github.com/tdewolff/parse/v2"
+	"github.com/tdewolff/parse/v2/css"
 )
 
 // Sheet represents a stylesheet with rules.
@@ -152,7 +153,9 @@ func Parse(str string, inline bool) (s Sheet, err error) {
 			}
 			if gt == css.DeclarationGrammar || gt == css.CustomPropertyGrammar {
 				d.Val = strings.TrimSpace(d.Val)
-				r.Declarations = append(r.Declarations, d)
+				if !strings.HasPrefix(d.Val, ":") {
+					r.Declarations = append(r.Declarations, d)
+				}
 			}
 		case css.EndRulesetGrammar, css.EndAtRuleGrammar:
 			var r Rule

@@ -1,0 +1,85 @@
+=== RUN   TestWPTEventsBatch
+=== RUN   TestWPTEventsBatch/CustomEvent.html
+2026/02/02 03:03:21 Start Goja JS Engine
+    wpt_runner_test.go:308: Running script 2 (inline), length: 866
+DEBUG: dispatchEvent started
+DEBUG: event type=foo
+DEBUG: invoke: currentTarget=[object Object] eventType=foo
+    wpt_runner_test.go:312: Script 2 (inline) PANICKED: runtime error: invalid memory address or nil pointer dereference
+        goroutine 19 [running]:
+        runtime/debug.Stack()
+        	/usr/local/go/src/runtime/debug/stack.go:26 +0x5e
+        command-line-arguments.runWPT.func3.1()
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:312 +0x66
+        panic({0xe3f100?, 0x18687f0?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*Runtime).RunProgram.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1454 +0x28d
+        panic({0xe3f100?, 0x18687f0?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*vm).handleThrow(0xc000172000, {0xe3f100, 0x18687f0})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:841 +0x405
+        github.com/dop251/goja.(*vm).runTryInner.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:883 +0x3f
+        panic({0xe3f100?, 0x18687f0?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*vm).handleThrow(0xc000172000, {0xe3f100, 0x18687f0})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:841 +0x405
+        github.com/dop251/goja.(*vm).runTryInner.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:883 +0x3f
+        panic({0xe3f100?, 0x18687f0?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        command-line-arguments.(*JS).initPrototypes.func29.1(0xc00027f020)
+        	/home/scott/Repo/mycel/js/js.go:854 +0xfe
+        command-line-arguments.(*JS).initPrototypes.func29({{0x10aead8, 0xc00027f020}, {0xc00036cbe8, 0x1, 0x1a}})
+        	/home/scott/Repo/mycel/js/js.go:887 +0x4b9
+        github.com/dop251/goja.(*nativeFuncObject).vmCall(0xc0002f0820, 0xc000172000, 0x1)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:571 +0x184
+        github.com/dop251/goja.call.exec(0xd?, 0xc000172000)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:3642 +0x66
+        github.com/dop251/goja.(*vm).run(0xc000172000)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:635 +0x5b
+        github.com/dop251/goja.(*vm).runTryInner(0xc000172000?)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:887 +0x52
+        github.com/dop251/goja.(*baseJsFuncObject).__call(0xc0002fc180, {0xc0003464e0?, 0x1, 0x4126e5?}, {0x0, 0x0}, {0x10aead8?, 0xc000395ef0?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:434 +0x711
+        github.com/dop251/goja.(*baseJsFuncObject)._call(...)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:450
+        github.com/dop251/goja.(*baseJsFuncObject).call(0x7477cb1b4108?, {{0x10aead8, 0xc000395ef0}, {0xc0003464e0, 0x1, 0x2}}, {0x0?, 0x0?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:458 +0x76
+        github.com/dop251/goja.(*baseJsFuncObject).Call(...)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:390
+        github.com/dop251/goja.(*Runtime).functionproto_call(0xc0002fc180?, {{0x10aead8, 0xc000395e60}, {0xc0003464d0, 0x2, 0x3}})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/builtin_function.go:113 +0x114
+        github.com/dop251/goja.(*nativeFuncObject).vmCall(0xc00031d220, 0xc000172000, 0x2)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:571 +0x184
+        github.com/dop251/goja.call.exec(0x4?, 0xc000172000)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:3642 +0x66
+        github.com/dop251/goja.(*vm).run(0xc000172000)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:635 +0x5b
+        github.com/dop251/goja.(*vm).runTryInner(0x0?)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:887 +0x52
+        github.com/dop251/goja.(*vm).runTry(0xc000172000)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:873 +0x1e5
+        github.com/dop251/goja.(*Runtime).RunProgram(0xc00016c008, 0xc00033a460)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1476 +0x43c
+        github.com/dop251/goja.(*Runtime).RunScript(0xc00016c008, {0x0?, 0x0?}, {0xc000169500?, 0xc0002e8c40?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1412 +0x50
+        github.com/dop251/goja.(*Runtime).RunString(...)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1401
+        command-line-arguments.runWPT.func3(0xc00011a4e0, 0x2, {{0xf36552?, 0x0?}, {0xc000168000?, 0x12111d0?}}, 0xc000479cf8, 0xc000096488?, {0xc000169500, 0x362})
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:315 +0xce
+        command-line-arguments.runWPT(0xc00011a4e0, {0xc00012a1c0?, 0x54718e?})
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:319 +0x86c
+        command-line-arguments.TestWPTEventsBatch.func1(0xc00011a4e0)
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:84 +0x75
+        testing.tRunner(0xc00011a4e0, 0xc0001260a8)
+        	/usr/local/go/src/testing/testing.go:1690 +0xf4
+        created by testing.(*T).Run in goroutine 18
+        	/usr/local/go/src/testing/testing.go:1743 +0x390
+    wpt_runner_test.go:321: Total tests reported: 0
+--- FAIL: TestWPTEventsBatch (0.00s)
+    --- FAIL: TestWPTEventsBatch/CustomEvent.html (0.00s)
+FAIL
+FAIL	command-line-arguments	2.017s
+FAIL

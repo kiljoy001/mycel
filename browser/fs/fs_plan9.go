@@ -2,13 +2,14 @@ package fs
 
 import (
 	"fmt"
-	"github.com/knusbaum/go9p"
-	"github.com/psilva261/mycel/logger"
 	"os"
 	"syscall"
+
+	"github.com/knusbaum/go9p"
+	log "github.com/psilva261/mycel/logger"
 )
 
-func post(srv go9p.Srv) (err error) {
+func post(name string, srv go9p.Srv) (err error) {
 	f1, f2, err := os.Pipe()
 	if err != nil {
 		return fmt.Errorf("pipe: %w", err)
@@ -21,7 +22,7 @@ func post(srv go9p.Srv) (err error) {
 		}
 	}()
 
-	if err = syscall.Mount(int(f2.Fd()), -1, "/mnt/mycel", syscall.MCREATE, ""); err != nil {
+	if err = syscall.Mount(int(f2.Fd()), -1, "/mnt/"+name, syscall.MCREATE, ""); err != nil {
 		return fmt.Errorf("mount: %w", err)
 	}
 	return

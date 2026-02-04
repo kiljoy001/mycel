@@ -1,0 +1,4 @@
+# command-line-arguments [command-line-arguments.test]
+js/js.go:936:19: no new variables on left side of :=
+FAIL	command-line-arguments [build failed]
+FAIL

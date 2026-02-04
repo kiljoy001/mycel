@@ -14,6 +14,7 @@ import (
 type Node struct {
 	DomSubtree *html.Node `json:"-"`
 	Text       string
+	IsCDATA    bool
 	Wrappable  bool
 	style.Map
 	Rectangular
@@ -120,6 +121,17 @@ func (n *Node) Parent() (p style.DomTree, ok bool) {
 
 func (n *Node) ParentNode() *Node {
 	return n.parent
+}
+
+func (n *Node) OwnerDocument() *Node {
+	curr := n
+	for curr.parent != nil {
+		curr = curr.parent
+	}
+	if curr.Type() == html.DocumentNode {
+		return curr
+	}
+	return nil
 }
 
 func (n *Node) Style() style.Map {
@@ -438,6 +450,8 @@ func (n *Node) SetText(t string) {
 func (n *Node) AppendChild(c *Node) {
 	if c.parent != nil {
 		c.parent.RemoveChild(c)
+	} else if c.DomSubtree.Parent != nil {
+		c.DomSubtree.Parent.RemoveChild(c.DomSubtree)
 	}
 	n.DomSubtree.AppendChild(c.DomSubtree)
 	n.Children = append(n.Children, c)
@@ -458,8 +472,20 @@ func (n *Node) RemoveChild(c *Node) {
 	c.parent = nil
 }
 
+func (n *Node) OuterHTML() (string, error) {
+	if n.DomSubtree == nil {
+		return "", nil
+	}
+	var buf bytes.Buffer
+	if err := html.Render(&buf, n.DomSubtree); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
+}
+
 func (n *Node) SetInnerHTML(h string) error {
 	nodes, err := html.ParseFragment(strings.NewReader(h), n.DomSubtree)
+
 	if err != nil {
 		return err
 	}
@@ -609,7 +635,7 @@ func (n *Node) NodeName() string {
 	}
 	switch n.Type() {
 	case html.ElementNode:
-		return strings.ToUpper(n.Data())
+		return n.Data()
 	case html.TextNode:
 		return "#text"
 	case html.CommentNode:
@@ -639,11 +665,47 @@ func (n *Node) collectText(sb *strings.Builder) {
 	}
 }
 
+func (n *Node) ClearChildren() {
+	for _, c := range n.Children {
+		c.parent = nil
+	}
+	n.Children = n.Children[:0]
+	d := n.DomSubtree
+	for d.FirstChild != nil {
+		d.RemoveChild(d.FirstChild)
+	}
+}
+
 func (n *Node) SetTextContent(t string) {
 	if n.Type() == html.TextNode || n.Type() == html.CommentNode {
 		n.SetData(t)
 		return
 	}
-	// For element, clear children and add a text node
-	n.SetText(t)
+	// Spec: setting textContent replaces all children with a single text node
+	// If new value is empty, it just removes all children.
+	n.ClearChildren()
+	if t != "" {
+		n.SetText(t)
+	}
+}
+
+// FromHTML wraps an existing *html.Node tree into a Mycel Node tree.
+// It does NOT apply styles - those should be applied later if needed.
+func FromHTML(h *html.Node) *Node {
+	if h == nil {
+		return nil
+	}
+	n := &Node{
+		DomSubtree: h,
+		Children:   make([]*Node, 0, 2),
+	}
+	if h.Type == html.TextNode {
+		n.Text = h.Data
+	}
+	n.Wrappable = h.Type == html.TextNode || h.Data == "span"
+
+	for c := h.FirstChild; c != nil; c = c.NextSibling {
+		n.AppendChild(FromHTML(c))
+	}
+	return n
 }

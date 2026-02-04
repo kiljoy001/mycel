@@ -1,0 +1,11 @@
+=== RUN   TestWPTNodesBatch
+=== RUN   TestWPTNodesBatch/ParentNode-querySelector-escapes.html
+2026/02/01 18:51:05 Start Goja JS Engine
+    wpt_runner_test.go:200: Running script 2 (inline), length: 3895
+    wpt_runner_test.go:204: Script 2 (inline) PANICKED: unexpected unicode length while parsing '\u{10FFFF}'
+    wpt_runner_test.go:216: Total tests reported: 0
+--- FAIL: TestWPTNodesBatch (0.01s)
+    --- FAIL: TestWPTNodesBatch/ParentNode-querySelector-escapes.html (0.00s)
+FAIL
+FAIL	command-line-arguments	2.018s
+FAIL

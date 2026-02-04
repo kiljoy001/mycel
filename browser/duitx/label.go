@@ -24,9 +24,11 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"strings"
 
 	"9fans.net/go/draw"
 	"github.com/mjl-/duit"
+	log "github.com/psilva261/mycel/logger"
 )
 
 var (
@@ -36,6 +38,7 @@ var (
 // Label draws multiline text in a single font.:
 //
 // Keys:
+//
 //	cmd-c, copy text
 //	\n, like button1 click, calls the Click function
 type Label struct {
@@ -47,6 +50,7 @@ type Label struct {
 	orig  image.Point
 	size  image.Point
 	m     draw.Mouse
+	lines []string
 }
 
 var _ duit.UI = &Label{}
@@ -57,13 +61,75 @@ func (ui *Label) font(dui *duit.DUI) *draw.Font {
 
 func (ui *Label) Layout(dui *duit.DUI, self *duit.Kid, sizeAvail image.Point, force bool) {
 	debugLayout(dui, self)
-	if ui.Text == "" || ui.size != image.ZP {
+	if ui.Text == "" {
+		ui.size = image.ZP
 		return
 	}
 
 	font := ui.font(dui)
-	ui.size = image.Pt(font.StringWidth(ui.Text), ui.lineHeight(font))
+
+	// Reset lines
+	ui.lines = nil
+
+	// Simple word wrap
+	width := sizeAvail.X
+	if width <= 0 {
+		width = 10000 // Unlimited if unknown
+	}
+
+	words := strings.Fields(ui.Text)
+	if len(words) == 0 {
+		ui.lines = []string{ui.Text}
+	} else {
+		var currentLine string
+		for _, w := range words {
+			if currentLine == "" {
+				currentLine = w
+			} else {
+				// Check if adding word exceeds width
+				testLine := currentLine + " " + w
+				if font.StringWidth(testLine) <= width {
+					currentLine = testLine
+				} else {
+					ui.lines = append(ui.lines, currentLine)
+					currentLine = w
+				}
+			}
+		}
+		if currentLine != "" {
+			ui.lines = append(ui.lines, currentLine)
+		}
+	}
+
+	// If wrapping failed to produce lines (e.g. empty string handled above), ensure at least one
+	if len(ui.lines) == 0 {
+		ui.lines = []string{ui.Text}
+	}
+
+	// Calculate size
+	lh := ui.lineHeight(font)
+	w := 0
+	for _, l := range ui.lines {
+		sw := font.StringWidth(l)
+		if sw > w {
+			w = sw
+		}
+	}
+
+	ui.size = image.Pt(w, len(ui.lines)*lh)
+
+	if log.Debug {
+		log.Printf("duitx.Label.Layout: text='%s...', width=%d, lines=%d, ui.size=%v",
+			shorten(ui.Text), width, len(ui.lines), ui.size)
+	}
 	self.R = rect(ui.size)
+}
+
+func shorten(s string) string {
+	if len(s) > 20 {
+		return s[:20]
+	}
+	return s
 }
 
 func (ui *Label) lineHeight(font *draw.Font) int {
@@ -82,10 +148,23 @@ func (ui *Label) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig image
 	}
 
 	font := ui.font(dui)
-	if ui.Selected {
-		img.StringBg(orig, dui.Regular.Normal.Text, image.ZP, font, ui.Text, selectedBg, image.ZP)
-	} else {
-		img.String(orig, dui.Regular.Normal.Text, image.ZP, font, ui.Text)
+	lh := ui.lineHeight(font)
+
+	// Ensure lines are populated if Layout wasn't called (shouldn't happen in proper flow but safe fallback)
+	if len(ui.lines) == 0 && ui.Text != "" {
+		ui.lines = []string{ui.Text}
+	}
+
+	for i, line := range ui.lines {
+		pt := orig.Add(image.Pt(0, i*lh))
+
+		if ui.Selected {
+			// log.Printf("duitx.Label.Draw: line='%s', color=%v, background=%v", line, dui.Regular.Normal.Text, selectedBg)
+			img.StringBg(pt, dui.Regular.Normal.Text, image.ZP, font, line, selectedBg, image.ZP)
+		} else {
+			// log.Printf("duitx.Label.Draw: line='%s', color=%v", line, dui.Regular.Normal.Text)
+			img.String(pt, dui.Regular.Normal.Text, image.ZP, font, line)
+		}
 	}
 	ui.orig = orig
 }

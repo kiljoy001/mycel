@@ -1,0 +1,20 @@
+=== RUN   TestWPTNodeAppendChild
+2026/02/01 10:11:58 Start Goja JS Engine
+    wpt_runner_test.go:97: PASS: WebIDL tests
+    wpt_runner_test.go:97: PASS: Appending null to a text node
+    wpt_runner_test.go:97: PASS: Appending to a text node
+    wpt_runner_test.go:97: PASS: Appending null to a comment
+    wpt_runner_test.go:97: PASS: Appending to a comment
+    wpt_runner_test.go:97: PASS: Appending null to a doctype
+    wpt_runner_test.go:97: PASS: Appending to a doctype
+    wpt_runner_test.go:97: PASS: Appending to a leaf node.
+    wpt_runner_test.go:97: PASS: Appending a document
+2026/02/01 10:11:58 appendChild: got node via __node
+    wpt_runner_test.go:97: PASS: Adopting an orphan
+2026/02/01 10:11:58 appendChild: got node via __node
+2026/02/01 10:11:58 appendChild: got node via __node
+    wpt_runner_test.go:97: PASS: Adopting a non-orphan
+    wpt_runner_test.go:152: Total tests reported: 11
+--- PASS: TestWPTNodeAppendChild (0.00s)
+PASS
+ok  	github.com/psilva261/mycel/js	2.016s

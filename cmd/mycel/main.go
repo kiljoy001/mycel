@@ -1,13 +1,7 @@
 package main
 
 import (
-	"9fans.net/go/draw"
 	"fmt"
-	"github.com/mjl-/duit"
-	"github.com/psilva261/mycel/browser"
-	"github.com/psilva261/mycel/js"
-	"github.com/psilva261/mycel/logger"
-	"github.com/psilva261/mycel/style"
 	"image"
 	"net/url"
 	"os"
@@ -16,6 +10,13 @@ import (
 	"runtime/pprof"
 	"strings"
 	"time"
+
+	"9fans.net/go/draw"
+	"github.com/mjl-/duit"
+	"github.com/psilva261/mycel/browser"
+	"github.com/psilva261/mycel/js"
+	log "github.com/psilva261/mycel/logger"
+	"github.com/psilva261/mycel/style"
 )
 
 var (
@@ -85,8 +86,8 @@ func (n *Nav) Render() []*duit.Kid {
 					Click: b.Back,
 				},
 				&duit.Button{
-					Text:  "Stop",
-					Font:  browser.Style.Font(),
+					Text: "Stop",
+					Font: browser.Style.Font(),
 					Click: func() duit.Event {
 						b.Cancel()
 						return duit.Event{
@@ -195,6 +196,7 @@ func Main() (err error) {
 	resize()
 
 	style.Init(dui)
+	fixTheme(dui)
 	v = NewNav()
 	render()
 
@@ -347,6 +349,35 @@ func finalize() {
 
 func resize() {
 	size := dui.Display.ScreenImage.R.Size()
-	style.WindowWidth = size.X/dui.Scale(1)
-	style.WindowHeight = size.Y/dui.Scale(1)
+	style.WindowWidth = size.X / dui.Scale(1)
+	style.WindowHeight = size.Y / dui.Scale(1)
+}
+
+func fixTheme(d *duit.DUI) {
+	// Manual fix for critical theme elements
+	fixImg := func(img **draw.Image, color draw.Color) {
+		fixed := style.FixColor(color)
+		newImg, err := d.Display.AllocImage(image.Rect(0, 0, 1, 1), draw.ARGB32, true, fixed)
+		if err != nil {
+			log.Errorf("fixTheme: %v", err)
+			return
+		}
+		*img = newImg
+	}
+
+	// Colors from duit/dui.go NewDUI
+
+	// Regular (Colorset: Normal, Hover)
+	fixImg(&d.Regular.Normal.Text, draw.Black)
+	fixImg(&d.Regular.Hover.Text, draw.Black)
+
+	// Disabled (Colors)
+	fixImg(&d.Disabled.Text, 0x888888FF)
+
+	// Inverse (Colors)
+	fixImg(&d.Inverse.Text, draw.White)
+
+	// Primary (Colorset)
+	fixImg(&d.Primary.Normal.Text, draw.White) // Primary is usually White text on Blue bg
+	fixImg(&d.Primary.Hover.Text, draw.White)
 }

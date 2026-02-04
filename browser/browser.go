@@ -1,22 +1,9 @@
 package browser
 
 import (
-	"9fans.net/go/draw"
 	"context"
 	"errors"
 	"fmt"
-	"github.com/psilva261/mycel"
-	"github.com/psilva261/mycel/browser/cache"
-	"github.com/psilva261/mycel/browser/duitx"
-	"github.com/psilva261/mycel/browser/fs"
-	"github.com/psilva261/mycel/browser/history"
-	"github.com/psilva261/mycel/img"
-	"github.com/psilva261/mycel/js"
-	"github.com/psilva261/mycel/logger"
-	"github.com/psilva261/mycel/nodes"
-	"github.com/psilva261/mycel/style"
-	"golang.org/x/net/html"
-	"golang.org/x/net/publicsuffix"
 	"image"
 	"io/ioutil"
 	"math"
@@ -27,6 +14,20 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"9fans.net/go/draw"
+	"github.com/psilva261/mycel"
+	"github.com/psilva261/mycel/browser/cache"
+	"github.com/psilva261/mycel/browser/duitx"
+	"github.com/psilva261/mycel/browser/fs"
+	"github.com/psilva261/mycel/browser/history"
+	"github.com/psilva261/mycel/img"
+	"github.com/psilva261/mycel/js"
+	log "github.com/psilva261/mycel/logger"
+	"github.com/psilva261/mycel/nodes"
+	"github.com/psilva261/mycel/style"
+	"golang.org/x/net/html"
+	"golang.org/x/net/publicsuffix"
 
 	"github.com/mjl-/duit"
 )
@@ -114,7 +115,7 @@ func NewText(b *Browser, content []string, n *nodes.Node) (el []*Element) {
 		}
 
 		l := &Element{
-			b: b,
+			b:  b,
 			UI: NewLabel(t, n),
 			n:  n,
 		}
@@ -124,12 +125,22 @@ func NewText(b *Browser, content []string, n *nodes.Node) (el []*Element) {
 	return ls
 }
 
+func fixColor(c draw.Color) draw.Color {
+	r := (c >> 24) & 0xFF
+	g := (c >> 16) & 0xFF
+	b := (c >> 8) & 0xFF
+	a := c & 0xFF
+	return (a << 24) | (r << 16) | (g << 8) | b
+}
+
 func (ui *Label) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig image.Point, m draw.Mouse, force bool) {
+	// c := ui.n.Map.Color()
 	c := ui.n.Map.Color()
+	log.Infof("Label.Draw: text='%s' color=0x%08X fixed=0x%08X", ui.Label.Text, c, style.FixColor(c))
 	i, ok := colorCache[c]
 	if !ok {
 		var err error
-		i, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, c)
+		i, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, style.FixColor(c))
 		if err != nil {
 			panic(err.Error())
 		}
@@ -334,7 +345,7 @@ func NewElement(b *Browser, ui duit.UI, n *nodes.Node) *Element {
 	}
 
 	el := &Element{
-		b: b,
+		b:  b,
 		UI: ui,
 		n:  n,
 	}
@@ -927,7 +938,7 @@ func placeFunc(name string, place *duit.Place) func(self *duit.Kid, sizeAvail im
 					l = dui.Scale(l)
 					kid.R.Max.X += l
 					kid.R.Min.X += l
-				} else if r, err := el.n.CssPx("right"); err == nil && el.n.Css("right") != "auto"  {
+				} else if r, err := el.n.CssPx("right"); err == nil && el.n.Css("right") != "auto" {
 					r = dui.Scale(r)
 					w := kid.R.Max.X
 					kid.R.Max.X = sizeAvail.X - r
@@ -987,7 +998,7 @@ func Arrange(b *Browser, n *nodes.Node, elements ...*Element) *Element {
 		return nil
 	}
 	el := &Element{
-		b: b,
+		b:  b,
 		n:  n,
 		UI: ui,
 	}
@@ -1353,6 +1364,14 @@ func NodeToBox(r int, b *Browser, n *nodes.Node) (el *Element) {
 			return InnerNodesToBox(r+1, b, n)
 		}
 	} else if n.Type() == html.TextNode {
+		// Skip text nodes that are children of script, style, or template tags
+		if parent := n.ParentNode(); parent != nil {
+			switch parent.Data() {
+			case "script", "style", "template":
+				// Don't render text inside script, style, or template tags
+				return nil
+			}
+		}
 		// Leaf text object
 
 		if text := n.ContentString(false); text != "" {
@@ -1455,6 +1474,8 @@ func traverseTree(r int, ui duit.UI, f func(ui duit.UI)) {
 		}
 	case *duit.Scroll:
 	case *CodeView:
+	case *FlexBox:
+		traverseTree(r+1, v.UI, f)
 	default:
 		panic(fmt.Sprintf("unknown: %+v", v))
 	}

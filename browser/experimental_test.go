@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/psilva261/mycel"
 	"github.com/psilva261/mycel/browser/fs"
@@ -19,6 +20,7 @@ import (
 
 func init() {
 	log.Debug = true
+	// log.SetQuiet() // Ensure quiet is false
 	style.Init(nil)
 }
 
@@ -71,14 +73,17 @@ func TestProcessJS2SkipFailure(t *testing.T) {
 		`throw 'fail';`,
 	}
 	fs := fs.New()
+	fs.ServiceName = fmt.Sprintf("mycel-test-%d", time.Now().UnixNano())
 	go fs.Srv9p()
 	fs.SetDOM(nt)
 	fs.Update("", h, nil, scripts)
-	js.Start(f, nt)
-	s, h, _, err := processJS2(f, nt)
+	var s *js.JS
+	var changed bool
+	s, h, changed, err = js.Start(f, nt, scripts...)
 	if err != nil {
 		t.Errorf(err.Error())
 	}
+	t.Logf("changed = %v", changed)
 	t.Logf("h = %+v", h)
 	if !strings.Contains(h, `<body style="display: none; ">`) {
 		t.Fail()

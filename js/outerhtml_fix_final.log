@@ -1,0 +1,17 @@
+=== RUN   TestWPTDomparsingBatch
+=== RUN   TestWPTDomparsingBatch/outerhtml-01.html
+2026/02/03 01:44:02 Start Goja JS Engine
+    wpt_runner_test.go:341: Running script 2 (inline), length: 190
+    wpt_runner_test.go:199: FAIL: test - Expected DOMException NO_MODIFICATION_ALLOWED_ERR but no error was thrown
+        Stack: Error: Expected DOMException NO_MODIFICATION_ALLOWED_ERR but no error was thrown
+        	at assert_throws_dom (<eval>:55:10(42))
+        	at <eval>:2:20(4)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:1:5(2)
+    wpt_runner_test.go:354: Total tests reported: 1
+--- FAIL: TestWPTDomparsingBatch (0.00s)
+    --- FAIL: TestWPTDomparsingBatch/outerhtml-01.html (0.00s)
+FAIL
+FAIL	github.com/psilva261/mycel/js	2.016s
+FAIL

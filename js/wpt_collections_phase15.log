@@ -1,0 +1,574 @@
+=== RUN   TestWPTCollectionsBatch
+=== RUN   TestWPTCollectionsBatch/HTMLCollection-as-prototype.html
+2026/02/02 11:19:14 Start Goja JS Engine
+    wpt_runner_test.go:341: Running script 2 (inline), length: 776
+    wpt_runner_test.go:199: FAIL: HTMLCollection as a prototype should not allow getting .length on the base object - Expected TypeError but no error was thrown
+        Stack: Error: Expected TypeError but no error was thrown
+        	at assert_throws_js (<eval>:48:10(37))
+        	at <eval>:3:19(12)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:199: FAIL: HTMLCollection as a prototype and setting own properties - Assertion failed: [object Object] !== foo
+        Stack: Error: Assertion failed: [object Object] !== foo
+        	at assert_equals (<eval>:41:23(15))
+        	at <eval>:19:16(50)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:7:5(8)
+    wpt_runner_test.go:354: Total tests reported: 2
+=== RUN   TestWPTCollectionsBatch/HTMLCollection-delete.html
+2026/02/02 11:19:14 Start Goja JS Engine
+    wpt_runner_test.go:341: Running script 2 (inline), length: 788
+    wpt_runner_test.go:345: Script 2 (inline) PANICKED: runtime error: invalid memory address or nil pointer dereference
+        goroutine 55 [running]:
+        runtime/debug.Stack()
+        	/usr/local/go/src/runtime/debug/stack.go:26 +0x5e
+        command-line-arguments.runWPT.func3.1()
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:345 +0x66
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*Runtime).RunProgram.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1454 +0x28d
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*vm).handleThrow(0xc0002ea480, {0xce0fc0, 0x15ed890})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:841 +0x405
+        github.com/dop251/goja.(*vm).runTryInner.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:883 +0x3f
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*vm).handleThrow(0xc0002ea480, {0xce0fc0, 0x15ed890})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:841 +0x405
+        github.com/dop251/goja.(*vm).runTryInner.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:883 +0x3f
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*Runtime).runWrapped.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:2516 +0xe5
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*vm).handleThrow(0xc0002ea480, {0xce0fc0, 0x15ed890})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:841 +0x405
+        github.com/dop251/goja.(*vm).try.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:860 +0x3f
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        command-line-arguments.(*JS).initPrototypes.func17.1.1()
+        	/home/scott/Repo/mycel/js/js.go:556 +0x117
+        command-line-arguments.(*JS).initPrototypes.func17.1({{0xef7dd8, 0xc0003d7860}, {0xc0003eeda0, 0x1, 0x1}})
+        	/home/scott/Repo/mycel/js/js.go:605 +0x94
+        github.com/dop251/goja.AssertFunction.func1.1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:2476 +0x56
+        github.com/dop251/goja.(*vm).try(0xc0002ea480, 0xc00012b1c0)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:864 +0x249
+        github.com/dop251/goja.(*Runtime).runWrapped(0xc0005bac08, 0xc00012b1d0?)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:2520 +0x65
+        github.com/dop251/goja.AssertFunction.func1({0xef7dd8?, 0xc0003d7860?}, {0xc0003eeda0?, 0x0?, 0x0?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:2475 +0x8c
+        command-line-arguments.(*JS).wrapCollectionWithProxy.func1({{0xef7dd8, 0xc0003d7bf0}, {0xc00035c5d0, 0x3, 0x3}})
+        	/home/scott/Repo/mycel/js/js.go:3188 +0x43b
+        github.com/dop251/goja.(*jsProxyHandler).proxyCall(0xc0005b4068, {0xdaf89d?, 0xc00012b3b8?}, {0xc00035c5d0, 0x3, 0x3})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/proxy.go:161 +0xca
+        github.com/dop251/goja.(*jsProxyHandler).getIdx(0xc0005b4068, 0xc0003d7860, 0xef7fa0?, {0xef7dd8, 0xc0003d7e90})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/proxy.go:240 +0x13d
+        github.com/dop251/goja.(*proxyObject).getIdx(0xc000240000, 0x0, {0xef7dd8?, 0xc0003d7e90?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/proxy.go:618 +0x76
+        github.com/dop251/goja.(*Object).get(0xc0003d7e90, {0xef84f8?, 0x1404be0?}, {0xef7dd8, 0xc0003d7e90})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/object.go:1435 +0x96
+        github.com/dop251/goja._getElem.exec({}, 0xc0002ea480)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:2601 +0xad
+        github.com/dop251/goja.(*vm).run(0xc0002ea480)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:635 +0x5b
+        github.com/dop251/goja.(*vm).runTryInner(0xc0002ea480?)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:887 +0x52
+        github.com/dop251/goja.(*baseJsFuncObject).__call(0xc0004602a0, {0xc0003aa860?, 0x1, 0xc0002772c0?}, {0x0, 0x0}, {0x0?, 0x0?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:434 +0x711
+        github.com/dop251/goja.(*baseJsFuncObject)._call(...)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:450
+        github.com/dop251/goja.(*arrowFuncObject).Call(0xc000366510?, {{0xef7dd8, 0xc00035c1e0}, {0xc0003aa860, 0x1, 0xa}})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:394 +0x51
+        github.com/dop251/goja.(*Runtime).functionproto_call(0xc00012b7d8?, {{0xef7dd8, 0xc00035c0c0}, {0xc0003aa850, 0x2, 0xb}})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/builtin_function.go:113 +0x114
+        github.com/dop251/goja.(*nativeFuncObject).vmCall(0xc0003fe820, 0xc0002ea480, 0x2)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:571 +0x184
+        github.com/dop251/goja.call.exec(0x4?, 0xc0002ea480)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:3642 +0x66
+        github.com/dop251/goja.(*vm).run(0xc0002ea480)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:635 +0x5b
+        github.com/dop251/goja.(*vm).runTryInner(0xc0003ee4d0?)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:887 +0x52
+        github.com/dop251/goja.(*vm).runTry(0xc0002ea480)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:873 +0x1e5
+        github.com/dop251/goja.(*Runtime).RunProgram(0xc0005bac08, 0xc0003d92c0)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1476 +0x43c
+        github.com/dop251/goja.(*Runtime).RunScript(0xc0005bac08, {0x0?, 0x0?}, {0xc0005d6700?, 0xc0005f0000?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1412 +0x50
+        github.com/dop251/goja.(*Runtime).RunString(...)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1401
+        command-line-arguments.runWPT.func3(0xc0000fe000, 0x2, {{0xdb19b8?, 0x0?}, {0xc000478700?, 0x1031e9c?}}, 0xc00012bcf8, 0xc000021488?, {0xc0005d6700, 0x314})
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:348 +0xce
+        command-line-arguments.runWPT(0xc0000fe000, {0xc00003d860?, 0x541a6e?})
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:352 +0x86c
+        command-line-arguments.TestWPTCollectionsBatch.func1(0xc0000fe000)
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:99 +0x75
+        testing.tRunner(0xc0000fe000, 0xc0005aceb8)
+        	/usr/local/go/src/testing/testing.go:1690 +0xf4
+        created by testing.(*T).Run in goroutine 7
+        	/usr/local/go/src/testing/testing.go:1743 +0x390
+    wpt_runner_test.go:354: Total tests reported: 0
+=== RUN   TestWPTCollectionsBatch/HTMLCollection-empty-name.html
+2026/02/02 11:19:14 Start Goja JS Engine
+    wpt_runner_test.go:341: Running script 2 (inline), length: 2881
+    wpt_runner_test.go:197: PASS: Empty string as a name for Document.getElementsByTagName
+    wpt_runner_test.go:197: PASS: Empty string as a name for Element.getElementsByTagName
+    wpt_runner_test.go:197: PASS: Empty string as a name for Document.getElementsByTagNameNS
+    wpt_runner_test.go:197: PASS: Empty string as a name for Element.getElementsByTagNameNS
+    wpt_runner_test.go:197: PASS: Empty string as a name for Document.getElementsByClassName
+    wpt_runner_test.go:197: PASS: Empty string as a name for Element.getElementsByClassName
+    wpt_runner_test.go:199: FAIL: Empty string as a name for Element.children - Object has no member 'namedItem'
+        Stack: TypeError: Object has no member 'namedItem'
+        	at <eval>:45:28(27)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:40:5(33)
+    wpt_runner_test.go:354: Total tests reported: 7
+=== RUN   TestWPTCollectionsBatch/HTMLCollection-iterator.html
+2026/02/02 11:19:14 Start Goja JS Engine
+    wpt_runner_test.go:341: Running script 2 (inline), length: 816
+    wpt_runner_test.go:197: PASS: HTMLCollection has length method.
+    wpt_runner_test.go:197: PASS: HTMLCollection does not have iterable's values method.
+    wpt_runner_test.go:197: PASS: HTMLCollection does not have iterable's entries method.
+    wpt_runner_test.go:197: PASS: HTMLCollection does not have iterable's forEach method.
+    wpt_runner_test.go:197: PASS: HTMLCollection has Symbol.iterator.
+    wpt_runner_test.go:345: Script 2 (inline) PANICKED: runtime error: invalid memory address or nil pointer dereference
+        goroutine 70 [running]:
+        runtime/debug.Stack()
+        	/usr/local/go/src/runtime/debug/stack.go:26 +0x5e
+        command-line-arguments.runWPT.func3.1()
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:345 +0x66
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*Runtime).RunProgram.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1454 +0x28d
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*vm).handleThrow(0xc00046e6c0, {0xce0fc0, 0x15ed890})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:841 +0x405
+        github.com/dop251/goja.(*vm).runTryInner.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:883 +0x3f
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*vm).handleThrow(0xc00046e6c0, {0xce0fc0, 0x15ed890})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:841 +0x405
+        github.com/dop251/goja.(*vm).runTryInner.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:883 +0x3f
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*vm).handleThrow(0xc00046e6c0, {0xce0fc0, 0x15ed890})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:841 +0x405
+        github.com/dop251/goja.(*vm).try.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:860 +0x3f
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*Runtime).runWrapped.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:2516 +0xe5
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*vm).handleThrow(0xc00046e6c0, {0xce0fc0, 0x15ed890})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:841 +0x405
+        github.com/dop251/goja.(*vm).try.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:860 +0x3f
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        command-line-arguments.(*JS).initPrototypes.func17.1.1()
+        	/home/scott/Repo/mycel/js/js.go:556 +0x117
+        command-line-arguments.(*JS).initPrototypes.func17.1({{0xef7dd8, 0xc000555d70}, {0xc000579210, 0x1, 0x1}})
+        	/home/scott/Repo/mycel/js/js.go:605 +0x94
+        github.com/dop251/goja.AssertFunction.func1.1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:2476 +0x56
+        github.com/dop251/goja.(*vm).try(0xc00046e6c0, 0xc0003cce88)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:864 +0x249
+        github.com/dop251/goja.(*Runtime).runWrapped(0xc000230808, 0xc0003cce98?)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:2520 +0x65
+        github.com/dop251/goja.AssertFunction.func1({0xef7dd8?, 0xc000555d70?}, {0xc000579210?, 0x0?, 0x0?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:2475 +0x8c
+        command-line-arguments.(*JS).wrapCollectionWithProxy.func1({{0xef7dd8, 0xc0000222d0}, {0xc00049cc00, 0x3, 0x3}})
+        	/home/scott/Repo/mycel/js/js.go:3188 +0x43b
+        github.com/dop251/goja.(*jsProxyHandler).proxyCall(0xc0000a20a8, {0xdaf89d?, 0xc0003cd126?}, {0xc00049cc00, 0x3, 0x3})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/proxy.go:161 +0xca
+        github.com/dop251/goja.(*jsProxyHandler).getStr(0xc0000a20a8, 0xc000555d70, {0xdcf5d9?, 0xef84f8?}, {0xef7dd8, 0xc000022570})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/proxy.go:236 +0x1d6
+        github.com/dop251/goja.(*proxyObject).getStr(0xc00070e3f0, {0xdcf5d9, 0x1}, {0x0?, 0x0?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/proxy.go:606 +0x89
+        github.com/dop251/goja.(*Object).Get(0xc000022570, {0xdcf5d9?, 0xc0005791c0?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/value.go:808 +0x4e
+        command-line-arguments.(*JS).initPrototypes.func17.2.1({{0xef7dd8, 0xc00049cae0}, {0x0, 0x0, 0x0}})
+        	/home/scott/Repo/mycel/js/js.go:633 +0xae
+        github.com/dop251/goja.(*iteratorRecord).step.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:2765 +0x71
+        github.com/dop251/goja.(*vm).try(0xc00046e6c0, 0xc0003cd468)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:864 +0x249
+        github.com/dop251/goja.(*iteratorRecord).step(0xe?)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:2764 +0x4c
+        github.com/dop251/goja.iterNext.exec(0x16, 0xc00046e6c0)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:5076 +0x4e
+        github.com/dop251/goja.(*vm).run(0xc00046e6c0)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:635 +0x5b
+        github.com/dop251/goja.(*vm).runTryInner(0xc00046e6c0?)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:887 +0x52
+        github.com/dop251/goja.(*baseJsFuncObject).__call(0xc000460c40, {0xc0003c42e0?, 0x1, 0xc0005f6bd0?}, {0x0, 0x0}, {0x0?, 0x0?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:434 +0x711
+        github.com/dop251/goja.(*baseJsFuncObject)._call(...)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:450
+        github.com/dop251/goja.(*arrowFuncObject).Call(0xc000366ea0?, {{0xef7dd8, 0xc00049c780}, {0xc0003c42e0, 0x1, 0xe}})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:394 +0x51
+        github.com/dop251/goja.(*Runtime).functionproto_call(0xc0003cd7d8?, {{0xef7dd8, 0xc00049c660}, {0xc0003c42d0, 0x2, 0xf}})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/builtin_function.go:113 +0x114
+        github.com/dop251/goja.(*nativeFuncObject).vmCall(0xc00057a8c0, 0xc00046e6c0, 0x2)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:571 +0x184
+        github.com/dop251/goja.call.exec(0x4?, 0xc00046e6c0)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:3642 +0x66
+        github.com/dop251/goja.(*vm).run(0xc00046e6c0)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:635 +0x5b
+        github.com/dop251/goja.(*vm).runTryInner(0xc0005783a0?)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:887 +0x52
+        github.com/dop251/goja.(*vm).runTry(0xc00046e6c0)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:873 +0x1e5
+        github.com/dop251/goja.(*Runtime).RunProgram(0xc000230808, 0xc000567180)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1476 +0x43c
+        github.com/dop251/goja.(*Runtime).RunScript(0xc000230808, {0x0?, 0x0?}, {0xc0005d6000?, 0xc000041140?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1412 +0x50
+        github.com/dop251/goja.(*Runtime).RunString(...)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1401
+        command-line-arguments.runWPT.func3(0xc0000fed00, 0x2, {{0xdb19b8?, 0x0?}, {0xc000632a80?, 0x1031e9c?}}, 0xc0003cdcf8, 0xc000179488?, {0xc0005d6000, 0x330})
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:348 +0xce
+        command-line-arguments.runWPT(0xc0000fed00, {0xc0003bb1d0?, 0x541a6e?})
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:352 +0x86c
+        command-line-arguments.TestWPTCollectionsBatch.func1(0xc0000fed00)
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:99 +0x75
+        testing.tRunner(0xc0000fed00, 0xc000362b58)
+        	/usr/local/go/src/testing/testing.go:1690 +0xf4
+        created by testing.(*T).Run in goroutine 7
+        	/usr/local/go/src/testing/testing.go:1743 +0x390
+    wpt_runner_test.go:354: Total tests reported: 5
+=== RUN   TestWPTCollectionsBatch/HTMLCollection-own-props.html
+2026/02/02 11:19:14 Start Goja JS Engine
+    wpt_runner_test.go:341: Running script 2 (inline), length: 2912
+    wpt_runner_test.go:197: PASS: Setting non-array index while named property exists (loose)
+    wpt_runner_test.go:199: FAIL: Setting non-array index while named property exists (strict) - Expected TypeError but no error was thrown
+        Stack: Error: Expected TypeError but no error was thrown
+        	at assert_throws_js (<eval>:48:10(37))
+        	at <eval>:26:19(26)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:20:5(10)
+    wpt_runner_test.go:199: FAIL: Setting non-array index while named property doesn't exist (loose) - Assertion failed: undefined !== foo
+        Stack: Error: Assertion failed: undefined !== foo
+        	at assert_equals (<eval>:41:23(15))
+        	at <eval>:36:16(27)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:31:5(15)
+    wpt_runner_test.go:199: FAIL: Setting non-array index while named property doesn't exist (strict) - Assertion failed: undefined !== foo
+        Stack: Error: Assertion failed: undefined !== foo
+        	at assert_equals (<eval>:41:23(15))
+        	at <eval>:47:16(26)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:41:5(20)
+    wpt_runner_test.go:345: Script 2 (inline) PANICKED: runtime error: invalid memory address or nil pointer dereference
+        goroutine 73 [running]:
+        runtime/debug.Stack()
+        	/usr/local/go/src/runtime/debug/stack.go:26 +0x5e
+        command-line-arguments.runWPT.func3.1()
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:345 +0x66
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*Runtime).RunProgram.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1454 +0x28d
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*vm).handleThrow(0xc000314c60, {0xce0fc0, 0x15ed890})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:841 +0x405
+        github.com/dop251/goja.(*vm).runTryInner.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:883 +0x3f
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*vm).handleThrow(0xc000314c60, {0xce0fc0, 0x15ed890})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:841 +0x405
+        github.com/dop251/goja.(*vm).runTryInner.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:883 +0x3f
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*Runtime).runWrapped.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:2516 +0xe5
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*vm).handleThrow(0xc000314c60, {0xce0fc0, 0x15ed890})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:841 +0x405
+        github.com/dop251/goja.(*vm).try.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:860 +0x3f
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        command-line-arguments.(*JS).initPrototypes.func17.1.1()
+        	/home/scott/Repo/mycel/js/js.go:556 +0x117
+        command-line-arguments.(*JS).initPrototypes.func17.1({{0xef7dd8, 0xc000555410}, {0xc0003efbb0, 0x1, 0x1}})
+        	/home/scott/Repo/mycel/js/js.go:605 +0x94
+        github.com/dop251/goja.AssertFunction.func1.1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:2476 +0x56
+        github.com/dop251/goja.(*vm).try(0xc000314c60, 0xc0002db188)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:864 +0x249
+        github.com/dop251/goja.(*Runtime).runWrapped(0xc0005ba408, 0xc0002db198?)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:2520 +0x65
+        github.com/dop251/goja.AssertFunction.func1({0xef7dd8?, 0xc000555410?}, {0xc0003efbb0?, 0x0?, 0x0?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:2475 +0x8c
+        command-line-arguments.(*JS).wrapCollectionWithProxy.func1({{0xef7dd8, 0xc000555620}, {0xc000555a70, 0x3, 0x3}})
+        	/home/scott/Repo/mycel/js/js.go:3188 +0x43b
+        github.com/dop251/goja.(*jsProxyHandler).proxyCall(0xc0005b4358, {0xdaf89d?, 0xc0002db380?}, {0xc000555a70, 0x3, 0x3})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/proxy.go:161 +0xca
+        github.com/dop251/goja.(*jsProxyHandler).getIdx(0xc0005b4358, 0xc000555410, 0xef7fa0?, {0xef7dd8, 0xc0005558c0})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/proxy.go:240 +0x13d
+        github.com/dop251/goja.(*proxyObject).getIdx(0xc000366480, 0x0, {0xef7dd8?, 0xc0005558c0?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/proxy.go:618 +0x76
+        github.com/dop251/goja.(*Object).get(0xc0005558c0, {0xef84f8?, 0x1404be0?}, {0xef7dd8, 0xc0005558c0})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/object.go:1435 +0x96
+        github.com/dop251/goja._getElem.exec({}, 0xc000314c60)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:2601 +0xad
+        github.com/dop251/goja.(*vm).run(0xc000314c60)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:635 +0x5b
+        github.com/dop251/goja.(*vm).runTryInner(0xc000314c60?)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:887 +0x52
+        github.com/dop251/goja.(*baseJsFuncObject).__call(0xc00057c240, {0xc0003653a8?, 0x1, 0x412405?}, {0x0, 0x0}, {0xef7dd8?, 0xc0005550b0?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:434 +0x711
+        github.com/dop251/goja.(*baseJsFuncObject)._call(...)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:450
+        github.com/dop251/goja.(*baseJsFuncObject).call(0xc000554f90?, {{0xef7dd8, 0xc0005550b0}, {0xc0003653a8, 0x1, 0x22}}, {0x0?, 0x0?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:458 +0x76
+        github.com/dop251/goja.(*baseJsFuncObject).Call(...)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:390
+        github.com/dop251/goja.(*Runtime).functionproto_call(0xc00057c240?, {{0xef7dd8, 0xc000554f90}, {0xc000365398, 0x2, 0x23}})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/builtin_function.go:113 +0x114
+        github.com/dop251/goja.(*nativeFuncObject).vmCall(0xc00057a0a0, 0xc000314c60, 0x2)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:571 +0x184
+        github.com/dop251/goja.call.exec(0x4?, 0xc000314c60)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:3642 +0x66
+        github.com/dop251/goja.(*vm).run(0xc000314c60)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:635 +0x5b
+        github.com/dop251/goja.(*vm).runTryInner(0xc0003da040?)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:887 +0x52
+        github.com/dop251/goja.(*vm).runTry(0xc000314c60)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:873 +0x1e5
+        github.com/dop251/goja.(*Runtime).RunProgram(0xc0005ba408, 0xc000305c20)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1476 +0x43c
+        github.com/dop251/goja.(*Runtime).RunScript(0xc0005ba408, {0x0?, 0x0?}, {0xc00059d000?, 0xc000318bc0?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1412 +0x50
+        github.com/dop251/goja.(*Runtime).RunString(...)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1401
+        command-line-arguments.runWPT.func3(0xc0000ff1e0, 0x2, {{0xdb19b8?, 0x0?}, {0xc000264c00?, 0x1031e9c?}}, 0xc0002dbcf8, 0xc000178488?, {0xc00059d000, 0xb60})
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:348 +0xce
+        command-line-arguments.runWPT(0xc0000ff1e0, {0xc00003c6c0?, 0x541a6e?})
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:352 +0x86c
+        command-line-arguments.TestWPTCollectionsBatch.func1(0xc0000ff1e0)
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:99 +0x75
+        testing.tRunner(0xc0000ff1e0, 0xc00014e2d0)
+        	/usr/local/go/src/testing/testing.go:1690 +0xf4
+        created by testing.(*T).Run in goroutine 7
+        	/usr/local/go/src/testing/testing.go:1743 +0x390
+    wpt_runner_test.go:354: Total tests reported: 4
+=== RUN   TestWPTCollectionsBatch/HTMLCollection-supported-property-indices.html
+2026/02/02 11:19:14 Start Goja JS Engine
+    wpt_runner_test.go:341: Running script 2 (inline), length: 5793
+    wpt_runner_test.go:197: PASS: Handling of property names that look like negative integers
+    wpt_runner_test.go:345: Script 2 (inline) PANICKED: runtime error: invalid memory address or nil pointer dereference
+        goroutine 78 [running]:
+        runtime/debug.Stack()
+        	/usr/local/go/src/runtime/debug/stack.go:26 +0x5e
+        command-line-arguments.runWPT.func3.1()
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:345 +0x66
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*Runtime).RunProgram.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1454 +0x28d
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*vm).handleThrow(0xc00026cb40, {0xce0fc0, 0x15ed890})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:841 +0x405
+        github.com/dop251/goja.(*vm).runTryInner.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:883 +0x3f
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*vm).handleThrow(0xc00026cb40, {0xce0fc0, 0x15ed890})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:841 +0x405
+        github.com/dop251/goja.(*vm).runTryInner.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:883 +0x3f
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*Runtime).runWrapped.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:2516 +0xe5
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        github.com/dop251/goja.(*vm).handleThrow(0xc00026cb40, {0xce0fc0, 0x15ed890})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:841 +0x405
+        github.com/dop251/goja.(*vm).try.func1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:860 +0x3f
+        panic({0xce0fc0?, 0x15ed890?})
+        	/usr/local/go/src/runtime/panic.go:785 +0x132
+        command-line-arguments.(*JS).initPrototypes.func17.1.1()
+        	/home/scott/Repo/mycel/js/js.go:556 +0x117
+        command-line-arguments.(*JS).initPrototypes.func17.1({{0xef7dd8, 0xc000a08720}, {0xc000a0c7d0, 0x1, 0x1}})
+        	/home/scott/Repo/mycel/js/js.go:605 +0x94
+        github.com/dop251/goja.AssertFunction.func1.1()
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:2476 +0x56
+        github.com/dop251/goja.(*vm).try(0xc00026cb40, 0xc0002c1188)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:864 +0x249
+        github.com/dop251/goja.(*Runtime).runWrapped(0xc000230c08, 0xc0002c1198?)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:2520 +0x65
+        github.com/dop251/goja.AssertFunction.func1({0xef7dd8?, 0xc000a08720?}, {0xc000a0c7d0?, 0x0?, 0x0?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:2475 +0x8c
+        command-line-arguments.(*JS).wrapCollectionWithProxy.func1({{0xef7dd8, 0xc000a08930}, {0xc000a09170, 0x3, 0x3}})
+        	/home/scott/Repo/mycel/js/js.go:3188 +0x43b
+        github.com/dop251/goja.(*jsProxyHandler).proxyCall(0xc0005b4238, {0xdaf89d?, 0xc0002c1380?}, {0xc000a09170, 0x3, 0x3})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/proxy.go:161 +0xca
+        github.com/dop251/goja.(*jsProxyHandler).getIdx(0xc0005b4238, 0xc000a08720, 0xef7fa0?, {0xef7dd8, 0xc000a08bd0})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/proxy.go:240 +0x13d
+        github.com/dop251/goja.(*proxyObject).getIdx(0xc00060e900, 0x0, {0xef7dd8?, 0xc000a08bd0?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/proxy.go:618 +0x76
+        github.com/dop251/goja.(*Object).get(0xc000a08bd0, {0xef84f8?, 0x1404be0?}, {0xef7dd8, 0xc000a08bd0})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/object.go:1435 +0x96
+        github.com/dop251/goja._getElem.exec({}, 0xc00026cb40)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:2601 +0xad
+        github.com/dop251/goja.(*vm).run(0xc00026cb40)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:635 +0x5b
+        github.com/dop251/goja.(*vm).runTryInner(0xc00026cb40?)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:887 +0x52
+        github.com/dop251/goja.(*baseJsFuncObject).__call(0xc000465440, {0xc0004582e0?, 0x1, 0x412405?}, {0x0, 0x0}, {0xef7dd8?, 0xc000549e90?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:434 +0x711
+        github.com/dop251/goja.(*baseJsFuncObject)._call(...)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:450
+        github.com/dop251/goja.(*baseJsFuncObject).call(0xc000549d70?, {{0xef7dd8, 0xc000549e90}, {0xc0004582e0, 0x1, 0xe}}, {0x0?, 0x0?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:458 +0x76
+        github.com/dop251/goja.(*baseJsFuncObject).Call(...)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:390
+        github.com/dop251/goja.(*Runtime).functionproto_call(0xc000465440?, {{0xef7dd8, 0xc000549d70}, {0xc0004582d0, 0x2, 0xf}})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/builtin_function.go:113 +0x114
+        github.com/dop251/goja.(*nativeFuncObject).vmCall(0xc0002d5180, 0xc00026cb40, 0x2)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/func.go:571 +0x184
+        github.com/dop251/goja.call.exec(0x4?, 0xc00026cb40)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:3642 +0x66
+        github.com/dop251/goja.(*vm).run(0xc00026cb40)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:635 +0x5b
+        github.com/dop251/goja.(*vm).runTryInner(0x0?)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:887 +0x52
+        github.com/dop251/goja.(*vm).runTry(0xc00026cb40)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/vm.go:873 +0x1e5
+        github.com/dop251/goja.(*Runtime).RunProgram(0xc000230c08, 0xc00080ec80)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1476 +0x43c
+        github.com/dop251/goja.(*Runtime).RunScript(0xc000230c08, {0x0?, 0x0?}, {0xc00081e800?, 0xc00090a000?})
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1412 +0x50
+        github.com/dop251/goja.(*Runtime).RunString(...)
+        	/home/scott/go/pkg/mod/github.com/dop251/goja@v0.0.0-20260106131823-651366fbe6e3/runtime.go:1401
+        command-line-arguments.runWPT.func3(0xc0000ff380, 0x2, {{0xdb19b8?, 0x0?}, {0xc0001eb000?, 0x1031e9c?}}, 0xc0002c1cf8, 0xc0002ab488?, {0xc00081e800, 0x16a1})
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:348 +0xce
+        command-line-arguments.runWPT(0xc0000ff380, {0xc000318b80?, 0x541a6e?})
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:352 +0x86c
+        command-line-arguments.TestWPTCollectionsBatch.func1(0xc0000ff380)
+        	/home/scott/Repo/mycel/js/wpt_runner_test.go:99 +0x75
+        testing.tRunner(0xc0000ff380, 0xc00047b860)
+        	/usr/local/go/src/testing/testing.go:1690 +0xf4
+        created by testing.(*T).Run in goroutine 7
+        	/usr/local/go/src/testing/testing.go:1743 +0x390
+    wpt_runner_test.go:354: Total tests reported: 1
+=== RUN   TestWPTCollectionsBatch/HTMLCollection-supported-property-names.html
+2026/02/02 11:19:14 Start Goja JS Engine
+    wpt_runner_test.go:341: Running script 2 (inline), length: 3733
+    wpt_runner_test.go:199: FAIL: Object.getOwnPropertyNames on HTMLCollection - Assertion failed: at index 8: __parent !== some-id
+        Stack: Error: Assertion failed: at index 8: __parent !== some-id
+        	at assert_array_equals (<eval>:69:30(58))
+        	at <eval>:3:22(36)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:199: FAIL: Object.getOwnPropertyNames on HTMLCollection with non-HTML namespace - Assertion failed: lengths differ: 5 !== 1
+        Stack: Error: Assertion failed: lengths differ: 5 !== 1
+        	at assert_array_equals (<eval>:67:37(21))
+        	at <eval>:16:22(38)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:8:5(8)
+    wpt_runner_test.go:199: FAIL: Object.getOwnPropertyNames on HTMLCollection with expando object - Assertion failed: lengths differ: 5 !== 2
+        Stack: Error: Assertion failed: lengths differ: 5 !== 2
+        	at assert_array_equals (<eval>:67:37(21))
+        	at <eval>:26:22(36)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:18:5(13)
+    wpt_runner_test.go:199: FAIL: Trying to set an expando that would shadow an already-existing named property - Expected TypeError but no error was thrown
+        Stack: Error: Expected TypeError but no error was thrown
+        	at assert_throws_js (<eval>:48:10(37))
+        	at <eval>:38:19(48)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:28:5(18)
+    wpt_runner_test.go:199: FAIL: Trying to set an expando that shadows a named property that gets added later - Assertion failed: undefined !== 5
+        Stack: Error: Assertion failed: undefined !== 5
+        	at assert_equals (<eval>:41:23(15))
+        	at <eval>:60:16(33)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:53:5(23)
+    wpt_runner_test.go:197: PASS: Trying to set a non-configurable expando that shadows a named property that gets added later
+    wpt_runner_test.go:354: Total tests reported: 6
+=== RUN   TestWPTCollectionsBatch/domstringmap-supported-property-names.html
+2026/02/02 11:19:14 Start Goja JS Engine
+    wpt_runner_test.go:341: Running script 2 (inline), length: 1307
+    wpt_runner_test.go:197: PASS: Object.getOwnPropertyNames on DOMStringMap, empty data attribute
+    wpt_runner_test.go:199: FAIL: Object.getOwnPropertyNames on DOMStringMap, data attribute trailing hyphen - Assertion failed: at index 0: id !== id-
+        Stack: Error: Assertion failed: at index 0: id !== id-
+        	at assert_array_equals (<eval>:69:30(58))
+        	at <eval>:10:22(15)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:8:5(8)
+    wpt_runner_test.go:197: PASS: Object.getOwnPropertyNames on DOMStringMap, multiple data attributes
+    wpt_runner_test.go:197: PASS: Object.getOwnPropertyNames on DOMStringMap, attribute set on dataset in JS
+    wpt_runner_test.go:197: PASS: Object.getOwnPropertyNames on DOMStringMap, attribute set on element in JS
+    wpt_runner_test.go:354: Total tests reported: 5
+=== RUN   TestWPTCollectionsBatch/namednodemap-supported-property-names.html
+2026/02/02 11:19:14 Start Goja JS Engine
+    wpt_runner_test.go:341: Running script 2 (inline), length: 783
+    wpt_runner_test.go:199: FAIL: Object.getOwnPropertyNames on NamedNodeMap - Assertion failed: lengths differ: 8 !== 4
+        Stack: Error: Assertion failed: lengths differ: 8 !== 4
+        	at assert_array_equals (<eval>:67:37(21))
+        	at <eval>:3:22(21)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:199: FAIL: Object.getOwnPropertyNames on NamedNodeMap of input - Assertion failed: lengths differ: 12 !== 8
+        Stack: Error: Assertion failed: lengths differ: 12 !== 8
+        	at assert_array_equals (<eval>:67:37(21))
+        	at <eval>:10:22(29)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:8:5(8)
+    wpt_runner_test.go:199: FAIL: Object.getOwnPropertyNames on NamedNodeMap after attribute removal - Assertion failed: lengths differ: 10 !== 6
+        Stack: Error: Assertion failed: lengths differ: 10 !== 6
+        	at assert_array_equals (<eval>:67:37(21))
+        	at <eval>:18:22(30)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:15:5(13)
+    wpt_runner_test.go:354: Total tests reported: 3
+--- FAIL: TestWPTCollectionsBatch (0.02s)
+    --- FAIL: TestWPTCollectionsBatch/HTMLCollection-as-prototype.html (0.00s)
+    --- FAIL: TestWPTCollectionsBatch/HTMLCollection-delete.html (0.00s)
+    --- FAIL: TestWPTCollectionsBatch/HTMLCollection-empty-name.html (0.00s)
+    --- FAIL: TestWPTCollectionsBatch/HTMLCollection-iterator.html (0.00s)
+    --- FAIL: TestWPTCollectionsBatch/HTMLCollection-own-props.html (0.00s)
+    --- FAIL: TestWPTCollectionsBatch/HTMLCollection-supported-property-indices.html (0.00s)
+    --- FAIL: TestWPTCollectionsBatch/HTMLCollection-supported-property-names.html (0.00s)
+    --- FAIL: TestWPTCollectionsBatch/domstringmap-supported-property-names.html (0.00s)
+    --- FAIL: TestWPTCollectionsBatch/namednodemap-supported-property-names.html (0.00s)
+FAIL
+FAIL	command-line-arguments	0.025s
+FAIL

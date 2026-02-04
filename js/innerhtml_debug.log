@@ -1,0 +1,39 @@
+=== RUN   TestWPTDomparsingBatch
+=== RUN   TestWPTDomparsingBatch/innerhtml-07.html
+2026/02/03 01:35:46 Start Goja JS Engine
+    wpt_runner_test.go:341: Running script 2 (inline), length: 1212
+    wpt_runner_test.go:197: PASS: innerHTML and string conversion: null.
+    wpt_runner_test.go:199: FAIL: innerHTML and string conversion: undefined. - Assertion failed:  !== undefined
+        Stack: Error: Assertion failed:  !== undefined
+        	at assert_equals (<eval>:41:23(15))
+        	at <eval>:10:16(13)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:7:5(8)
+    wpt_runner_test.go:199: FAIL: innerHTML and string conversion: number. - Assertion failed:  !== 42
+        Stack: Error: Assertion failed:  !== 42
+        	at assert_equals (<eval>:41:23(15))
+        	at <eval>:16:16(13)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:13:5(13)
+    wpt_runner_test.go:199: FAIL: innerHTML and string conversion: toString. - Assertion failed:  !== pass
+        Stack: Error: Assertion failed:  !== pass
+        	at assert_equals (<eval>:41:23(15))
+        	at <eval>:29:16(17)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:19:5(18)
+    wpt_runner_test.go:199: FAIL: innerHTML and string conversion: valueOf. - Assertion failed:  !== pass
+        Stack: Error: Assertion failed:  !== pass
+        	at assert_equals (<eval>:41:23(15))
+        	at <eval>:40:16(17)
+        	at call (native)
+        	at test (<eval>:23:12(20))
+        	at <eval>:32:5(23)
+    wpt_runner_test.go:354: Total tests reported: 5
+--- FAIL: TestWPTDomparsingBatch (0.01s)
+    --- FAIL: TestWPTDomparsingBatch/innerhtml-07.html (0.01s)
+FAIL
+FAIL	github.com/psilva261/mycel/js	2.018s
+FAIL

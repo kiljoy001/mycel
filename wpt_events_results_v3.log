@@ -1,0 +1,1661 @@
+=== RUN   TestWPTEventsBatch
+=== RUN   TestWPTEventsBatch/Body-FrameSet-Event-Handlers.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 3804
+    wpt_runner_test.go:165: FAIL: Set HTMLBodyElement.onblur - prototype is not an object
+        Stack: TypeError: prototype is not an object
+        	at getObject (<eval>:15:19(99))
+        	at <eval>:40:27(5)
+        	at test (<eval>:5:7(4))
+        	at testSet (<eval>:39:7(10))
+        	at <eval>:100:10(4)
+        	at forEach (native)
+        	at <eval>:99:10(25)
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: TypeError: prototype is not an object at getObject (<eval>:15:19(99))
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/CustomEvent.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 866
+    wpt_runner_test.go:165: FAIL: CustomEvent dispatching. - Object has no member 'step_func'
+        Stack: TypeError: Object has no member 'step_func'
+        	at <eval>:4:47(15)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:163: PASS: First parameter to initCustomEvent should be mandatory.
+    wpt_runner_test.go:165: FAIL: initCustomEvent's default parameter values. - Object has no member 'initCustomEvent'
+        Stack: TypeError: Object has no member 'initCustomEvent'
+        	at <eval>:19:20(9)
+        	at test (<eval>:5:7(4))
+        	at <eval>:17:5(13)
+    wpt_runner_test.go:260: Total tests reported: 3
+=== RUN   TestWPTEventsBatch/Event-cancelBubble.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 4444
+    wpt_runner_test.go:163: PASS: cancelBubble must be false when an event is initially created.
+    wpt_runner_test.go:165: FAIL: Initializing an event must set cancelBubble to false. - Assertion failed: initEvent() must set cancelBubble to false. [bubbles=true]
+        Stack: Error: Assertion failed: initEvent() must set cancelBubble to false. [bubbles=true]
+        	at assert_false (<eval>:47:19(11))
+        	at <eval>:14:15(20)
+        	at test (<eval>:5:7(4))
+        	at <eval>:5:5(8)
+    wpt_runner_test.go:165: FAIL: stopPropagation() must set cancelBubble to true. - Object has no member 'stopPropagation'
+        Stack: TypeError: Object has no member 'stopPropagation'
+        	at <eval>:43:20(8)
+        	at test (<eval>:5:7(4))
+        	at <eval>:41:5(13)
+    wpt_runner_test.go:165: FAIL: stopImmediatePropagation() must set cancelBubble to true. - Object has no member 'stopImmediatePropagation'
+        Stack: TypeError: Object has no member 'stopImmediatePropagation'
+        	at <eval>:48:29(8)
+        	at test (<eval>:5:7(4))
+        	at <eval>:46:5(18)
+    wpt_runner_test.go:165: FAIL: Event.cancelBubble=false must have no effect. - Object has no member 'stopPropagation'
+        Stack: TypeError: Object has no member 'stopPropagation'
+        	at <eval>:53:22(8)
+        	at test (<eval>:5:7(4))
+        	at <eval>:51:5(23)
+    wpt_runner_test.go:165: FAIL: Event.cancelBubble=false must have no effect during event propagation. - Cannot read property 'step_func' of undefined or null
+        Stack: TypeError: Cannot read property 'step_func' of undefined or null
+        	at <eval>:63:5(20)
+        	at test (<eval>:5:7(4))
+        	at <eval>:57:5(28)
+    wpt_runner_test.go:165: FAIL: cancelBubble must be false after an event has been dispatched. - Event type is missing
+        Stack: TypeError: Event type is missing
+        	at command-line-arguments.(*JS).initPrototypes.func11 (native)
+        	at <eval>:98:30(24)
+        	at test (<eval>:5:7(4))
+        	at <eval>:87:5(33)
+    wpt_runner_test.go:165: FAIL: Event.cancelBubble=true must set the stop propagation flag. - Cannot read property 'step_func' of undefined or null
+        Stack: TypeError: Cannot read property 'step_func' of undefined or null
+        	at <eval>:116:5(29)
+        	at test (<eval>:5:7(4))
+        	at <eval>:101:5(38)
+    wpt_runner_test.go:260: Total tests reported: 8
+=== RUN   TestWPTEventsBatch/Event-constants.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 388
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: setup is not defined at <eval>:2:6(3)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/Event-defaultPrevented-after-dispatch.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 1060
+    wpt_runner_test.go:165: FAIL: Default prevention via preventDefault - Object has no member 'step_func'
+        Stack: TypeError: Object has no member 'step_func'
+        	at <eval>:6:48(27)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:165: FAIL: Default prevention via returnValue - Object has no member 'step_func'
+        Stack: TypeError: Object has no member 'step_func'
+        	at <eval>:20:48(27)
+        	at test (<eval>:5:7(4))
+        	at <eval>:15:5(8)
+    wpt_runner_test.go:260: Total tests reported: 2
+=== RUN   TestWPTEventsBatch/Event-defaultPrevented.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 2282
+    wpt_runner_test.go:165: FAIL: When an event is created, defaultPrevented should be initialized to false. - Assertion failed: defaultPrevented
+        Stack: Error: Assertion failed: defaultPrevented
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:4:16(12)
+        	at test (<eval>:5:7(4))
+        	at <eval>:2:5(4)
+    wpt_runner_test.go:165: FAIL: initEvent should work correctly (not cancelable). - Assertion failed: bubbles
+        Stack: Error: Assertion failed: bubbles
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:8:16(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:6:5(9)
+    wpt_runner_test.go:165: FAIL: preventDefault() should not change defaultPrevented if cancelable is false. - Assertion failed: cancelable (before)
+        Stack: Error: Assertion failed: cancelable (before)
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:13:16(6)
+        	at test (<eval>:5:7(4))
+        	at <eval>:12:5(14)
+    wpt_runner_test.go:165: FAIL: returnValue should not change defaultPrevented if cancelable is false. - Assertion failed: cancelable (before)
+        Stack: Error: Assertion failed: cancelable (before)
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:19:16(6)
+        	at test (<eval>:5:7(4))
+        	at <eval>:18:5(19)
+    wpt_runner_test.go:165: FAIL: initEvent should work correctly (cancelable). - Assertion failed: bubbles
+        Stack: Error: Assertion failed: bubbles
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:26:16(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:24:5(24)
+    wpt_runner_test.go:165: FAIL: preventDefault() should change defaultPrevented if cancelable is true. - Assertion failed: cancelable (before)
+        Stack: Error: Assertion failed: cancelable (before)
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:31:16(6)
+        	at test (<eval>:5:7(4))
+        	at <eval>:30:5(29)
+    wpt_runner_test.go:165: FAIL: returnValue should change defaultPrevented if cancelable is true. - Assertion failed: cancelable (before)
+        Stack: Error: Assertion failed: cancelable (before)
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:38:16(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:36:5(34)
+    wpt_runner_test.go:165: FAIL: initEvent should unset defaultPrevented. - Assertion failed: bubbles
+        Stack: Error: Assertion failed: bubbles
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:45:16(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:43:5(39)
+    wpt_runner_test.go:260: Total tests reported: 8
+=== RUN   TestWPTEventsBatch/Event-dispatch-bubble-canceled.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 1106
+    wpt_runner_test.go:165: FAIL: test - Event type is missing
+        Stack: TypeError: Event type is missing
+        	at command-line-arguments.(*JS).initPrototypes.func11 (native)
+        	at <eval>:25:23(104)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(2)
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/Event-dispatch-bubbles-false.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 2546
+    wpt_runner_test.go:165: FAIL: In window.document with click event - Event type is missing
+        Stack: TypeError: Event type is missing
+        	at command-line-arguments.(*JS).initPrototypes.func11 (native)
+        	at testChain (<eval>:26:23(66))
+        	at <eval>:42:12(21)
+        	at test (<eval>:5:7(4))
+        	at <eval>:40:5(33)
+    wpt_runner_test.go:165: FAIL: In window.document with load event - Event type is missing
+        Stack: TypeError: Event type is missing
+        	at command-line-arguments.(*JS).initPrototypes.func11 (native)
+        	at testChain (<eval>:26:23(66))
+        	at <eval>:50:12(8)
+        	at test (<eval>:5:7(4))
+        	at <eval>:49:5(38)
+    wpt_runner_test.go:165: FAIL: In window.document.cloneNode(true) - Event type is missing
+        Stack: TypeError: Event type is missing
+        	at command-line-arguments.(*JS).initPrototypes.func11 (native)
+        	at testChain (<eval>:26:23(66))
+        	at <eval>:54:12(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:52:5(43)
+    wpt_runner_test.go:165: FAIL: In new Document() - Value of 'this' is not a Node
+        Stack: TypeError: Value of 'this' is not a Node
+        	at command-line-arguments.(*JS).initPrototypes.func38 (native)
+        	at <eval>:63:26(11)
+        	at test (<eval>:5:7(4))
+        	at <eval>:61:5(48)
+    wpt_runner_test.go:165: FAIL: In DOMImplementation.createHTMLDocument() - Event type is missing
+        Stack: TypeError: Event type is missing
+        	at command-line-arguments.(*JS).initPrototypes.func11 (native)
+        	at testChain (<eval>:26:23(66))
+        	at <eval>:74:12(25)
+        	at test (<eval>:5:7(4))
+        	at <eval>:71:5(53)
+    wpt_runner_test.go:260: Total tests reported: 5
+=== RUN   TestWPTEventsBatch/Event-dispatch-bubbles-true.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 2813
+    wpt_runner_test.go:165: FAIL: In window.document with click event - Event type is missing
+        Stack: TypeError: Event type is missing
+        	at command-line-arguments.(*JS).initPrototypes.func11 (native)
+        	at testChain (<eval>:31:23(65))
+        	at <eval>:54:12(25)
+        	at test (<eval>:5:7(4))
+        	at <eval>:51:5(52)
+    wpt_runner_test.go:165: FAIL: In window.document with load event - Event type is missing
+        Stack: TypeError: Event type is missing
+        	at command-line-arguments.(*JS).initPrototypes.func11 (native)
+        	at testChain (<eval>:31:23(65))
+        	at <eval>:57:12(8)
+        	at test (<eval>:5:7(4))
+        	at <eval>:56:5(57)
+    wpt_runner_test.go:165: FAIL: In window.document.cloneNode(true) - Event type is missing
+        Stack: TypeError: Event type is missing
+        	at command-line-arguments.(*JS).initPrototypes.func11 (native)
+        	at testChain (<eval>:31:23(65))
+        	at <eval>:61:12(13)
+        	at test (<eval>:5:7(4))
+        	at <eval>:59:5(62)
+    wpt_runner_test.go:165: FAIL: In new Document() - Value of 'this' is not a Node
+        Stack: TypeError: Value of 'this' is not a Node
+        	at command-line-arguments.(*JS).initPrototypes.func38 (native)
+        	at <eval>:70:26(11)
+        	at test (<eval>:5:7(4))
+        	at <eval>:68:5(67)
+    wpt_runner_test.go:165: FAIL: In DOMImplementation.createHTMLDocument() - Event type is missing
+        Stack: TypeError: Event type is missing
+        	at command-line-arguments.(*JS).initPrototypes.func11 (native)
+        	at testChain (<eval>:31:23(65))
+        	at <eval>:81:12(25)
+        	at test (<eval>:5:7(4))
+        	at <eval>:78:5(72)
+    wpt_runner_test.go:260: Total tests reported: 5
+=== RUN   TestWPTEventsBatch/Event-dispatch-click.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 13031
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: async_test is not defined at <eval>:2:11(10)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/Event-dispatch-click.tentative.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 2336
+    wpt_runner_test.go:165: FAIL: disabled checkbox should not be checked from label click - Object has no member 'click'
+        Stack: TypeError: Object has no member 'click'
+        	at <eval>:9:14(29)
+        	at test (<eval>:5:7(4))
+        	at <eval>:2:5(10)
+    wpt_runner_test.go:165: FAIL: disabled radio should not be checked from label click - Object has no member 'click'
+        Stack: TypeError: Object has no member 'click'
+        	at <eval>:19:14(29)
+        	at test (<eval>:5:7(4))
+        	at <eval>:12:5(15)
+    wpt_runner_test.go:165: FAIL: disabled checkbox should not be checked from label click by dispatchEvent - MouseEvent is not defined
+        Stack: ReferenceError: MouseEvent is not defined
+        	at <eval>:29:27(29)
+        	at test (<eval>:5:7(4))
+        	at <eval>:22:5(20)
+    wpt_runner_test.go:165: FAIL: disabled radio should not be checked from label click by dispatchEvent - MouseEvent is not defined
+        Stack: ReferenceError: MouseEvent is not defined
+        	at <eval>:39:27(29)
+        	at test (<eval>:5:7(4))
+        	at <eval>:32:5(25)
+    wpt_runner_test.go:165: FAIL: checkbox morphed into another type should not mutate checked state - MouseEvent is not defined
+        Stack: ReferenceError: MouseEvent is not defined
+        	at <eval>:49:30(17)
+        	at test (<eval>:5:7(4))
+        	at <eval>:42:5(30)
+    wpt_runner_test.go:165: FAIL: radio morphed into another type should not steal the existing checked state - MouseEvent is not defined
+        Stack: ReferenceError: MouseEvent is not defined
+        	at <eval>:62:28(34)
+        	at test (<eval>:5:7(4))
+        	at <eval>:52:5(35)
+    wpt_runner_test.go:260: Total tests reported: 6
+=== RUN   TestWPTEventsBatch/Event-dispatch-detached-click.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 475
+    wpt_runner_test.go:165: FAIL: test - async_test is not defined
+        Stack: ReferenceError: async_test is not defined
+        	at <eval>:4:21(10)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(2)
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/Event-dispatch-detached-input-and-change.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 6584
+    wpt_runner_test.go:165: FAIL: detached checkbox should not emit input or change events on click(). - Object has no member 'click'
+        Stack: TypeError: Object has no member 'click'
+        	at <eval>:8:14(27)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:165: FAIL: detached radio should not emit input or change events on click(). - Object has no member 'click'
+        Stack: TypeError: Object has no member 'click'
+        	at <eval>:19:14(27)
+        	at test (<eval>:5:7(4))
+        	at <eval>:12:5(8)
+    wpt_runner_test.go:165: FAIL: detached checkbox should not emit input or change events on dispatchEvent(new MouseEvent('click')). - MouseEvent is not defined
+        Stack: ReferenceError: MouseEvent is not defined
+        	at <eval>:30:27(27)
+        	at test (<eval>:5:7(4))
+        	at <eval>:23:5(13)
+    wpt_runner_test.go:165: FAIL: detached radio should not emit input or change events on dispatchEvent(new MouseEvent('click')). - MouseEvent is not defined
+        Stack: ReferenceError: MouseEvent is not defined
+        	at <eval>:41:27(27)
+        	at test (<eval>:5:7(4))
+        	at <eval>:34:5(18)
+    wpt_runner_test.go:165: FAIL: attached checkbox should emit input and change events on click(). - Object has no member 'click'
+        Stack: TypeError: Object has no member 'click'
+        	at <eval>:53:14(33)
+        	at test (<eval>:5:7(4))
+        	at <eval>:45:5(23)
+    wpt_runner_test.go:165: FAIL: attached radio should emit input and change events on click(). - Object has no member 'click'
+        Stack: TypeError: Object has no member 'click'
+        	at <eval>:65:14(33)
+        	at test (<eval>:5:7(4))
+        	at <eval>:57:5(28)
+    wpt_runner_test.go:165: FAIL: attached checkbox should emit input and change events on dispatchEvent(new MouseEvent('click')). - MouseEvent is not defined
+        Stack: ReferenceError: MouseEvent is not defined
+        	at <eval>:77:27(33)
+        	at test (<eval>:5:7(4))
+        	at <eval>:69:5(33)
+    wpt_runner_test.go:165: FAIL: attached radio should emit input and change events on dispatchEvent(new MouseEvent('click')). - MouseEvent is not defined
+        Stack: ReferenceError: MouseEvent is not defined
+        	at <eval>:89:27(33)
+        	at test (<eval>:5:7(4))
+        	at <eval>:81:5(38)
+    wpt_runner_test.go:165: FAIL: attached to shadow dom checkbox should emit input and change events on click(). - Object has no member 'attachShadow'
+        Stack: TypeError: Object has no member 'attachShadow'
+        	at <eval>:98:45(25)
+        	at test (<eval>:5:7(4))
+        	at <eval>:93:5(43)
+    wpt_runner_test.go:165: FAIL: attached to shadow dom radio should emit input and change events on click(). - Object has no member 'attachShadow'
+        Stack: TypeError: Object has no member 'attachShadow'
+        	at <eval>:113:45(25)
+        	at test (<eval>:5:7(4))
+        	at <eval>:108:5(48)
+    wpt_runner_test.go:165: FAIL: attached to shadow dom checkbox should emit input and change events on dispatchEvent(new MouseEvent('click')). - Object has no member 'attachShadow'
+        Stack: TypeError: Object has no member 'attachShadow'
+        	at <eval>:128:45(25)
+        	at test (<eval>:5:7(4))
+        	at <eval>:123:5(53)
+    wpt_runner_test.go:165: FAIL: attached to shadow dom radio should emit input and change events on dispatchEvent(new MouseEvent('click')). - Object has no member 'attachShadow'
+        Stack: TypeError: Object has no member 'attachShadow'
+        	at <eval>:143:45(25)
+        	at test (<eval>:5:7(4))
+        	at <eval>:138:5(58)
+    wpt_runner_test.go:260: Total tests reported: 12
+=== RUN   TestWPTEventsBatch/Event-dispatch-handlers-changed.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 2210
+    wpt_runner_test.go:165: FAIL: test - Object has no member 'step_func'
+        Stack: TypeError: Object has no member 'step_func'
+        	at <eval>:33:26(5)
+        	at bound  (native)
+        	at <eval>:49:24(133)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(2)
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/Event-dispatch-multiple-cancelBubble.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 967
+    wpt_runner_test.go:165: FAIL: test - Event type is missing
+        Stack: TypeError: Event type is missing
+        	at command-line-arguments.(*JS).initPrototypes.func11 (native)
+        	at <eval>:19:23(60)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(2)
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/Event-dispatch-multiple-stopPropagation.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 965
+    wpt_runner_test.go:165: FAIL: test - Event type is missing
+        Stack: TypeError: Event type is missing
+        	at command-line-arguments.(*JS).initPrototypes.func11 (native)
+        	at <eval>:19:23(60)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(2)
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/Event-dispatch-omitted-capture.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 1263
+    wpt_runner_test.go:165: FAIL: EventTarget.addEventListener with the capture argument omitted - Event type is missing
+        Stack: TypeError: Event type is missing
+        	at command-line-arguments.(*JS).initPrototypes.func11 (native)
+        	at <eval>:34:23(103)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/Event-dispatch-on-disabled-elements.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (/resources/testdriver.js), length: 135504
+    wpt_runner_test.go:244: Skip empty script 3 (/resources/testdriver-vendor.js)
+    wpt_runner_test.go:247: Running script 4 (inline), length: 6639
+    wpt_runner_test.go:165: FAIL: Can dispatch untrusted 'click' Events at disabled HTML elements. - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:31:24(34)
+        	at test (<eval>:5:7(4))
+        	at <eval>:22:5(17)
+    wpt_runner_test.go:165: FAIL: Can dispatch untrusted Events at disabled HTML elements. - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:47:24(34)
+        	at test (<eval>:5:7(4))
+        	at <eval>:38:5(22)
+    wpt_runner_test.go:165: FAIL: Can dispatch CustomEvents at disabled HTML elements. - CustomEvent is not defined
+        Stack: ReferenceError: CustomEvent is not defined
+        	at <eval>:63:28(32)
+        	at test (<eval>:5:7(4))
+        	at <eval>:54:5(27)
+    wpt_runner_test.go:165: FAIL: Calling click() on disabled elements must not dispatch events. - Object has no member 'click'
+        Stack: TypeError: Object has no member 'click'
+        	at <eval>:78:15(24)
+        	at test (<eval>:5:7(4))
+        	at <eval>:70:5(32)
+    wpt_runner_test.go:256: Script 4 (inline) ERROR: ReferenceError: promise_test is not defined at <eval>:95:13(37)
+    wpt_runner_test.go:260: Total tests reported: 4
+=== RUN   TestWPTEventsBatch/Event-dispatch-order-at-target.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 768
+    wpt_runner_test.go:165: FAIL: Listeners are invoked in correct order (AT_TARGET phase) - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:20(35)
+        	at test (<eval>:5:7(4))
+        	at <eval>:2:5(3)
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/Event-dispatch-order.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 671
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: async_test is not defined at <eval>:1:11(3)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/Event-dispatch-other-document.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 468
+    wpt_runner_test.go:165: FAIL: test - Object has no member 'step_func'
+        Stack: TypeError: Object has no member 'step_func'
+        	at <eval>:5:49(21)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(2)
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/Event-dispatch-propagation-stopped.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 1104
+    wpt_runner_test.go:165: FAIL: test - Object has no member 'stopPropagation'
+        Stack: TypeError: Object has no member 'stopPropagation'
+        	at <eval>:24:22(100)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(2)
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/Event-dispatch-redispatch.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (/resources/testdriver.js), length: 135504
+    wpt_runner_test.go:247: Running script 3 (/resources/testdriver-actions.js), length: 19165
+    wpt_runner_test.go:244: Skip empty script 4 (/resources/testdriver-vendor.js)
+    wpt_runner_test.go:247: Running script 5 (inline), length: 5668
+    wpt_runner_test.go:256: Script 5 (inline) ERROR: ReferenceError: async_test is not defined at <eval>:21:50(8)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/Event-dispatch-reenter.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 1638
+    wpt_runner_test.go:165: FAIL: test - Object has no member 'step_func'
+        Stack: TypeError: Object has no member 'step_func'
+        	at <eval>:48:34(125)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(2)
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/Event-dispatch-single-activation-behavior.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 2433
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: SyntaxError: Identifier 'tests' has already been declared at <eval>:1:1(7)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/Event-dispatch-target-moved.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 1769
+    wpt_runner_test.go:165: FAIL: Event propagation path when an element in it is moved within the DOM - Object has no member 'step_func'
+        Stack: TypeError: Object has no member 'step_func'
+        	at <eval>:30:34(126)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/Event-dispatch-target-removed.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 1686
+    wpt_runner_test.go:165: FAIL: Event propagation path when an element in it is removed from the DOM - Object has no member 'step_func'
+        Stack: TypeError: Object has no member 'step_func'
+        	at <eval>:30:34(126)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/Event-dispatch-throwing-multiple-globals.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 3221
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: promise_test is not defined at <eval>:51:13(9)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/Event-dispatch-throwing.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 1084
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: setup is not defined at <eval>:1:6(4)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/Event-init-while-dispatching.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 3433
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: async_test is not defined at <eval>:73:21(69)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/Event-initEvent.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 4669
+    wpt_runner_test.go:165: FAIL: Properties of initEvent(type, true, true) - Assertion failed: defaultPrevented
+        Stack: Error: Assertion failed: defaultPrevented
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:7:20(18)
+        	at test (<eval>:5:7(4))
+        	at <eval>:4:9(12)
+        	at forEach (native)
+        	at <eval>:3:19(4)
+        	at forEach (native)
+        	at <eval>:2:17(11)
+    wpt_runner_test.go:165: FAIL: Properties of initEvent(type, true, false) - Assertion failed: defaultPrevented
+        Stack: Error: Assertion failed: defaultPrevented
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:7:20(18)
+        	at test (<eval>:5:7(4))
+        	at <eval>:4:9(12)
+        	at forEach (native)
+        	at <eval>:3:19(4)
+        	at forEach (native)
+        	at <eval>:2:17(11)
+    wpt_runner_test.go:165: FAIL: Properties of initEvent(type, false, true) - Assertion failed: defaultPrevented
+        Stack: Error: Assertion failed: defaultPrevented
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:7:20(18)
+        	at test (<eval>:5:7(4))
+        	at <eval>:4:9(12)
+        	at forEach (native)
+        	at <eval>:3:19(4)
+        	at forEach (native)
+        	at <eval>:2:17(11)
+    wpt_runner_test.go:165: FAIL: Properties of initEvent(type, false, false) - Assertion failed: defaultPrevented
+        Stack: Error: Assertion failed: defaultPrevented
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:7:20(18)
+        	at test (<eval>:5:7(4))
+        	at <eval>:4:9(12)
+        	at forEach (native)
+        	at <eval>:3:19(4)
+        	at forEach (native)
+        	at <eval>:2:17(11)
+    wpt_runner_test.go:165: FAIL: Calling initEvent multiple times (getting type). - Assertion failed: type (first init)
+        Stack: Error: Assertion failed: type (first init)
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:21:16(18)
+        	at test (<eval>:5:7(4))
+        	at <eval>:18:5(16)
+    wpt_runner_test.go:165: FAIL: Calling initEvent multiple times (not getting type). - Assertion failed: bubbles (first init)
+        Stack: Error: Assertion failed: bubbles (first init)
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:32:16(18)
+        	at test (<eval>:5:7(4))
+        	at <eval>:29:5(21)
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: async_test is not defined at <eval>:39:11(26)
+    wpt_runner_test.go:260: Total tests reported: 6
+=== RUN   TestWPTEventsBatch/Event-propagation.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 1410
+    wpt_runner_test.go:165: FAIL: Newly-created Event - Cannot read property 'add_cleanup' of undefined or null
+        Stack: TypeError: Cannot read property 'add_cleanup' of undefined or null
+        	at <eval>:8:5(6)
+        	at test (<eval>:5:7(4))
+        	at testPropagationFlag (<eval>:3:7(4))
+        	at <eval>:20:20(19)
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: TypeError: Object has no member 'stopPropagation' at <eval>:21:19(23)
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/Event-returnValue.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 2010
+    wpt_runner_test.go:165: FAIL: When an event is created, returnValue should be initialized to true. - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:2:12(3)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:165: FAIL: preventDefault() should not change returnValue if cancelable is false. - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:6:12(6)
+        	at test (<eval>:5:7(4))
+        	at <eval>:5:5(8)
+    wpt_runner_test.go:165: FAIL: returnValue=false should have no effect if cancelable is false. - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:13:12(6)
+        	at test (<eval>:5:7(4))
+        	at <eval>:12:5(13)
+    wpt_runner_test.go:165: FAIL: preventDefault() should change returnValue if cancelable is true. - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:20:12(6)
+        	at test (<eval>:5:7(4))
+        	at <eval>:19:5(18)
+    wpt_runner_test.go:165: FAIL: returnValue should change returnValue if cancelable is true. - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:27:12(6)
+        	at test (<eval>:5:7(4))
+        	at <eval>:26:5(23)
+    wpt_runner_test.go:165: FAIL: initEvent should unset returnValue. - Assertion failed: bubbles
+        Stack: Error: Assertion failed: bubbles
+        	at assert_true (<eval>:12:20(12))
+        	at <eval>:37:14(20)
+        	at test (<eval>:5:7(4))
+        	at <eval>:33:5(28)
+    wpt_runner_test.go:165: FAIL: returnValue=true should have no effect once the canceled flag was set. - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:42:12(6)
+        	at test (<eval>:5:7(4))
+        	at <eval>:41:5(33)
+    wpt_runner_test.go:260: Total tests reported: 7
+=== RUN   TestWPTEventsBatch/Event-stopImmediatePropagation.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 502
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: setup is not defined at <eval>:2:6(5)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/Event-stopPropagation-cancel-bubbling.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 403
+    wpt_runner_test.go:165: FAIL: test - Cannot read property 'unreached_func' of undefined or null
+        Stack: TypeError: Cannot read property 'unreached_func' of undefined or null
+        	at <eval>:8:5(19)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(2)
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/Event-subclasses-constructors.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 4175
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: TypeError: Class extends value is not a constructor or null at <eval>:19:24(5)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/Event-timestamp-cross-realm-getter.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 727
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: async_test is not defined at <eval>:1:21(2)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/Event-timestamp-high-resolution.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 644
+    wpt_runner_test.go:165: FAIL: Constructed MouseEvent timestamp should be high resolution and have the same time origin as performance.now() - performance is not defined
+        Stack: ReferenceError: performance is not defined
+        	at <eval>:4:18(1)
+        	at test (<eval>:5:7(4))
+        	at <eval>:3:7(24)
+    wpt_runner_test.go:165: FAIL: Constructed KeyboardEvent timestamp should be high resolution and have the same time origin as performance.now() - performance is not defined
+        Stack: ReferenceError: performance is not defined
+        	at <eval>:4:18(1)
+        	at test (<eval>:5:7(4))
+        	at <eval>:3:7(24)
+    wpt_runner_test.go:165: FAIL: Constructed WheelEvent timestamp should be high resolution and have the same time origin as performance.now() - performance is not defined
+        Stack: ReferenceError: performance is not defined
+        	at <eval>:4:18(1)
+        	at test (<eval>:5:7(4))
+        	at <eval>:3:7(24)
+    wpt_runner_test.go:165: FAIL: Constructed FocusEvent timestamp should be high resolution and have the same time origin as performance.now() - performance is not defined
+        Stack: ReferenceError: performance is not defined
+        	at <eval>:4:18(1)
+        	at test (<eval>:5:7(4))
+        	at <eval>:3:7(24)
+    wpt_runner_test.go:260: Total tests reported: 4
+=== RUN   TestWPTEventsBatch/Event-timestamp-high-resolution.https.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 601
+    wpt_runner_test.go:165: FAIL: Constructed GamepadEvent timestamp should be high resolution and have the same time origin as performance.now() - performance is not defined
+        Stack: ReferenceError: performance is not defined
+        	at <eval>:4:18(1)
+        	at test (<eval>:5:7(4))
+        	at <eval>:3:7(18)
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/Event-timestamp-safe-resolution.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 960
+    wpt_runner_test.go:165: FAIL: Event timestamp should not have a resolution better than 5 microseconds - MouseEvent is not defined
+        Stack: ReferenceError: MouseEvent is not defined
+        	at <eval>:25:20(12)
+        	at test (<eval>:5:7(4))
+        	at <eval>:21:5(6)
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/Event-type-empty.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 632
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: async_test is not defined at <eval>:13:11(5)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/Event-type.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 460
+    wpt_runner_test.go:165: FAIL: Event.type should initially be the empty string - Assertion failed: undefined !== 
+        Stack: Error: Assertion failed: undefined !== 
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:3:16(10)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:165: FAIL: Event.type should be initialized by initEvent - Assertion failed: undefined !== foo
+        Stack: Error: Assertion failed: undefined !== foo
+        	at assert_equals (<eval>:15:23(15))
+        	at <eval>:8:16(17)
+        	at test (<eval>:5:7(4))
+        	at <eval>:5:5(8)
+    wpt_runner_test.go:165: FAIL: Event.type should be initialized by the constructor - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:11:11(3)
+        	at test (<eval>:5:7(4))
+        	at <eval>:10:5(13)
+    wpt_runner_test.go:260: Total tests reported: 3
+=== RUN   TestWPTEventsBatch/EventListener-handleEvent-cross-realm.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 2674
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: setup is not defined at <eval>:1:6(7)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/EventListener-handleEvent.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 3211
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: setup is not defined at <eval>:21:6(8)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/EventListener-incumbent-global-1.sub.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 281
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: async_test is not defined at <eval>:1:19(4)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/EventListener-incumbent-global-2.sub.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 281
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: async_test is not defined at <eval>:1:19(4)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/EventListener-incumbent-global-subframe-1.sub.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 0 (inline), length: 301
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/EventListener-incumbent-global-subframe-2.sub.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 0 (inline), length: 266
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/EventListener-incumbent-global-subsubframe.sub.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 0 (inline), length: 427
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/EventListener-invoke-legacy.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 1673
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: async_test is not defined at runLegacyEventTest (<eval>:10:13(8))
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/EventListenerOptions-capture.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 3416
+    wpt_runner_test.go:165: FAIL: Capture boolean should be honored correctly - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at testCaptureValue (<eval>:8:31(20))
+        	at <eval>:14:19(5)
+        	at test (<eval>:5:7(4))
+        	at <eval>:13:5(6)
+    wpt_runner_test.go:165: FAIL: Capture option should be honored correctly - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at testCaptureValue (<eval>:8:31(20))
+        	at <eval>:27:19(5)
+        	at test (<eval>:5:7(4))
+        	at <eval>:26:5(11)
+    wpt_runner_test.go:165: FAIL: Supports capture option - Assertion failed: addEventListener doesn't support the capture option
+        Stack: Error: Assertion failed: addEventListener doesn't support the capture option
+        	at assert_true (<eval>:12:20(12))
+        	at <eval>:46:14(19)
+        	at test (<eval>:5:7(4))
+        	at <eval>:33:5(16)
+    wpt_runner_test.go:165: FAIL: Equivalence of option values - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at testOptionEquality (<eval>:59:31(27))
+        	at <eval>:65:21(5)
+        	at test (<eval>:5:7(4))
+        	at <eval>:64:5(21)
+    wpt_runner_test.go:260: Total tests reported: 4
+=== RUN   TestWPTEventsBatch/EventTarget-add-listener-platform-object.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:244: Skip empty script 2 (inline)
+    wpt_runner_test.go:247: Running script 3 (inline), length: 470
+    wpt_runner_test.go:256: Script 3 (inline) ERROR: ReferenceError: setup is not defined at <eval>:2:6(5)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/EventTarget-dispatchEvent-returnvalue.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 1604
+    wpt_runner_test.go:165: FAIL: Return value of EventTarget.dispatchEvent() affected by preventDefault(). - Event type is missing
+        Stack: TypeError: Event type is missing
+        	at command-line-arguments.(*JS).initPrototypes.func11 (native)
+        	at <eval>:18:35(50)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:165: FAIL: Return value of EventTarget.dispatchEvent() affected by returnValue. - Event type is missing
+        Stack: TypeError: Event type is missing
+        	at command-line-arguments.(*JS).initPrototypes.func11 (native)
+        	at <eval>:40:35(50)
+        	at test (<eval>:5:7(4))
+        	at <eval>:23:5(8)
+    wpt_runner_test.go:260: Total tests reported: 2
+=== RUN   TestWPTEventsBatch/EventTarget-dispatchEvent.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 2973
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: setup is not defined at <eval>:1:6(5)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/EventTarget-this-of-listener.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 4186
+    wpt_runner_test.go:165: FAIL: the this value inside the event listener callback should be the node - CustomEvent is not defined
+        Stack: ReferenceError: CustomEvent is not defined
+        	at <eval>:16:28(45)
+        	at test (<eval>:5:7(4))
+        	at <eval>:2:5(3)
+    wpt_runner_test.go:165: FAIL: the this value inside the event listener object handleEvent should be the object - CustomEvent is not defined
+        Stack: ReferenceError: CustomEvent is not defined
+        	at <eval>:37:28(50)
+        	at test (<eval>:5:7(4))
+        	at <eval>:20:5(8)
+    wpt_runner_test.go:165: FAIL: dispatchEvent should invoke the current handleEvent method of the object - CustomEvent is not defined
+        Stack: ReferenceError: CustomEvent is not defined
+        	at <eval>:61:28(53)
+        	at test (<eval>:5:7(4))
+        	at <eval>:41:5(13)
+    wpt_runner_test.go:165: FAIL: addEventListener should not require handleEvent to be defined on object listeners - CustomEvent is not defined
+        Stack: ReferenceError: CustomEvent is not defined
+        	at <eval>:81:28(51)
+        	at test (<eval>:5:7(4))
+        	at <eval>:65:5(18)
+    wpt_runner_test.go:165: FAIL: handleEvent properties added to a function before addEventListener are not reached - CustomEvent is not defined
+        Stack: ReferenceError: CustomEvent is not defined
+        	at <eval>:103:28(51)
+        	at test (<eval>:5:7(4))
+        	at <eval>:85:5(23)
+    wpt_runner_test.go:165: FAIL: handleEvent properties added to a function after addEventListener are not reached - CustomEvent is not defined
+        Stack: ReferenceError: CustomEvent is not defined
+        	at <eval>:125:28(51)
+        	at test (<eval>:5:7(4))
+        	at <eval>:107:5(28)
+    wpt_runner_test.go:260: Total tests reported: 6
+=== RUN   TestWPTEventsBatch/KeyEvent-initKeyEvent.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 607
+    wpt_runner_test.go:163: PASS: KeyboardEvent.initKeyEvent shouldn't be defined (created by createEvent("KeyboardEvent")
+    wpt_runner_test.go:165: FAIL: KeyboardEvent.initKeyEvent shouldn't be defined (created by constructor) - KeyboardEvent is not defined
+        Stack: ReferenceError: KeyboardEvent is not defined
+        	at <eval>:6:21(1)
+        	at test (<eval>:5:7(4))
+        	at <eval>:5:5(8)
+    wpt_runner_test.go:165: FAIL: KeyboardEvent.prototype.initKeyEvent shouldn't be defined - KeyboardEvent is not defined
+        Stack: ReferenceError: KeyboardEvent is not defined
+        	at <eval>:10:15(2)
+        	at test (<eval>:5:7(4))
+        	at <eval>:9:5(13)
+    wpt_runner_test.go:260: Total tests reported: 3
+=== RUN   TestWPTEventsBatch/event-disabled-dynamic.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 281
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: async_test is not defined at <eval>:1:11(3)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/event-global-is-still-set-when-coercing-beforeunload-result.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 306
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/event-global-is-still-set-when-reporting-exception-onerror.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 1212
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: setup is not defined at <eval>:1:6(4)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/event-global.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 4198
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: setup is not defined at <eval>:1:6(4)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/event-src-element-nullable.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 298
+    wpt_runner_test.go:165: FAIL: Event srcElement should be nullable - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:2:17(3)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/focus-event-document-move.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (/resources/testdriver.js), length: 135504
+    wpt_runner_test.go:247: Running script 3 (/resources/testdriver-actions.js), length: 19165
+    wpt_runner_test.go:244: Skip empty script 4 (/resources/testdriver-vendor.js)
+    wpt_runner_test.go:247: Running script 5 (inline), length: 81
+    wpt_runner_test.go:247: Running script 6 (inline), length: 392
+    wpt_runner_test.go:256: Script 6 (inline) ERROR: ReferenceError: async_test is not defined at <eval>:2:11(9)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/handler-count.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (/resources/testdriver.js), length: 135504
+    wpt_runner_test.go:247: Running script 3 (/resources/testdriver-actions.js), length: 19165
+    wpt_runner_test.go:244: Skip empty script 4 (/resources/testdriver-vendor.js)
+    wpt_runner_test.go:247: Running script 5 (inline), length: 3208
+    wpt_runner_test.go:256: Script 5 (inline) ERROR: TypeError: Cannot read property 'substring' of undefined or null at <eval>:39:26(12)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/keypress-dispatch-crash.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 0 (inline), length: 279
+    wpt_runner_test.go:256: Script 0 (inline) ERROR: TypeError: Object has no member 'initKeyboardEvent' at <eval>:5:33(29)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/label-default-action.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 458
+    wpt_runner_test.go:165: FAIL: Label default action should not trigger when clicked button removes itself - Object has no member 'click'
+        Stack: TypeError: Object has no member 'click'
+        	at <eval>:7:15(27)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:260: Total tests reported: 1
+=== RUN   TestWPTEventsBatch/mouse-event-retarget.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 256
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: async_test is not defined at <eval>:1:11(3)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/no-focus-events-at-clicking-editable-content-in-link.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (/resources/testdriver.js), length: 135504
+    wpt_runner_test.go:247: Running script 3 (/resources/testdriver-actions.js), length: 19165
+    wpt_runner_test.go:244: Skip empty script 4 (/resources/testdriver-vendor.js)
+    wpt_runner_test.go:247: Running script 5 (inline), length: 2465
+    wpt_runner_test.go:256: Script 5 (inline) ERROR: ReferenceError: promise_test is not defined at <eval>:46:13(9)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/passive-by-default.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 1759
+    wpt_runner_test.go:165: FAIL: touchstart listener is passive by default for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: touchstart listener is passive with {passive:undefined} for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: touchstart listener is non-passive with {passive:false} for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: touchstart listener is passive with {passive:true} for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: touchstart listener is passive by default for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: touchstart listener is passive with {passive:undefined} for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: touchstart listener is non-passive with {passive:false} for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: touchstart listener is passive with {passive:true} for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: touchstart listener is passive by default for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: touchstart listener is passive with {passive:undefined} for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: touchstart listener is non-passive with {passive:false} for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: touchstart listener is passive with {passive:true} for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: touchstart listener is passive by default for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: touchstart listener is passive with {passive:undefined} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: touchstart listener is non-passive with {passive:false} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: touchstart listener is passive with {passive:true} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: touchstart listener is non-passive by default for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:35:20(89)
+    wpt_runner_test.go:165: FAIL: touchstart listener is non-passive with {passive:undefined} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:36:20(96)
+    wpt_runner_test.go:165: FAIL: touchstart listener is non-passive with {passive:false} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:37:20(103)
+    wpt_runner_test.go:165: FAIL: touchstart listener is passive with {passive:true} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:38:20(110)
+    wpt_runner_test.go:165: FAIL: touchmove listener is passive by default for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: touchmove listener is passive with {passive:undefined} for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: touchmove listener is non-passive with {passive:false} for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: touchmove listener is passive with {passive:true} for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: touchmove listener is passive by default for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: touchmove listener is passive with {passive:undefined} for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: touchmove listener is non-passive with {passive:false} for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: touchmove listener is passive with {passive:true} for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: touchmove listener is passive by default for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: touchmove listener is passive with {passive:undefined} for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: touchmove listener is non-passive with {passive:false} for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: touchmove listener is passive with {passive:true} for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: touchmove listener is passive by default for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: touchmove listener is passive with {passive:undefined} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: touchmove listener is non-passive with {passive:false} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: touchmove listener is passive with {passive:true} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: touchmove listener is non-passive by default for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:35:20(89)
+    wpt_runner_test.go:165: FAIL: touchmove listener is non-passive with {passive:undefined} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:36:20(96)
+    wpt_runner_test.go:165: FAIL: touchmove listener is non-passive with {passive:false} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:37:20(103)
+    wpt_runner_test.go:165: FAIL: touchmove listener is passive with {passive:true} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:38:20(110)
+    wpt_runner_test.go:165: FAIL: wheel listener is passive by default for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: wheel listener is passive with {passive:undefined} for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: wheel listener is non-passive with {passive:false} for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: wheel listener is passive with {passive:true} for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: wheel listener is passive by default for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: wheel listener is passive with {passive:undefined} for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: wheel listener is non-passive with {passive:false} for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: wheel listener is passive with {passive:true} for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: wheel listener is passive by default for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: wheel listener is passive with {passive:undefined} for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: wheel listener is non-passive with {passive:false} for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: wheel listener is passive with {passive:true} for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: wheel listener is passive by default for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: wheel listener is passive with {passive:undefined} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: wheel listener is non-passive with {passive:false} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: wheel listener is passive with {passive:true} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: wheel listener is non-passive by default for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:35:20(89)
+    wpt_runner_test.go:165: FAIL: wheel listener is non-passive with {passive:undefined} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:36:20(96)
+    wpt_runner_test.go:165: FAIL: wheel listener is non-passive with {passive:false} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:37:20(103)
+    wpt_runner_test.go:165: FAIL: wheel listener is passive with {passive:true} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:38:20(110)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is passive by default for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is passive with {passive:undefined} for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is non-passive with {passive:false} for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is passive with {passive:true} for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is passive by default for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is passive with {passive:undefined} for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is non-passive with {passive:false} for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is passive with {passive:true} for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is passive by default for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is passive with {passive:undefined} for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is non-passive with {passive:false} for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is passive with {passive:true} for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is passive by default for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is passive with {passive:undefined} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is non-passive with {passive:false} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is passive with {passive:true} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is non-passive by default for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:35:20(89)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is non-passive with {passive:undefined} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:36:20(96)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is non-passive with {passive:false} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:37:20(103)
+    wpt_runner_test.go:165: FAIL: mousewheel listener is passive with {passive:true} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:38:20(110)
+    wpt_runner_test.go:165: FAIL: touchend listener is non-passive by default for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: touchend listener is non-passive with {passive:undefined} for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: touchend listener is non-passive with {passive:false} for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: touchend listener is passive with {passive:true} for Object - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: touchend listener is non-passive by default for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: touchend listener is non-passive with {passive:undefined} for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: touchend listener is non-passive with {passive:false} for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: touchend listener is passive with {passive:true} for Document - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: touchend listener is non-passive by default for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: touchend listener is non-passive with {passive:undefined} for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: touchend listener is non-passive with {passive:false} for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: touchend listener is passive with {passive:true} for Node - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: touchend listener is non-passive by default for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:30:22(54)
+    wpt_runner_test.go:165: FAIL: touchend listener is non-passive with {passive:undefined} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:31:22(63)
+    wpt_runner_test.go:165: FAIL: touchend listener is non-passive with {passive:false} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:32:22(70)
+    wpt_runner_test.go:165: FAIL: touchend listener is passive with {passive:true} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:33:22(77)
+    wpt_runner_test.go:165: FAIL: touchend listener is non-passive by default for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:35:20(89)
+    wpt_runner_test.go:165: FAIL: touchend listener is non-passive with {passive:undefined} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:36:20(96)
+    wpt_runner_test.go:165: FAIL: touchend listener is non-passive with {passive:false} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:37:20(103)
+    wpt_runner_test.go:165: FAIL: touchend listener is passive with {passive:true} for Element - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:14:62(32)
+        	at test (<eval>:5:7(4))
+        	at isListenerPassive (<eval>:2:7(31))
+        	at <eval>:38:20(110)
+    wpt_runner_test.go:260: Total tests reported: 100
+=== RUN   TestWPTEventsBatch/pointer-event-document-move.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (/resources/testdriver.js), length: 135504
+    wpt_runner_test.go:247: Running script 3 (/resources/testdriver-actions.js), length: 19165
+    wpt_runner_test.go:244: Skip empty script 4 (/resources/testdriver-vendor.js)
+    wpt_runner_test.go:247: Running script 5 (inline), length: 997
+    wpt_runner_test.go:256: Script 5 (inline) ERROR: TypeError: Cannot read property 'cloneNode' of undefined or null at <eval>:21:50(9)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/preventDefault-during-activation-behavior.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 1333
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: promise_test is not defined at <eval>:21:13(7)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/remove-all-listeners.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 2009
+    wpt_runner_test.go:165: FAIL: Removing all listeners and then adding a new one should work. - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:21:24(36)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:165: FAIL: Nested usage of once listeners should work. - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:52:24(42)
+        	at test (<eval>:5:7(4))
+        	at <eval>:30:5(8)
+    wpt_runner_test.go:260: Total tests reported: 2
+=== RUN   TestWPTEventsBatch/replace-event-listener-null-browsing-context-crash.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 0 (inline), length: 174
+    wpt_runner_test.go:256: Script 0 (inline) ERROR: ReferenceError: i is not defined at <eval>:2:1(7)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/shadow-relatedTarget.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 748
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: host is not defined at <eval>:1:14(1)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/webkit-animation-end-event.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 142
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: runAnimationEventTests is not defined at <eval>:2:23(8)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/webkit-animation-iteration-event.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 352
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: runAnimationEventTests is not defined at <eval>:2:23(8)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/webkit-animation-start-event.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 146
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: runAnimationEventTests is not defined at <eval>:2:23(8)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/webkit-transition-end-event.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 166
+    wpt_runner_test.go:256: Script 2 (inline) ERROR: ReferenceError: runAnimationEventTests is not defined at <eval>:2:23(10)
+    wpt_runner_test.go:260: Total tests reported: 0
+=== RUN   TestWPTEventsBatch/window-composed-path.html
+2026/02/01 21:20:00 Start Goja JS Engine
+    wpt_runner_test.go:247: Running script 2 (inline), length: 332
+    wpt_runner_test.go:165: FAIL: window target has an empty path after dispatch - Value is not a constructor
+        Stack: TypeError: Value is not a constructor
+        	at <eval>:3:17(7)
+        	at test (<eval>:5:7(4))
+        	at <eval>:1:5(3)
+    wpt_runner_test.go:260: Total tests reported: 1
+--- FAIL: TestWPTEventsBatch (0.12s)
+    --- FAIL: TestWPTEventsBatch/Body-FrameSet-Event-Handlers.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/CustomEvent.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-cancelBubble.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-constants.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-defaultPrevented-after-dispatch.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-defaultPrevented.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-bubble-canceled.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-bubbles-false.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-bubbles-true.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-click.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-click.tentative.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-detached-click.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-detached-input-and-change.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-handlers-changed.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-multiple-cancelBubble.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-multiple-stopPropagation.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-omitted-capture.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-on-disabled-elements.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-order-at-target.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-order.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-other-document.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-propagation-stopped.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-redispatch.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-reenter.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-single-activation-behavior.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-target-moved.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-target-removed.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-throwing-multiple-globals.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-dispatch-throwing.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-init-while-dispatching.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-initEvent.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-propagation.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-returnValue.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-stopImmediatePropagation.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-stopPropagation-cancel-bubbling.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-subclasses-constructors.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-timestamp-cross-realm-getter.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-timestamp-high-resolution.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-timestamp-high-resolution.https.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-timestamp-safe-resolution.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-type-empty.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/Event-type.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/EventListener-handleEvent-cross-realm.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/EventListener-handleEvent.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/EventListener-incumbent-global-1.sub.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/EventListener-incumbent-global-2.sub.html (0.00s)
+    --- PASS: TestWPTEventsBatch/EventListener-incumbent-global-subframe-1.sub.html (0.00s)
+    --- PASS: TestWPTEventsBatch/EventListener-incumbent-global-subframe-2.sub.html (0.00s)
+    --- PASS: TestWPTEventsBatch/EventListener-incumbent-global-subsubframe.sub.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/EventListener-invoke-legacy.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/EventListenerOptions-capture.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/EventTarget-add-listener-platform-object.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/EventTarget-dispatchEvent-returnvalue.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/EventTarget-dispatchEvent.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/EventTarget-this-of-listener.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/KeyEvent-initKeyEvent.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/event-disabled-dynamic.html (0.00s)
+    --- PASS: TestWPTEventsBatch/event-global-is-still-set-when-coercing-beforeunload-result.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/event-global-is-still-set-when-reporting-exception-onerror.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/event-global.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/event-src-element-nullable.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/focus-event-document-move.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/handler-count.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/keypress-dispatch-crash.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/label-default-action.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/mouse-event-retarget.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/no-focus-events-at-clicking-editable-content-in-link.html (0.01s)
+    --- FAIL: TestWPTEventsBatch/passive-by-default.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/pointer-event-document-move.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/preventDefault-during-activation-behavior.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/remove-all-listeners.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/replace-event-listener-null-browsing-context-crash.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/shadow-relatedTarget.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/webkit-animation-end-event.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/webkit-animation-iteration-event.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/webkit-animation-start-event.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/webkit-transition-end-event.html (0.00s)
+    --- FAIL: TestWPTEventsBatch/window-composed-path.html (0.00s)
+FAIL
+FAIL	command-line-arguments	2.139s
+FAIL

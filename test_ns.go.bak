@@ -1,0 +1,23 @@
+package main
+
+import (
+	"fmt"
+	"strings"
+
+	"golang.org/x/net/html"
+)
+
+func main() {
+	h, _ := html.Parse(strings.NewReader("<html><body></body></html>"))
+	// Walk to find 'html' element
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.ElementNode {
+			fmt.Printf("Tag: %s, Namespace: %s\n", n.Data, n.Namespace)
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(h)
+}

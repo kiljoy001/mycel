@@ -528,3 +528,22 @@ func TestWidths(t *testing.T) {
 		t.Fail()
 	}
 }
+
+func TestFlexBoxTraversal(t *testing.T) {
+	b := &Browser{}
+	// Manually create FlexBox to avoid complex dependencies
+	fb := &FlexBox{
+		Browser: b,
+		UI:      &duit.Label{Text: "Safe Label"},
+	}
+
+	count := 0
+	TraverseTree(fb, func(ui duit.UI) {
+		count++
+	})
+
+	// Should visit FlexBox (1) and Label (1) = 2
+	if count != 2 {
+		t.Errorf("Expected 2 visited nodes, got %d", count)
+	}
+}

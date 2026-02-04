@@ -1,13 +1,14 @@
 package style
 
 import (
-	"9fans.net/go/draw"
 	"fmt"
-	"github.com/psilva261/mycel"
-	"github.com/psilva261/mycel/img"
-	"github.com/psilva261/mycel/logger"
 	"image"
 	"strings"
+
+	"9fans.net/go/draw"
+	"github.com/psilva261/mycel"
+	"github.com/psilva261/mycel/img"
+	log "github.com/psilva261/mycel/logger"
 )
 
 var colorCache = make(map[draw.Color]*draw.Image)
@@ -45,7 +46,7 @@ func (cs Map) BoxBackground() (i *draw.Image, err error) {
 		i, ok = colorCache[bgColor]
 		if !ok {
 			var err error
-			i, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, bgColor)
+			i, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, FixColor(bgColor))
 			if err != nil {
 				return nil, fmt.Errorf("alloc img: %w", err)
 			}
@@ -84,7 +85,7 @@ func (cs Map) BackgroundGradient() (img *draw.Image) {
 	if !ok {
 		return
 	}
-	img, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, c)
+	img, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, FixColor(c))
 	if err != nil {
 		log.Errorf("alloc img: %v", err)
 		img = nil
