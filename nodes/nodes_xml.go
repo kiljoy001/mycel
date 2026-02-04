@@ -259,6 +259,20 @@ func (n *Node) serializeXMLWithCounter(sb *strings.Builder, nsMap map[string]str
 			tagName = parts[1]
 		}
 
+		// Collect LOCAL xmlns declarations from this element's attributes
+		// These get priority when looking for prefixes (nearest declaration)
+		localNsMap := make(map[string]string)
+		for _, attr := range n.DomSubtree.Attr {
+			if attr.Key == "xmlns" {
+				localNsMap[""] = attr.Val
+				newNsMap[""] = attr.Val
+			} else if strings.HasPrefix(attr.Key, "xmlns:") {
+				p := strings.TrimPrefix(attr.Key, "xmlns:")
+				localNsMap[p] = attr.Val
+				newNsMap[p] = attr.Val
+			}
+		}
+
 		// Helper to ensure name is correctly prefixed and URI is declared
 		// forcePrefix: if true, will not use default namespace (for attributes)
 		ensureNamespace := func(p, u string, forcePrefix bool) string {
@@ -272,20 +286,21 @@ func (n *Node) serializeXMLWithCounter(sb *strings.Builder, nsMap map[string]str
 				return "xmlns"
 			}
 
-			// Check if already declared with this prefix (skip default if forcePrefix)
-			if curr, ok := newNsMap[p]; ok && curr == u {
-				if forcePrefix && p == "" {
-					// Can't use default for attributes, need a prefix
-				} else {
-					return p
+			// First check LOCAL declarations (nearest/highest priority)
+			for existingP, existingU := range localNsMap {
+				if existingU == u {
+					if forcePrefix && existingP == "" {
+						continue // Skip default for attributes
+					}
+					return existingP
 				}
 			}
 
-			// Find existing prefix for this URI (skip default if forcePrefix)
-			for existingP, existingU := range newNsMap {
+			// Then check inherited declarations
+			for existingP, existingU := range nsMap {
 				if existingU == u {
 					if forcePrefix && existingP == "" {
-						continue // Skip default namespace for attributes
+						continue // Skip default for attributes
 					}
 					return existingP
 				}
@@ -315,7 +330,6 @@ func (n *Node) serializeXMLWithCounter(sb *strings.Builder, nsMap map[string]str
 			newNsMap[""] = ""
 		}
 
-		// Pre-process attributes to collect namespace requirements
 		type attrInfo struct {
 			key    string
 			prefix string

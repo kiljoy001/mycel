@@ -381,6 +381,24 @@ func (js *JS) initPrototypes() {
 	})
 	docFragProto.Set("constructor", vm.Get("DocumentFragment"))
 
+	// Document constructor - creates a plain XML document (not HTML)
+	docCtor := vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
+		n := &nodes.Node{
+			DomSubtree: &html.Node{
+				Type: html.DocumentNode,
+			},
+			Wrappable: true,
+		}
+		obj := js.wrapNode(n)
+		obj.SetPrototype(docProto)
+		// Mark as non-HTML document (no XHTML namespace for createElement)
+		obj.Set("_isXMLDocument", true)
+		return obj
+	}).ToObject(vm)
+	docCtor.Set("prototype", docProto)
+	docProto.Set("constructor", docCtor)
+	vm.Set("Document", docCtor)
+
 	docFragProto.Set("getElementById", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
 		if n == nil {
@@ -1040,12 +1058,17 @@ func (js *JS) initPrototypes() {
 
 	docProto.Set("createElement", func(call goja.FunctionCall) goja.Value {
 		tag := call.Argument(0).String()
+		// Check if this is an XML document (no default namespace)
+		namespace := "http://www.w3.org/1999/xhtml"
+		if isXML := call.This.ToObject(vm).Get("_isXMLDocument"); isXML != nil && isXML.ToBoolean() {
+			namespace = ""
+		}
 		n := &nodes.Node{
 			DomSubtree: &html.Node{
 				Type:      html.ElementNode,
 				Data:      tag,
 				DataAtom:  atom.Lookup([]byte(strings.ToLower(tag))),
-				Namespace: "http://www.w3.org/1999/xhtml",
+				Namespace: namespace,
 			},
 			Wrappable: true,
 		}
