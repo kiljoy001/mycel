@@ -2043,6 +2043,9 @@ func (js *JS) initPrototypes() {
 		// Only set HTMLDocument for text/html.
 		if mimeType == "text/html" {
 			obj.SetPrototype(js.protos["HTMLDocument"])
+		} else {
+			// For XML types, mark as XML document so createElement doesn't add XHTML namespace
+			obj.Set("_isXMLDocument", true)
 		}
 		// For XML types, keep the base Document prototype (already set by wrapNode)
 		return obj

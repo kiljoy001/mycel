@@ -273,61 +273,102 @@ func (n *Node) serializeXMLWithCounter(sb *strings.Builder, nsMap map[string]str
 			}
 		}
 
+		// Check if prefix is valid (maps to correct URI) in current scope
+		prefixValidInScope := func(prefix, uri string) bool {
+			// Check local first (can shadow inherited)
+			if val, ok := localNsMap[prefix]; ok {
+				return val == uri
+			}
+			// Then inherited
+			if val, ok := nsMap[prefix]; ok {
+				return val == uri
+			}
+			return false
+		}
+
+		// Find an existing prefix for a URI, preferring local then inherited
+		findPrefixForURI := func(uri string, skipDefault bool) (string, bool) {
+			// First check local declarations (nearest)
+			for p, u := range localNsMap {
+				if u == uri {
+					if skipDefault && p == "" {
+						continue
+					}
+					return p, true
+				}
+			}
+			// Then check inherited, but verify not shadowed by local
+			for p, u := range nsMap {
+				if u == uri {
+					if skipDefault && p == "" {
+						continue
+					}
+					// Verify this prefix isn't shadowed by a local declaration
+					if localVal, ok := localNsMap[p]; ok && localVal != uri {
+						continue // This prefix is shadowed, skip it
+					}
+					return p, true
+				}
+			}
+			return "", false
+		}
+
 		// Helper to ensure name is correctly prefixed and URI is declared
 		// forcePrefix: if true, will not use default namespace (for attributes)
-		ensureNamespace := func(p, u string, forcePrefix bool) string {
-			if u == "" {
+		ensureNamespace := func(origPrefix, uri string, forcePrefix bool) string {
+			if uri == "" {
 				return ""
 			}
-			if u == "http://www.w3.org/XML/1998/namespace" {
+			if uri == "http://www.w3.org/XML/1998/namespace" {
 				return "xml"
 			}
-			if u == "http://www.w3.org/2000/xmlns/" {
+			if uri == "http://www.w3.org/2000/xmlns/" {
 				return "xmlns"
 			}
 
-			// First check LOCAL declarations (nearest/highest priority)
-			for existingP, existingU := range localNsMap {
-				if existingU == u {
-					if forcePrefix && existingP == "" {
-						continue // Skip default for attributes
+			// Check if original prefix is still valid in this scope
+			if origPrefix != "" && prefixValidInScope(origPrefix, uri) {
+				return origPrefix
+			}
+
+			// For elements, if namespace matches inherited default, use no prefix
+			if !forcePrefix {
+				if inheritedDefault, ok := nsMap[""]; ok && inheritedDefault == uri {
+					// Check if local hasn't overridden default
+					if localDefault, hasLocal := localNsMap[""]; !hasLocal || localDefault == uri {
+						return ""
 					}
-					return existingP
 				}
 			}
 
-			// Then check inherited declarations
-			for existingP, existingU := range nsMap {
-				if existingU == u {
-					if forcePrefix && existingP == "" {
-						continue // Skip default for attributes
-					}
-					return existingP
-				}
+			// Find any existing prefix for this URI (prefer existing declarations)
+			if existingPrefix, found := findPrefixForURI(uri, forcePrefix); found {
+				return existingPrefix
 			}
 
-			// Declare new prefix
-			if !forcePrefix && p == "" && newNsMap[""] == "" {
-				// Use as default namespace if possible (only for elements)
-				newNsMap[""] = u
+			// Need to declare a new prefix - prefer default namespace for elements
+			if !forcePrefix && newNsMap[""] == "" {
+				// Use as default namespace
+				newNsMap[""] = uri
 				return ""
 			}
 
-			if p == "" {
-				// Generate a prefix
-				*prefixCounter++
-				p = fmt.Sprintf("ns%d", *prefixCounter)
-			}
-			newNsMap[p] = u
-			return p
+			// Generate a new prefix
+			*prefixCounter++
+			newPrefix := fmt.Sprintf("ns%d", *prefixCounter)
+			newNsMap[newPrefix] = uri
+			return newPrefix
 		}
 
 		actualPrefix := ""
 		if ns != "" {
 			actualPrefix = ensureNamespace(prefix, ns, false) // forcePrefix=false for elements
 		} else if nsMap[""] != "" {
-			// Explicitly reset default namespace
-			newNsMap[""] = ""
+			// Element has no namespace but parent has default - need to reset
+			// But only if not redundant (local already declares empty)
+			if localDefault, ok := localNsMap[""]; !ok || localDefault != "" {
+				newNsMap[""] = ""
+			}
 		}
 
 		type attrInfo struct {
@@ -368,9 +409,22 @@ func (n *Node) serializeXMLWithCounter(sb *strings.Builder, nsMap map[string]str
 		}
 		sb.WriteString(tagName)
 
-		// Serialize newly declared namespaces (including those from attributes)
-		for p, u := range newNsMap {
-			if oldU, ok := nsMap[p]; !ok || oldU != u {
+		// Track which xmlns declarations have been emitted
+		emittedNs := make(map[string]bool)
+
+		// Helper to emit xmlns declaration if needed
+		emitXmlnsIfNeeded := func(p, u string) {
+			if emittedNs[p] {
+				return
+			}
+			// Get inherited value (treat missing as empty for default namespace)
+			oldU, ok := nsMap[p]
+			if !ok && p == "" {
+				oldU = "" // Missing default namespace = empty namespace
+				ok = true
+			}
+			// Only emit if value changed
+			if !ok || oldU != u {
 				sb.WriteString(" xmlns")
 				if p != "" {
 					sb.WriteString(":")
@@ -379,11 +433,28 @@ func (n *Node) serializeXMLWithCounter(sb *strings.Builder, nsMap map[string]str
 				sb.WriteString("=\"")
 				sb.WriteString(html.EscapeString(u))
 				sb.WriteString("\"")
+				emittedNs[p] = true
 			}
 		}
 
-		// Serialize pre-processed attributes
+		// Emit xmlns for element's namespace first (if needed)
+		if actualPrefix != "" {
+			if u, ok := newNsMap[actualPrefix]; ok {
+				emitXmlnsIfNeeded(actualPrefix, u)
+			}
+		} else if ns != "" {
+			// Element uses default namespace
+			emitXmlnsIfNeeded("", ns)
+		}
+
+		// Serialize attributes, emitting xmlns declarations as needed
 		for _, attr := range processedAttrs {
+			// Emit the xmlns for this attribute's prefix first
+			if attr.prefix != "" {
+				if u, ok := newNsMap[attr.prefix]; ok {
+					emitXmlnsIfNeeded(attr.prefix, u)
+				}
+			}
 			sb.WriteString(" ")
 			if attr.prefix != "" {
 				sb.WriteString(attr.prefix)
@@ -393,6 +464,11 @@ func (n *Node) serializeXMLWithCounter(sb *strings.Builder, nsMap map[string]str
 			sb.WriteString("=\"")
 			sb.WriteString(html.EscapeString(attr.val))
 			sb.WriteString("\"")
+		}
+
+		// Emit any remaining xmlns declarations (e.g. from explicit xmlns:* attrs)
+		for p, u := range newNsMap {
+			emitXmlnsIfNeeded(p, u)
 		}
 
 		// Determine if we should use self-closing tag
