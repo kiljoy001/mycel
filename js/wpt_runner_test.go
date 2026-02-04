@@ -285,6 +285,12 @@ func runWPT(t *testing.T, relPath string) {
 			if (typeof v === "string") return '"' + v + '"';
 			return v.toString();
 		}
+		function assert_in_array(val, arr, msg) {
+			for (var i = 0; i < arr.length; i++) {
+				if (arr[i] === val) return;
+			}
+			throw new Error("Assertion failed: " + (msg || val + " not found in array"));
+		}
 		function assert_array_equals(a, b, msg) {
 			if (a.length !== b.length) throw new Error("Assertion failed: " + (msg || "lengths differ: " + a.length + " !== " + b.length));
 			for (var i = 0; i < a.length; i++) {
