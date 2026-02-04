@@ -10,6 +10,33 @@ import (
 	"golang.org/x/net/html"
 )
 
+// escapeXMLAttr escapes attribute values for XML serialization
+// including tabs, newlines, and carriage returns as numeric character refs
+func escapeXMLAttr(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case '&':
+			b.WriteString("&amp;")
+		case '<':
+			b.WriteString("&lt;")
+		case '>':
+			b.WriteString("&gt;")
+		case '"':
+			b.WriteString("&quot;")
+		case '\t':
+			b.WriteString("&#9;")
+		case '\n':
+			b.WriteString("&#10;")
+		case '\r':
+			b.WriteString("&#13;")
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
 // FromXML converts an xmlquery.Node to a Mycel Node tree.
 func FromXML(xml *xmlquery.Node) (*Node, error) {
 	if xml == nil {
@@ -462,7 +489,7 @@ func (n *Node) serializeXMLWithCounter(sb *strings.Builder, nsMap map[string]str
 			}
 			sb.WriteString(attr.key)
 			sb.WriteString("=\"")
-			sb.WriteString(html.EscapeString(attr.val))
+			sb.WriteString(escapeXMLAttr(attr.val))
 			sb.WriteString("\"")
 		}
 
