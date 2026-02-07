@@ -28,7 +28,7 @@ import (
 
 	"9fans.net/go/draw"
 	"github.com/mjl-/duit"
-	"github.com/psilva261/mycel/logger"
+	log "github.com/psilva261/mycel/logger"
 )
 
 const maxAge = time.Minute
@@ -154,16 +154,17 @@ func (ui *Scroll) Layout(dui *duit.DUI, self *duit.Kid, sizeAvail image.Point, f
 	self.Draw = duit.Dirty
 	// todo: be smarter about DirtyKid
 
-	ui.scrollbarSize = dui.Scale(duit.ScrollbarSize)
+	ui.scrollbarSize = dui.Scale(20)
+
 	scaledHeight := dui.Scale(ui.Height)
 	if scaledHeight > 0 && scaledHeight < sizeAvail.Y {
 		sizeAvail.Y = scaledHeight
 	}
 	ui.r = rect(sizeAvail)
-	ui.barR = ui.r
-	ui.barR.Max.X = ui.barR.Min.X + ui.scrollbarSize
 	ui.childR = ui.r
-	ui.childR.Min.X = ui.barR.Max.X
+	ui.childR.Max.X = ui.r.Max.X - ui.scrollbarSize
+	ui.barR = ui.r
+	ui.barR.Min.X = ui.childR.Max.X
 
 	// todo: only force when sizeAvail or childR changed?
 	ui.Kid.UI.Layout(dui, &ui.Kid, image.Pt(ui.r.Dx()-ui.barR.Dx(), ui.r.Dy()), force)
@@ -200,7 +201,6 @@ func (ui *Scroll) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig imag
 }
 
 func (ui *Scroll) drawBar(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig image.Point, m draw.Mouse, force bool) {
-	// ui.scroll(0)
 	barHover := m.In(ui.barR)
 
 	bg := dui.ScrollBGNormal
@@ -212,16 +212,20 @@ func (ui *Scroll) drawBar(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig i
 
 	h := ui.r.Dy()
 	uih := ui.Kid.R.Dy()
+
+	barR := ui.barR.Add(orig)
+	img.Draw(barR, bg, nil, image.ZP)
+
 	if uih > h {
-		barR := ui.barR.Add(orig)
-		img.Draw(barR, bg, nil, image.ZP)
 		barH := h * h / uih
+		if barH < 20 {
+			barH = 20
+		}
 		barY := ui.Offset * h / uih
 		ui.barActiveR = ui.barR
 		ui.barActiveR.Min.Y += barY
 		ui.barActiveR.Max.Y = ui.barActiveR.Min.Y + barH
 		barActiveR := ui.barActiveR.Add(orig)
-		barActiveR.Max.X -= 1 // unscaled
 		img.Draw(barActiveR, vis, nil, image.ZP)
 	}
 }
@@ -291,7 +295,6 @@ func (ui *Scroll) drawChild(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig
 		ui.freeCur()
 		ui.Kid.Draw = duit.Clean
 	} else if ui.Kid.Draw != duit.Clean || force {
-		log.Printf("drawChild: refresh: ui.Kid.Draw=%v  force=%v", ui.Kid.Draw, force)
 		ui.freeCur()
 		tmp := img.Clipr
 		img.ReplClipr(false, ui.childR.Add(orig))
@@ -322,8 +325,6 @@ func (ui *Scroll) drawChild(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig
 	if of > 0 {
 		img.Draw(rBtm.Add(orig), tl1, nil, pOf)
 	}
-
-	return
 }
 
 func (ui *Scroll) scroll(delta int) (changed bool) {
@@ -394,16 +395,17 @@ func (ui *Scroll) result(dui *duit.DUI, self *duit.Kid, r *duit.Result, scrolled
 
 func (ui *Scroll) Mouse(dui *duit.DUI, self *duit.Kid, m draw.Mouse, origM draw.Mouse, orig image.Point) (r duit.Result) {
 	nOrigM := origM
-	nOrigM.Point = nOrigM.Point.Add(image.Pt(-ui.scrollbarSize, ui.Offset))
+	nOrigM.Point = nOrigM.Point.Add(image.Pt(0, ui.Offset))
 	nm := m
-	nm.Point = nm.Point.Add(image.Pt(-ui.scrollbarSize, ui.Offset))
-
+	nm.Point = nm.Point.Add(image.Pt(0, ui.Offset))
+	log.Printf("SCROLL MOUSE: m.Point=%v, nm.Point=%v, offset=%d", m.Point, nm.Point, ui.Offset)
 	if m.Buttons == 0 {
 		ui.Kid.UI.Mouse(dui, &ui.Kid, nm, nOrigM, image.ZP) // comment this to have no flicker after mouse move and then scroll
 		return
 	}
 	if m.Point.In(ui.barR) {
 		r.Hit = ui
+		m.Point = m.Point.Sub(ui.barR.Min)
 		r.Consumed = ui.scrollMouse(m, false)
 		self.Draw = duit.Dirty
 		return
@@ -433,7 +435,7 @@ func (ui *Scroll) Key(dui *duit.DUI, self *duit.Kid, k rune, m draw.Mouse, orig 
 	}
 	if m.Point.In(ui.childR) {
 		log.Printf("Key: in ui.childR (self.Draw=%v)", self.Draw)
-		m.Point = m.Point.Add(image.Pt(-ui.scrollbarSize, ui.Offset))
+		m.Point = m.Point.Add(image.Pt(0, ui.Offset))
 		scrolled := ui.scrollKey(k)
 		if scrolled {
 			self.Draw = duit.Dirty
@@ -467,7 +469,7 @@ func (ui *Scroll) warpScroll(dui *duit.DUI, self *duit.Kid, warp *image.Point, o
 		}
 	}
 	warp.Y -= ui.Offset
-	warp.X += orig.X + ui.scrollbarSize
+	warp.X += orig.X
 	warp.Y += orig.Y
 }
 

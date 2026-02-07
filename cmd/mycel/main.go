@@ -8,26 +8,30 @@ import (
 	"os/signal"
 	"runtime"
 	"runtime/pprof"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"9fans.net/go/draw"
 	"github.com/mjl-/duit"
 	"github.com/psilva261/mycel/browser"
+	"github.com/psilva261/mycel/browser/duitx"
 	"github.com/psilva261/mycel/js"
 	log "github.com/psilva261/mycel/logger"
 	"github.com/psilva261/mycel/style"
 )
 
 var (
-	dui        *duit.DUI
-	b          *browser.Browser
-	cpuprofile string
-	memprofile string
-	loc        string = "http://9p.io"
-	dbg        bool
-	v          View
-	Style      = style.Map{}
+	dui         *duit.DUI
+	b           *browser.Browser
+	cpuprofile  string
+	memprofile  string
+	loc         string = "http://9p.io"
+	dbg         bool
+	v           View
+	Style       = style.Map{}
+	controlPort int
 )
 
 func init() {
@@ -68,7 +72,7 @@ func (n *Nav) keys(k rune, m draw.Mouse) (e duit.Event) {
 			log.Errorf("parse url: %v", err)
 			return
 		}
-		return b.LoadUrl(u)
+		return b.LoadUrl(u, true)
 	}
 	return
 }
@@ -173,9 +177,12 @@ func render() {
 	if err != nil {
 		log.Errorf("%v", err)
 	}
-	dui.Top.UI = &duit.Box{
+	dui.Top.UI = &duitx.Box{
 		Kids:       v.Render(),
 		Background: white,
+		Height:     -1,
+		Disp:       duitx.Flex,
+		Dir:        duitx.Column,
 	}
 	if b != nil {
 		browser.PrintTree(b.Website.UI)
@@ -196,7 +203,6 @@ func Main() (err error) {
 	resize()
 
 	style.Init(dui)
-	fixTheme(dui)
 	v = NewNav()
 	render()
 
@@ -204,6 +210,9 @@ func Main() (err error) {
 		LocCh: make(chan string, 10),
 	}
 	b = browser.NewBrowser(dui, loc)
+	if controlPort > 0 {
+		b.StartControlServer(controlPort)
+	}
 	b.Download = func(res chan *string) {
 		v = &Confirm{
 			text:  fmt.Sprintf("Download %v", b.URL()),
@@ -211,7 +220,6 @@ func Main() (err error) {
 			res:   res,
 		}
 		render()
-		return
 	}
 	v = NewNav()
 	render()
@@ -261,7 +269,7 @@ func Main() (err error) {
 }
 
 func usage() {
-	fmt.Printf("usage: mycel [-v|-vv] [-h] [-jsinsecure] [-cpu|-mem fn] [startPage]\n")
+	fmt.Printf("usage: mycel [-v|-vv] [-h] [-jsinsecure] [-control-port port] [-cpu|-mem fn] [startPage]\n")
 	os.Exit(1)
 }
 
@@ -283,6 +291,16 @@ func main() {
 		case "-jsinsecure":
 			browser.ExperimentalJsInsecure = true
 			args = args[1:]
+		case "-control-port":
+			if len(args) < 2 {
+				usage()
+			}
+			p, err := strconv.Atoi(args[1])
+			if err != nil {
+				log.Fatalf("invalid port: %v", err)
+			}
+			controlPort = p
+			args = args[2:]
 		case "-cpu":
 			cpuprofile, args = args[1], args[2:]
 		case "-mem":
@@ -330,7 +348,7 @@ func main() {
 	log.Debug = dbg
 
 	done := make(chan os.Signal, 1)
-	signal.Notify(done, os.Interrupt, os.Kill)
+	signal.Notify(done, os.Interrupt, syscall.SIGTERM)
 
 	go func() {
 		<-done
@@ -351,33 +369,4 @@ func resize() {
 	size := dui.Display.ScreenImage.R.Size()
 	style.WindowWidth = size.X / dui.Scale(1)
 	style.WindowHeight = size.Y / dui.Scale(1)
-}
-
-func fixTheme(d *duit.DUI) {
-	// Manual fix for critical theme elements
-	fixImg := func(img **draw.Image, color draw.Color) {
-		fixed := style.FixColor(color)
-		newImg, err := d.Display.AllocImage(image.Rect(0, 0, 1, 1), draw.ARGB32, true, fixed)
-		if err != nil {
-			log.Errorf("fixTheme: %v", err)
-			return
-		}
-		*img = newImg
-	}
-
-	// Colors from duit/dui.go NewDUI
-
-	// Regular (Colorset: Normal, Hover)
-	fixImg(&d.Regular.Normal.Text, draw.Black)
-	fixImg(&d.Regular.Hover.Text, draw.Black)
-
-	// Disabled (Colors)
-	fixImg(&d.Disabled.Text, 0x888888FF)
-
-	// Inverse (Colors)
-	fixImg(&d.Inverse.Text, draw.White)
-
-	// Primary (Colorset)
-	fixImg(&d.Primary.Normal.Text, draw.White) // Primary is usually White text on Blue bg
-	fixImg(&d.Primary.Hover.Text, draw.White)
 }

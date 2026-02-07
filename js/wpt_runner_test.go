@@ -28,93 +28,159 @@ func TestWPTNodeParentElement(t *testing.T) {
 }
 
 func TestWPTNodesBatch(t *testing.T) {
-	files, err := ioutil.ReadDir(filepath.Join(wptRoot, "dom/nodes"))
-	if err != nil {
-		t.Skip("WPT dom/nodes not found")
-	}
-
-	for _, f := range files {
-		if !f.IsDir() && strings.HasSuffix(f.Name(), ".html") {
-			t.Run(f.Name(), func(t *testing.T) {
-				runWPT(t, filepath.Join("dom/nodes", f.Name()))
-			})
-		}
-	}
+	runWPTBatch(t, "dom/nodes")
 }
 
 func TestWPTDomparsingBatch(t *testing.T) {
-	files, err := ioutil.ReadDir(filepath.Join(wptRoot, "domparsing"))
-	if err != nil {
-		t.Skip("WPT domparsing not found")
-	}
-
-	for _, f := range files {
-		if !f.IsDir() && strings.HasSuffix(f.Name(), ".html") {
-			t.Run(f.Name(), func(t *testing.T) {
-				runWPT(t, filepath.Join("domparsing", f.Name()))
-			})
-		}
-	}
+	runWPTBatch(t, "domparsing")
 }
 
 func TestWPTXPathBatch(t *testing.T) {
-	files, err := ioutil.ReadDir(filepath.Join(wptRoot, "domxpath"))
-	if err != nil {
-		t.Skip("WPT domxpath not found")
-	}
-
-	for _, f := range files {
-		if !f.IsDir() && strings.HasSuffix(f.Name(), ".html") {
-			t.Run(f.Name(), func(t *testing.T) {
-				runWPT(t, filepath.Join("domxpath", f.Name()))
-			})
-		}
-	}
+	runWPTBatch(t, "domxpath")
 }
 
 func TestWPTEventsBatch(t *testing.T) {
-	files, err := ioutil.ReadDir(filepath.Join(wptRoot, "dom/events"))
-	if err != nil {
-		t.Skip("WPT dom/events not found")
-	}
-
-	for _, f := range files {
-		if !f.IsDir() && strings.HasSuffix(f.Name(), ".html") {
-			t.Run(f.Name(), func(t *testing.T) {
-				runWPT(t, filepath.Join("dom/events", f.Name()))
-			})
-		}
-	}
+	runWPTBatch(t, "dom/events")
 }
 
 func TestWPTCollectionsBatch(t *testing.T) {
-	files, err := ioutil.ReadDir(filepath.Join(wptRoot, "dom/collections"))
+	runWPTBatch(t, "dom/collections")
+}
+
+func TestWPTFlexboxBatch(t *testing.T) {
+	runWPTBatch(t, "css/css-flexbox")
+}
+
+func runWPTBatch(t *testing.T, dir string) {
+	files, err := ioutil.ReadDir(filepath.Join(wptRoot, dir))
 	if err != nil {
-		t.Skip("WPT dom/collections not found")
+		t.Skipf("WPT %s not found", dir)
 	}
 
 	for _, f := range files {
 		if !f.IsDir() && strings.HasSuffix(f.Name(), ".html") {
 			t.Run(f.Name(), func(t *testing.T) {
-				runWPT(t, filepath.Join("dom/collections", f.Name()))
+				runWPT(t, filepath.Join(dir, f.Name()))
 			})
 		}
 	}
 }
 
-func TestWPTFlexboxBatch(t *testing.T) {
-	files, err := ioutil.ReadDir(filepath.Join(wptRoot, "css/css-flexbox"))
+func TestWPTHTMLDomBatch(t *testing.T) {
+	runWPTBatch(t, "html/dom")
+}
+
+func TestWPTHTMLSemanticsBatch(t *testing.T) {
+	runWPTBatch(t, "html/semantics")
+}
+
+func TestWPTHTMLSyntaxBatch(t *testing.T) {
+	runWPTBatch(t, "html/syntax")
+}
+
+func TestWPTURLBatch(t *testing.T) {
+	runWPTBatch(t, "url")
+}
+
+func TestWPTCSSValuesBatch(t *testing.T) {
+	runWPTBatch(t, "css/css-values")
+}
+
+func TestWPTCSSColorBatch(t *testing.T) {
+	runWPTBatch(t, "css/css-color")
+}
+
+func TestWPTCSSDisplayBatch(t *testing.T) {
+	runWPTBatch(t, "css/css-display")
+}
+
+func TestWPTCSSPositionBatch(t *testing.T) {
+	runWPTBatch(t, "css/css-position")
+}
+
+func TestWPTCSSSizingBatch(t *testing.T) {
+	runWPTBatch(t, "css/css-sizing")
+}
+
+func TestWPTCSSOMBatch(t *testing.T) {
+	runWPTBatch(t, "css/cssom")
+}
+
+func TestWPTRangesBatch(t *testing.T) {
+	runWPTBatch(t, "dom/ranges")
+}
+
+func TestWPTTraversalBatch(t *testing.T) {
+	runWPTBatch(t, "dom/traversal")
+}
+
+func TestWPTAbortBatch(t *testing.T) {
+	runWPTBatch(t, "dom/abort")
+}
+
+func TestWPTUIEventsBatch(t *testing.T) {
+	runWPTBatch(t, "uievents")
+}
+
+func TestWPTXHRBatch(t *testing.T) {
+	runWPTBatch(t, "xhr")
+}
+
+func TestWPTFetchBatch(t *testing.T) {
+	runWPTBatch(t, "fetch")
+}
+
+func TestWptAll(t *testing.T) {
+	dirs, err := ioutil.ReadDir(wptRoot)
 	if err != nil {
-		t.Skip("WPT css/css-flexbox not found")
+		t.Skip("WPT root not found")
 	}
 
-	for _, f := range files {
-		// Only run .html files, skip reftests if they don't have scripts (harness might fail)
-		if !f.IsDir() && strings.HasSuffix(f.Name(), ".html") {
-			t.Run(f.Name(), func(t *testing.T) {
-				runWPT(t, filepath.Join("css/css-flexbox", f.Name()))
-			})
+	excluded := map[string]bool{
+		".git":           true,
+		".github":        true,
+		".well-known":    true,
+		"common":         true,
+		"docs":           true,
+		"infrastructure": true,
+		"resources":      true,
+		"tools":          true,
+		"worklets":       true, // Often requires special setup
+	}
+
+	// Already covered by specific tests
+	covered := map[string]bool{
+		"dom/nodes":        true,
+		"domparsing":       true,
+		"domxpath":         true,
+		"dom/events":       true,
+		"dom/collections":  true,
+		"css/css-flexbox":  true,
+		"html/dom":         true,
+		"html/semantics":   true,
+		"html/syntax":      true,
+		"url":              true,
+		"css/css-values":   true,
+		"css/css-color":    true,
+		"css/css-display":  true,
+		"css/css-position": true,
+		"css/css-sizing":   true,
+		"css/cssom":        true,
+		"dom/ranges":       true,
+		"dom/traversal":    true,
+		"dom/abort":        true,
+		"uievents":         true,
+		"xhr":              true,
+		"fetch":            true,
+	}
+
+	for _, d := range dirs {
+		if !d.IsDir() || excluded[d.Name()] || covered[d.Name()] {
+			continue
 		}
+		t.Run(d.Name(), func(t *testing.T) {
+			runWPTBatch(t, d.Name())
+		})
 	}
 }
 
@@ -376,5 +442,6 @@ func runWPT(t *testing.T, relPath string) {
 			}
 		}()
 	}
+	s.RunEventLoop()
 	t.Logf("Total tests reported: %d", testCount)
 }

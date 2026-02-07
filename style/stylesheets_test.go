@@ -2,11 +2,12 @@ package style
 
 import (
 	"fmt"
-	"github.com/mjl-/duit"
-	"github.com/psilva261/mycel/logger"
-	"golang.org/x/net/html"
 	"strings"
 	"testing"
+
+	"github.com/mjl-/duit"
+	log "github.com/psilva261/mycel/logger"
+	"golang.org/x/net/html"
 )
 
 func init() {
@@ -108,14 +109,25 @@ b {
 		}
 
 		if w == 400 {
-			_ = m[body][0]
-			if v := m[body][0].Declarations[0].Val; v != "lightblue" {
-				t.Fatalf("%v", v)
+			var found bool
+			for _, r := range m[body] {
+				for _, d := range r.Declarations {
+					if d.Prop == "background-color" && d.Val == "lightblue" {
+						found = true
+						break
+					}
+				}
 			}
-			t.Logf("%v", m[body][0])
+			if !found {
+				t.Fatalf("lightblue not found in %v", m[body])
+			}
 		} else {
-			if _, ok := m[body]; ok {
-				t.Fatalf("body ok")
+			for _, r := range m[body] {
+				for _, d := range r.Declarations {
+					if d.Prop == "background-color" && d.Val == "lightblue" {
+						t.Fatalf("lightblue found for w=%v", w)
+					}
+				}
 			}
 		}
 	}
@@ -355,9 +367,9 @@ func TestCalc(t *testing.T) {
 	tests := map[string]float64{
 		"calc(1px+2px)":         3.0,
 		"calc(1px + 2px)":       3.0,
-		"calc(1em+2px)":         13.0,
-		"calc(1em+(2px-1px))":   12.0,
-		"calc(1em+(2px-1.5px))": 11.5,
+		"calc(1em+2px)":         18.0,
+		"calc(1em+(2px-1px))":   17.0,
+		"calc(1em+(2px-1.5px))": 16.5,
 	}
 	for x, px := range tests {
 		f, _, err := length(nil, x)
@@ -392,8 +404,8 @@ func TestLength(t *testing.T) {
 		"auto":    0.0,
 		"inherit": 0.0,
 		"17px":    17.0,
-		"10em":    110.0,
-		"10ex":    110.0,
+		"10em":    160.0,
+		"10ex":    160.0,
 		"10vw":    128.0,
 		"10vh":    108.0,
 		"10%":     0,

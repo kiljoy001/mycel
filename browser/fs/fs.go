@@ -55,6 +55,13 @@ func (fs *FS) SetDOM(d *nodes.Node) {
 	fs.rt.nt = d
 }
 
+func (fs *FS) GetDOM() *nodes.Node {
+	if fs.rt == nil {
+		return nil
+	}
+	return fs.rt.nt
+}
+
 func userGroup() (un, gn string, err error) {
 	u, err := user.Current()
 	if err != nil {

@@ -125,22 +125,13 @@ func NewText(b *Browser, content []string, n *nodes.Node) (el []*Element) {
 	return ls
 }
 
-func fixColor(c draw.Color) draw.Color {
-	r := (c >> 24) & 0xFF
-	g := (c >> 16) & 0xFF
-	b := (c >> 8) & 0xFF
-	a := c & 0xFF
-	return (a << 24) | (r << 16) | (g << 8) | b
-}
-
 func (ui *Label) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig image.Point, m draw.Mouse, force bool) {
-	// c := ui.n.Map.Color()
 	c := ui.n.Map.Color()
-	log.Infof("Label.Draw: text='%s' color=0x%08X fixed=0x%08X", ui.Label.Text, c, style.FixColor(c))
+	log.Infof("Label.Draw: text='%s' color=0x%08X", ui.Label.Text, c)
 	i, ok := colorCache[c]
 	if !ok {
 		var err error
-		i, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, style.FixColor(c))
+		i, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, c)
 		if err != nil {
 			panic(err.Error())
 		}
@@ -1587,7 +1578,7 @@ func NewBrowser(_dui *duit.DUI, initUrl string) (b *Browser) {
 		log.Fatalf("%v", err)
 	}
 	display = dui.Display
-	b.LoadUrl(u)
+	b.LoadUrl(u, true)
 
 	if ExperimentalJsInsecure {
 		b.fs.Client = &http.Client{}
@@ -1629,8 +1620,20 @@ func (b *Browser) Origin() *url.URL {
 func (b *Browser) Back() (e duit.Event) {
 	if !b.loading {
 		b.History.Back()
-		b.LocCh <- b.History.URL().String()
-		b.LoadUrl(b.History.URL())
+		u := b.History.URL()
+		b.LocCh <- u.String()
+		b.LoadUrl(u, false)
+	}
+	e.Consumed = true
+	return
+}
+
+func (b *Browser) Forward() (e duit.Event) {
+	if !b.loading {
+		b.History.Forward()
+		u := b.History.URL()
+		b.LocCh <- u.String()
+		b.LoadUrl(u, false)
 	}
 	e.Consumed = true
 	return
@@ -1647,7 +1650,7 @@ func (b *Browser) SetAndLoadUrl(u *url.URL) func() duit.Event {
 
 		if !b.loading {
 			b.LocCh <- u.String()
-			b.LoadUrl(u)
+			b.LoadUrl(u, true)
 		}
 
 		return duit.Event{
@@ -1679,21 +1682,21 @@ func (b *Browser) showBodyMessage(msg string) {
 }
 
 // LoadUrl after from location field,
-func (b *Browser) LoadUrl(url *url.URL) (e duit.Event) {
+func (b *Browser) LoadUrl(url *url.URL, pushHistory bool) (e duit.Event) {
 	if b.cancel != nil {
 		b.cancel()
 	}
 	b.ctx, b.cancel = context.WithCancel(context.Background())
 	b.loading = true
-	go b.loadUrl(url)
+	go b.loadUrl(url, pushHistory)
 	e.Consumed = true
 
 	return
 }
 
-func (b *Browser) loadUrl(url *url.URL) {
+func (b *Browser) loadUrl(url *url.URL, pushHistory bool) {
 	b.StatusCh <- fmt.Sprintf("Load %v...", url)
-	buf, contentType, err := b.get(url, true)
+	buf, contentType, err := b.get(url, pushHistory)
 	if err != nil {
 		log.Errorf("error loading %v: %v", url, err)
 		if er := errors.Unwrap(err); er != nil {
@@ -1771,7 +1774,7 @@ func (b *Browser) Get(uri *url.URL) (buf []byte, contentType mycel.ContentType, 
 	return c.Buf, c.ContentType, err
 }
 
-func (b *Browser) get(uri *url.URL, isNewOrigin bool) (buf []byte, contentType mycel.ContentType, err error) {
+func (b *Browser) get(uri *url.URL, pushHistory bool) (buf []byte, contentType mycel.ContentType, err error) {
 	log.Infof("Get %v", uri.String())
 	req, err := http.NewRequestWithContext(b.ctx, "GET", uri.String(), nil)
 	if err != nil {
@@ -1788,7 +1791,8 @@ func (b *Browser) get(uri *url.URL, isNewOrigin bool) (buf []byte, contentType m
 		return nil, mycel.ContentType{}, fmt.Errorf("error reading")
 	}
 	contentType, err = mycel.NewContentType(resp.Header.Get("Content-Type"), resp.Request.URL)
-	if isNewOrigin {
+	contentType.DetectEncoding(buf)
+	if pushHistory {
 		of := 0
 		if scroller != nil {
 			of = scroller.Offset
@@ -1820,5 +1824,6 @@ func (b *Browser) PostForm(uri *url.URL, data url.Values) (buf []byte, contentTy
 		return nil, mycel.ContentType{}, fmt.Errorf("error reading")
 	}
 	contentType, err = mycel.NewContentType(resp.Header.Get("Content-Type"), resp.Request.URL)
+	contentType.DetectEncoding(buf)
 	return
 }

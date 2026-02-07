@@ -46,7 +46,7 @@ func (cs Map) BoxBackground() (i *draw.Image, err error) {
 		i, ok = colorCache[bgColor]
 		if !ok {
 			var err error
-			i, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, FixColor(bgColor))
+			i, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, bgColor)
 			if err != nil {
 				return nil, fmt.Errorf("alloc img: %w", err)
 			}
@@ -85,7 +85,7 @@ func (cs Map) BackgroundGradient() (img *draw.Image) {
 	if !ok {
 		return
 	}
-	img, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, FixColor(c))
+	img, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, c)
 	if err != nil {
 		log.Errorf("alloc img: %v", err)
 		img = nil

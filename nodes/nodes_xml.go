@@ -4,6 +4,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/antchfx/xmlquery"
 	log "github.com/psilva261/mycel/logger"
@@ -51,11 +52,17 @@ func FromXML(xml *xmlquery.Node) (*Node, error) {
 		Wrappable: true,
 	}
 
+	log.Infof("FromXML: node type=%v data=%q namespace=%q", xml.Type, xml.Data, xml.NamespaceURI)
 	switch xml.Type {
 	case xmlquery.DocumentNode:
 		n.DomSubtree.Type = html.DocumentNode
 	case xmlquery.ElementNode:
 		n.DomSubtree.Type = html.ElementNode
+		tagName := xml.Data
+		if xml.Prefix != "" {
+			tagName = xml.Prefix + ":" + xml.Data
+		}
+		n.DomSubtree.Data = tagName
 		// Copy attributes
 		for _, attr := range xml.Attr {
 			// Validation based on xmlquery behavior findings
@@ -67,6 +74,11 @@ func FromXML(xml *xmlquery.Node) (*Node, error) {
 			}
 
 			key := attr.Name.Local
+			attrNs := attr.NamespaceURI
+			if attr.Name.Space == "xmlns" || (attr.Name.Space == "" && attr.Name.Local == "xmlns") {
+				attrNs = "http://www.w3.org/2000/xmlns/"
+			}
+
 			if attr.Name.Space != "" {
 				// Validation: xmlns:xmlns is reserved
 				if attr.Name.Space == "xmlns" && attr.Name.Local == "xmlns" {
@@ -77,14 +89,14 @@ func FromXML(xml *xmlquery.Node) (*Node, error) {
 
 			// Extra validation for undeclared prefixes if xmlquery missed it or handled it weirdly
 			if attr.Name.Space != "" && attr.Name.Space != "xml" && attr.Name.Space != "xmlns" {
-				if attr.NamespaceURI == "" || attr.NamespaceURI == attr.Name.Space {
+				if attr.NamespaceURI == "" {
 					log.Infof("Rejecting undeclared prefix %s (NS: %s)", attr.Name.Space, attr.NamespaceURI)
 					return nil, fmt.Errorf("XML syntax error: undeclared prefix %s", attr.Name.Space)
 				}
 			}
 
 			n.DomSubtree.Attr = append(n.DomSubtree.Attr, html.Attribute{
-				Namespace: attr.NamespaceURI,
+				Namespace: attrNs,
 				Key:       key,
 				Val:       attr.Value,
 			})
@@ -102,7 +114,77 @@ func FromXML(xml *xmlquery.Node) (*Node, error) {
 		return nil, nil
 	case 7: // DirectiveNode (DOCTYPE)
 		n.DomSubtree.Type = html.DoctypeNode
-		n.DomSubtree.Data = strings.TrimSpace(strings.TrimPrefix(xml.Data, "DOCTYPE"))
+		data := strings.TrimSpace(strings.TrimPrefix(xml.Data, "DOCTYPE"))
+
+		// Parse name
+		name := ""
+		for i, r := range data {
+			if unicode.IsSpace(r) || r == '[' || r == '>' {
+				name = data[:i]
+				break
+			}
+		}
+		if name == "" {
+			name = data
+		}
+		n.DomSubtree.Data = name
+
+		if strings.Contains(data, "PUBLIC") {
+			parts := strings.SplitN(data, "PUBLIC", 2)
+			if len(parts) == 2 {
+				afterPublic := strings.TrimSpace(parts[1])
+				// Extract strings in quotes
+				var ids []string
+				var current strings.Builder
+				inQuote := false
+				var quoteChar rune
+				for _, r := range afterPublic {
+					if r == '"' || r == '\'' {
+						if !inQuote {
+							inQuote = true
+							quoteChar = r
+						} else if r == quoteChar {
+							inQuote = false
+							ids = append(ids, current.String())
+							current.Reset()
+						}
+					} else if inQuote {
+						current.WriteRune(r)
+					}
+					if !inQuote && r == '[' {
+						break
+					}
+				}
+				if len(ids) >= 1 {
+					n.PublicID = ids[0]
+				}
+				if len(ids) >= 2 {
+					n.SystemID = ids[1]
+				}
+			}
+		} else if strings.Contains(data, "SYSTEM") {
+			parts := strings.SplitN(data, "SYSTEM", 2)
+			if len(parts) == 2 {
+				afterSystem := strings.TrimSpace(parts[1])
+				inQuote := false
+				var quoteChar rune
+				var current strings.Builder
+				for _, r := range afterSystem {
+					if r == '"' || r == '\'' {
+						if !inQuote {
+							inQuote = true
+							quoteChar = r
+						} else if r == quoteChar {
+							n.SystemID = current.String()
+							break
+						}
+					} else if inQuote {
+						current.WriteRune(r)
+					}
+				}
+			}
+		}
+		log.Infof("FromXML: Created DoctypeNode name=%q publicId=%q systemId=%q", n.Data(), n.PublicID, n.SystemID)
 	}
 
 	// Recurse children
@@ -119,18 +201,72 @@ func FromXML(xml *xmlquery.Node) (*Node, error) {
 	return n, nil
 }
 
-type errorReader struct {
-	msg string
+// extractEntities extracts internal DTD entities from an XML string.
+func extractEntities(s string) map[string]string {
+	res := make(map[string]string)
+
+	// Very basic regex-based extraction
+	// <!ENTITY name "value">
+	// Note: WPT tests often use internal subsets like [ <!ENTITY x "y"> ]
+
+	// We'll use a more robust scan
+	start := strings.Index(s, "[")
+	end := strings.LastIndex(s, "]")
+	if start != -1 && end != -1 && start < end {
+		subset := s[start+1 : end]
+		lines := strings.Split(subset, "<!ENTITY")
+		for _, line := range lines {
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			parts := strings.Fields(line)
+			if len(parts) >= 2 {
+				name := parts[0]
+				// Find value in quotes
+				qstart := strings.Index(line, "\"")
+				qend := strings.LastIndex(line, "\"")
+				if qstart == -1 {
+					qstart = strings.Index(line, "'")
+					qend = strings.LastIndex(line, "'")
+				}
+				if qstart != -1 && qend != -1 && qstart < qend {
+					val := line[qstart+1 : qend]
+					res[name] = val
+				}
+			}
+		}
+	}
+	return res
 }
 
-func (e *errorReader) Error() string                    { return e.msg }
-func (e *errorReader) Read(p []byte) (n int, err error) { return 0, e }
+func createParserError(msg string) *Node {
+	doc := &Node{DomSubtree: &html.Node{Type: html.DocumentNode}, Wrappable: true}
+	// http://www.mozilla.org/newlayout/xml/parsererror.xml
+	pe := &Node{
+		DomSubtree: &html.Node{
+			Type:      html.ElementNode,
+			Data:      "parsererror",
+			Namespace: "http://www.mozilla.org/newlayout/xml/parsererror.xml",
+		},
+		Wrappable: true,
+	}
+	pe.AppendChild(&Node{
+		DomSubtree: &html.Node{Type: html.TextNode, Data: msg},
+		Text:       msg,
+		Wrappable:  true,
+	})
+	doc.AppendChild(pe)
+	return doc
+}
 
 // ParseXML parses an XML string and returns a Mycel Node tree.
 func ParseXML(s string) (*Node, error) {
+	entities := extractEntities(s)
+
 	// Manual DOCTYPE validation because encoding/xml and xmlquery are too lenient.
 	// WPT expects failure if PUBLIC is present but System ID is missing.
 	d := xml.NewDecoder(strings.NewReader(s))
+	d.Entity = entities
 	for {
 		t, err := d.Token()
 		if err != nil {
@@ -162,7 +298,7 @@ func ParseXML(s string) (*Node, error) {
 							}
 						}
 						if quotes < 2 {
-							return nil, fmt.Errorf("XML syntax error: DOCTYPE PUBLIC missing System ID")
+							return createParserError("XML syntax error: DOCTYPE PUBLIC missing System ID"), nil
 						}
 					}
 				}
@@ -174,9 +310,15 @@ func ParseXML(s string) (*Node, error) {
 		}
 	}
 
-	doc, err := xmlquery.Parse(strings.NewReader(s))
+	// Resolve entities in the string
+	resolved := s
+	for name, val := range entities {
+		resolved = strings.ReplaceAll(resolved, "&"+name+";", val)
+	}
+
+	doc, err := xmlquery.Parse(strings.NewReader(resolved))
 	if err != nil {
-		return nil, err
+		return createParserError(err.Error()), nil
 	}
 	return FromXML(doc)
 }
@@ -236,8 +378,6 @@ func (n *Node) XPath(query string) ([]*Node, error) {
 	}
 
 	// Map results back to Mycel nodes. This is inefficient as we rebuild.
-	// A better way would be to keep back-references or search for the paths.
-	// For now, let's just use FromXML for simplicity in stubs.
 	matches := make([]*Node, 0, len(results))
 	for _, r := range results {
 		match, err := FromXML(r)
@@ -249,293 +389,356 @@ func (n *Node) XPath(query string) ([]*Node, error) {
 	return matches, nil
 }
 
+// nsEntry tracks a namespace URI and the depth at which it was declared
+type nsEntry struct {
+	uri   string
+	depth int
+}
+
+// nsContext maps prefix -> nsEntry for tracking namespace declarations with depth
+type nsContext map[string]nsEntry
+
+func (ctx nsContext) clone() nsContext {
+	result := make(nsContext)
+	for k, v := range ctx {
+		result[k] = v
+	}
+	return result
+}
+
+// toSimpleMap converts to simple prefix->uri map for compatibility
+func (ctx nsContext) toSimpleMap() map[string]string {
+	result := make(map[string]string)
+	for k, v := range ctx {
+		result[k] = v.uri
+	}
+	return result
+}
+
 // OutputXML converts the Mycel Node tree to an XML string.
 func (n *Node) OutputXML() string {
 	var buf strings.Builder
 	prefixCounter := 0
-	n.serializeXMLWithCounter(&buf, make(map[string]string), &prefixCounter)
+	ctx := make(nsContext)
+	n.serializeXMLWithDepth(&buf, ctx, 0, &prefixCounter)
 	return buf.String()
 }
 
 func (n *Node) serializeXML(sb *strings.Builder, nsMap map[string]string) {
 	prefixCounter := 0
-	n.serializeXMLWithCounter(sb, nsMap, &prefixCounter)
+	ctx := make(nsContext)
+	for k, v := range nsMap {
+		ctx[k] = nsEntry{uri: v, depth: 0}
+	}
+	n.serializeXMLWithDepth(sb, ctx, 0, &prefixCounter)
 }
 
-func (n *Node) serializeXMLWithCounter(sb *strings.Builder, nsMap map[string]string, prefixCounter *int) {
+func (n *Node) serializeXMLWithDepth(sb *strings.Builder, ctx nsContext, depth int, prefixCounter *int) {
 	switch n.Type() {
 	case html.DocumentNode:
 		for _, c := range n.Children {
-			c.serializeXMLWithCounter(sb, nsMap, prefixCounter)
+			c.serializeXMLWithDepth(sb, ctx, depth, prefixCounter)
 		}
 	case html.ElementNode:
-		tagName := n.Data()
 		ns := n.DomSubtree.Namespace
 
-		// Clone nsMap for this element and its children
-		newNsMap := make(map[string]string)
-		for k, v := range nsMap {
-			newNsMap[k] = v
-		}
-
-		// Determine prefix for tag
-		prefix := ""
-		if strings.Contains(tagName, ":") {
-			parts := strings.SplitN(tagName, ":", 2)
-			prefix = parts[0]
-			tagName = parts[1]
-		}
-
-		// Collect LOCAL xmlns declarations from this element's attributes
-		// These get priority when looking for prefixes (nearest declaration)
-		localNsMap := make(map[string]string)
+		originalXmlns := make(map[string]string)
 		for _, attr := range n.DomSubtree.Attr {
-			if attr.Key == "xmlns" {
-				localNsMap[""] = attr.Val
-				newNsMap[""] = attr.Val
-			} else if strings.HasPrefix(attr.Key, "xmlns:") {
-				p := strings.TrimPrefix(attr.Key, "xmlns:")
-				localNsMap[p] = attr.Val
-				newNsMap[p] = attr.Val
+			isXmlns := attr.Key == "xmlns" || strings.HasPrefix(attr.Key, "xmlns:")
+			if !isXmlns {
+				continue
 			}
+			p := ""
+			if attr.Key != "xmlns" {
+				p = strings.TrimPrefix(attr.Key, "xmlns:")
+			}
+			originalXmlns[p] = attr.Val
 		}
 
-		// Check if prefix is valid (maps to correct URI) in current scope
-		prefixValidInScope := func(prefix, uri string) bool {
-			// Check local first (can shadow inherited)
-			if val, ok := localNsMap[prefix]; ok {
-				return val == uri
-			}
-			// Then inherited
-			if val, ok := nsMap[prefix]; ok {
-				return val == uri
-			}
-			return false
+		prefix, localTagName := "", n.Data()
+		if strings.Contains(n.Data(), ":") {
+			parts := strings.SplitN(n.Data(), ":", 2)
+			prefix, localTagName = parts[0], parts[1]
 		}
 
-		// Find an existing prefix for a URI, preferring local then inherited
-		findPrefixForURI := func(uri string, skipDefault bool) (string, bool) {
-			// First check local declarations (nearest)
-			for p, u := range localNsMap {
-				if u == uri {
-					if skipDefault && p == "" {
+		localDecls := make(map[string]string)
+
+		findPrefix := func(u string, skipDefault bool) (string, bool) {
+			bestP, maxD := "", -1
+			update := func(p string, d int) {
+				if d > maxD {
+					maxD = d
+					bestP = p
+				} else if d == maxD {
+					if bestP == "" && p != "" {
+						bestP = p
+					} else if p != "" && bestP != "" && p > bestP {
+						bestP = p
+					}
+				}
+			}
+
+			for p, entry := range ctx {
+				if skipDefault && p == "" {
+					continue
+				}
+				if entry.uri == u {
+					if val, ok := localDecls[p]; ok && val != u {
 						continue
 					}
-					return p, true
+					if val, ok := originalXmlns[p]; ok && val != u {
+						if !skipDefault {
+							continue
+						}
+					}
+					update(p, entry.depth)
 				}
 			}
-			// Then check inherited, but verify not shadowed by local
-			for p, u := range nsMap {
-				if u == uri {
-					if skipDefault && p == "" {
+			for p, val := range localDecls {
+				if skipDefault && p == "" {
+					continue
+				}
+				if val == u {
+					update(p, depth+1)
+				}
+			}
+			for p, val := range originalXmlns {
+				if skipDefault && p == "" {
+					continue
+				}
+				if val == u {
+					if lv, ok := localDecls[p]; ok && lv != u {
 						continue
 					}
-					// Verify this prefix isn't shadowed by a local declaration
-					if localVal, ok := localNsMap[p]; ok && localVal != uri {
-						continue // This prefix is shadowed, skip it
+					// Priority: Prefer inherited named prefixes over local default renewal
+					if p == "" && bestP != "" {
+						continue
 					}
-					return p, true
+					update(p, depth+1)
 				}
 			}
-			return "", false
+			return bestP, bestP != "" || (!skipDefault && bestP == "" && (ctx[""].uri == u || u == ""))
 		}
 
-		// Helper to ensure name is correctly prefixed and URI is declared
-		// forcePrefix: if true, will not use default namespace (for attributes)
-		ensureNamespace := func(origPrefix, uri string, forcePrefix bool) string {
-			if uri == "" {
-				return ""
+		ensureNS := func(origP, u string, forcePrefix bool) (string, string) {
+			if u == "http://www.w3.org/XML/1998/namespace" {
+				return "xml", ""
 			}
-			if uri == "http://www.w3.org/XML/1998/namespace" {
-				return "xml"
-			}
-			if uri == "http://www.w3.org/2000/xmlns/" {
-				return "xmlns"
+			if u == "http://www.w3.org/2000/xmlns/" {
+				return "xmlns", ""
 			}
 
-			// Check if original prefix is still valid in this scope
-			if origPrefix != "" && prefixValidInScope(origPrefix, uri) {
-				return origPrefix
+			if val, ok := localDecls[origP]; ok && val == u {
+				return origP, ""
 			}
 
-			// For elements, if namespace matches inherited default, use no prefix
-			if !forcePrefix {
-				if inheritedDefault, ok := nsMap[""]; ok && inheritedDefault == uri {
-					// Check if local hasn't overridden default
-					if localDefault, hasLocal := localNsMap[""]; !hasLocal || localDefault == uri {
-						return ""
+			if !forcePrefix && (u == ctx[""].uri || (u == "" && ctx[""].uri == "")) {
+				if (localDecls[""] == "" || localDecls[""] == u) && (originalXmlns[""] == "" || originalXmlns[""] == u) {
+					return "", ""
+				}
+			}
+			if origP != "" {
+				inCtx := false
+				if val, ok := localDecls[origP]; ok && val == u {
+					inCtx = true
+				}
+				if !inCtx {
+					if entry, ok := ctx[origP]; ok && entry.uri == u {
+						if (localDecls[origP] == "" || localDecls[origP] == u) && (originalXmlns[origP] == "" || originalXmlns[origP] == u) {
+							inCtx = true
+						}
+					}
+				}
+				if forcePrefix && !inCtx {
+					fp, found := findPrefix(u, true)
+					if found {
+						return fp, ""
+					}
+					goto generate
+				} else if inCtx {
+					return origP, ""
+				}
+			}
+
+			if p, found := findPrefix(u, forcePrefix); found {
+				return p, ""
+			}
+
+		generate:
+			p := origP
+			shouldGen := false
+			if p == "" && forcePrefix {
+				shouldGen = true
+			} else if p == "xml" || p == "xmlns" || p == "" {
+				shouldGen = true
+			} else if lv, ok := localDecls[p]; ok && lv != u {
+				shouldGen = true
+			} else if lv, ok := originalXmlns[p]; ok && lv != u {
+				shouldGen = true
+			}
+
+			if shouldGen {
+				if !forcePrefix && p == "" {
+					localDecls[""] = u
+					return "", u
+				}
+				for {
+					*prefixCounter++
+					p = fmt.Sprintf("ns%d", *prefixCounter)
+					if _, ok := localDecls[p]; !ok {
+						break
 					}
 				}
 			}
 
-			// Find any existing prefix for this URI (prefer existing declarations)
-			if existingPrefix, found := findPrefixForURI(uri, forcePrefix); found {
-				return existingPrefix
-			}
-
-			// Need to declare a new prefix - prefer default namespace for elements
-			if !forcePrefix && newNsMap[""] == "" {
-				// Use as default namespace
-				newNsMap[""] = uri
-				return ""
-			}
-
-			// Generate a new prefix
-			*prefixCounter++
-			newPrefix := fmt.Sprintf("ns%d", *prefixCounter)
-			newNsMap[newPrefix] = uri
-			return newPrefix
+			localDecls[p] = u
+			return p, u
 		}
 
-		actualPrefix := ""
+		actualPrefix, elementDecl := "", ""
 		if ns != "" {
-			actualPrefix = ensureNamespace(prefix, ns, false) // forcePrefix=false for elements
-		} else if nsMap[""] != "" {
-			// Element has no namespace but parent has default - need to reset
-			// But only if not redundant (local already declares empty)
-			if localDefault, ok := localNsMap[""]; !ok || localDefault != "" {
-				newNsMap[""] = ""
+			actualPrefix, elementDecl = ensureNS(prefix, ns, false)
+		} else if ctx[""].uri != "" {
+			reset := true
+			for _, attr := range n.DomSubtree.Attr {
+				if attr.Key == "xmlns" {
+					reset = false
+					break
+				}
+			}
+			if reset {
+				elementDecl = ""
+				localDecls[""] = ""
 			}
 		}
 
 		type attrInfo struct {
-			key    string
-			prefix string
-			val    string
+			key, prefix, val, ns, decl string
 		}
-		var processedAttrs []attrInfo
+		var processed []attrInfo
 		for _, attr := range n.DomSubtree.Attr {
 			if attr.Key == "xmlns" || strings.HasPrefix(attr.Key, "xmlns:") {
 				continue
 			}
-
-			attrPrefix := ""
-			attrKey := attr.Key
-			if strings.Contains(attrKey, ":") {
-				parts := strings.SplitN(attrKey, ":", 2)
-				attrPrefix = parts[0]
-				attrKey = parts[1]
+			aP, aK := "", attr.Key
+			if strings.Contains(aK, ":") {
+				parts := strings.SplitN(aK, ":", 2)
+				aP, aK = parts[0], parts[1]
 			}
-
-			actualAttrPrefix := ""
+			aap, aDecl := "", ""
 			if attr.Namespace != "" {
-				actualAttrPrefix = ensureNamespace(attrPrefix, attr.Namespace, true) // forcePrefix=true for attributes
+				aap, aDecl = ensureNS(aP, attr.Namespace, true)
 			}
-
-			processedAttrs = append(processedAttrs, attrInfo{
-				key:    attrKey,
-				prefix: actualAttrPrefix,
-				val:    attr.Val,
-			})
+			processed = append(processed, attrInfo{aK, aap, attr.Val, attr.Namespace, aDecl})
 		}
 
 		sb.WriteString("<")
 		if actualPrefix != "" {
-			sb.WriteString(actualPrefix)
-			sb.WriteString(":")
+			sb.WriteString(actualPrefix + ":")
 		}
-		sb.WriteString(tagName)
+		sb.WriteString(localTagName)
 
-		// Track which xmlns declarations have been emitted
-		emittedNs := make(map[string]bool)
+		serialized := make(map[string]string)
+		newCtx := ctx.clone()
 
-		// Helper to emit xmlns declaration if needed
-		emitXmlnsIfNeeded := func(p, u string) {
-			if emittedNs[p] {
+		emit := func(p, u string, isOriginal bool) {
+			if val, ok := serialized[p]; ok && val == u {
 				return
 			}
-			// Get inherited value (treat missing as empty for default namespace)
-			oldU, ok := nsMap[p]
-			if !ok && p == "" {
-				oldU = "" // Missing default namespace = empty namespace
-				ok = true
+
+			entry, ok := ctx[p]
+			isRedundant := ok && entry.uri == u
+			if !ok && p == "" && u == "" {
+				isRedundant = true
 			}
-			// Only emit if value changed
-			if !ok || oldU != u {
-				sb.WriteString(" xmlns")
-				if p != "" {
-					sb.WriteString(":")
-					sb.WriteString(p)
+
+			if p == "" && u == "" && isRedundant {
+				for op, ov := range originalXmlns {
+					if op != "" && ov == "" {
+						isRedundant = false
+						break
+					}
 				}
-				sb.WriteString("=\"")
-				sb.WriteString(html.EscapeString(u))
-				sb.WriteString("\"")
-				emittedNs[p] = true
 			}
+
+			if !isOriginal { // for generated declarations
+				if isRedundant {
+					return
+				}
+			} else { // for original attributes
+				if p == "" {
+					if (ns != "" && u != ns) || (ns == "" && u != "") {
+						return
+					} // inconsistent
+					if isRedundant {
+						return
+					}
+				}
+			}
+
+			sb.WriteString(" xmlns")
+			if p != "" {
+				sb.WriteString(":" + p)
+			}
+			sb.WriteString("=\"" + html.EscapeString(u) + "\"")
+			serialized[p] = u
+			newCtx[p] = nsEntry{uri: u, depth: depth + 1}
 		}
 
-		// Emit xmlns for element's namespace first (if needed)
-		if actualPrefix != "" {
-			if u, ok := newNsMap[actualPrefix]; ok {
-				emitXmlnsIfNeeded(actualPrefix, u)
-			}
-		} else if ns != "" {
-			// Element uses default namespace
-			emitXmlnsIfNeeded("", ns)
+		if elementDecl != "" || (ns == "" && ctx[""].uri != "" && localDecls[""] == "") {
+			emit(actualPrefix, elementDecl, false)
 		}
 
-		// Serialize attributes, emitting xmlns declarations as needed
-		for _, attr := range processedAttrs {
-			// Emit the xmlns for this attribute's prefix first
-			if attr.prefix != "" {
-				if u, ok := newNsMap[attr.prefix]; ok {
-					emitXmlnsIfNeeded(attr.prefix, u)
+		attrIdx := 0
+		for _, attr := range n.DomSubtree.Attr {
+			isXmlns := attr.Key == "xmlns" || strings.HasPrefix(attr.Key, "xmlns:")
+			if isXmlns {
+				p := ""
+				if attr.Key != "xmlns" {
+					p = strings.TrimPrefix(attr.Key, "xmlns:")
 				}
+				emit(p, attr.Val, true)
+				continue
+			}
+			info := processed[attrIdx]
+			attrIdx++
+			if info.decl != "" {
+				emit(info.prefix, info.decl, false)
 			}
 			sb.WriteString(" ")
-			if attr.prefix != "" {
-				sb.WriteString(attr.prefix)
-				sb.WriteString(":")
+			if info.prefix != "" {
+				sb.WriteString(info.prefix + ":")
 			}
-			sb.WriteString(attr.key)
-			sb.WriteString("=\"")
-			sb.WriteString(escapeXMLAttr(attr.val))
-			sb.WriteString("\"")
+			sb.WriteString(info.key + "=\"" + escapeXMLAttr(info.val) + "\"")
 		}
 
-		// Emit any remaining xmlns declarations (e.g. from explicit xmlns:* attrs)
-		for p, u := range newNsMap {
-			emitXmlnsIfNeeded(p, u)
+		for p, val := range localDecls {
+			newCtx[p] = nsEntry{uri: val, depth: depth + 1}
 		}
 
-		// Determine if we should use self-closing tag
-		// Never use self-closing for XHTML elements that typically have content
-		usesSelfClose := len(n.Children) == 0
-		if ns == "http://www.w3.org/1999/xhtml" {
-			// XHTML non-void elements should never self-close
-			usesSelfClose = false
-		}
-
-		if usesSelfClose {
+		if len(n.Children) == 0 && ns != "http://www.w3.org/1999/xhtml" {
 			sb.WriteString("/>")
 		} else {
 			sb.WriteString(">")
 			for _, c := range n.Children {
-				c.serializeXMLWithCounter(sb, newNsMap, prefixCounter)
+				c.serializeXMLWithDepth(sb, newCtx, depth+1, prefixCounter)
 			}
 			sb.WriteString("</")
 			if actualPrefix != "" {
-				sb.WriteString(actualPrefix)
-				sb.WriteString(":")
+				sb.WriteString(actualPrefix + ":")
 			}
-			sb.WriteString(tagName)
-			sb.WriteString(">")
+			sb.WriteString(localTagName + ">")
 		}
+
 	case html.TextNode:
 		if n.IsCDATA {
-			sb.WriteString("<![CDATA[")
-			sb.WriteString(n.Data())
-			sb.WriteString("]]>")
+			sb.WriteString("<![CDATA[" + n.Text + "]]>")
 		} else {
-			sb.WriteString(html.EscapeString(n.Data()))
+			sb.WriteString(html.EscapeString(n.Text))
 		}
 	case html.CommentNode:
-		sb.WriteString("<!--")
-		sb.WriteString(n.Data())
-		sb.WriteString("-->")
+		sb.WriteString("<!--" + n.DomSubtree.Data + "-->")
 	case html.DoctypeNode:
-		sb.WriteString("<!DOCTYPE ")
-		sb.WriteString(n.Data())
-		sb.WriteString(">")
+		sb.WriteString("<!DOCTYPE " + n.DomSubtree.Data + ">")
 	}
 }

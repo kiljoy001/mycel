@@ -18,6 +18,8 @@ type Node struct {
 	Wrappable  bool
 	style.Map
 	Rectangular
+	PublicID string
+	SystemID string
 	Children []*Node
 	parent   *Node `json:"-"`
 }
@@ -36,9 +38,9 @@ func NewNodeTree(doc *html.Node, ps style.Map, nodeMap map[*html.Node]style.Map,
 	ncs = ps.ApplyChildStyle(ncs, false)
 
 	// add from matching selectors
-	// (keep only inheriting properties from parent node)
+	// (keep all properties from matching selectors)
 	if m, ok := nodeMap[doc]; ok {
-		ncs = ncs.ApplyChildStyle(m, false)
+		ncs = ncs.ApplyChildStyle(m, true)
 	}
 
 	// add style attribute
@@ -196,17 +198,22 @@ func (n *Node) Attr(k string) string {
 	return ""
 }
 
-func (n *Node) SetAttr(k, v string) {
+func (n *Node) SetAttrNS(ns, k, v string) {
 	for i, a := range n.DomSubtree.Attr {
-		if a.Key == k {
+		if a.Namespace == ns && a.Key == k {
 			n.DomSubtree.Attr[i].Val = v
 			return
 		}
 	}
 	n.DomSubtree.Attr = append(n.DomSubtree.Attr, html.Attribute{
-		Key: k,
-		Val: v,
+		Namespace: ns,
+		Key:       k,
+		Val:       v,
 	})
+}
+
+func (n *Node) SetAttr(k, v string) {
+	n.SetAttrNS("", k, v)
 }
 
 func (n *Node) SetAttribute(k, v string) {
@@ -687,6 +694,22 @@ func (n *Node) SetTextContent(t string) {
 	if t != "" {
 		n.SetText(t)
 	}
+}
+
+func (n *Node) ReplaceChild(new, old *Node) {
+	if n == nil || new == nil || old == nil {
+		return
+	}
+	n.InsertBefore(new, old)
+	old.Remove()
+}
+
+func (n *Node) InnerText() string {
+	return n.TextContent()
+}
+
+func (n *Node) SetInnerText(t string) {
+	n.SetTextContent(t)
 }
 
 // FromHTML wraps an existing *html.Node tree into a Mycel Node tree.

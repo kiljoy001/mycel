@@ -229,8 +229,7 @@ func (ui *Box) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig image.P
 
 func (ui *Box) Mouse(dui *duit.DUI, self *duit.Kid, m draw.Mouse, origM draw.Mouse, orig image.Point) (r duit.Result) {
 	margin := scaleSpace(dui, ui.Margin)
-	origM.Point = origM.Point.Sub(margin.Topleft())
-	m.Point = m.Point.Sub(margin.Topleft())
+	orig = orig.Add(margin.Topleft())
 	return duit.KidsMouse(dui, self, ui.Kids, m, origM, orig)
 }
 

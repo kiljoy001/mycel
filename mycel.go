@@ -3,14 +3,16 @@ package mycel
 import (
 	"bytes"
 	"context"
-	"github.com/psilva261/mycel/logger"
-	"golang.org/x/text/encoding"
-	"golang.org/x/text/encoding/htmlindex"
-	"golang.org/x/text/encoding/unicode"
 	"io/ioutil"
 	"mime"
 	"net/url"
 	"strings"
+
+	log "github.com/psilva261/mycel/logger"
+	"golang.org/x/net/html/charset"
+	"golang.org/x/text/encoding"
+	"golang.org/x/text/encoding/htmlindex"
+	"golang.org/x/text/encoding/unicode"
 )
 
 type Fetcher interface {
@@ -44,7 +46,18 @@ func NewContentType(s string, u *url.URL) (c ContentType, err error) {
 			return ContentType{}, nil
 		}
 	}
-	c.MediaType, c.Params, err = mime.ParseMediaType(s)
+	var cStr string
+	cStr, c.Params, err = mime.ParseMediaType(s)
+	if err == nil {
+		c.MediaType = cStr
+	} else {
+		// fallback for malformed or missing Content-Type header
+		c.MediaType = s
+		if c.Params == nil {
+			c.Params = make(map[string]string)
+		}
+		err = nil
+	}
 	return
 }
 
@@ -82,7 +95,7 @@ func (c ContentType) IsSvg() bool {
 	return c.MediaType == "image/svg+xml"
 }
 
-func (c ContentType) Charset() (cs string) {
+func (c *ContentType) Charset() (cs string) {
 	cs, ok := c.Params["charset"]
 	if !ok {
 		return "UTF-8"
@@ -90,9 +103,21 @@ func (c ContentType) Charset() (cs string) {
 	return
 }
 
+func (c *ContentType) DetectEncoding(body []byte) {
+	if _, ok := c.Params["charset"]; ok {
+		return
+	}
+	_, name, certain := charset.DetermineEncoding(body, c.MediaType)
+	if name != "" {
+		if certain || name != "windows-1252" {
+			c.Params["charset"] = name
+		}
+	}
+}
+
 func (c ContentType) Encoding() (e encoding.Encoding) {
 	charset, ok := c.Params["charset"]
-	if !ok || charset == "utf8" || charset == "utf-8" {
+	if !ok || strings.EqualFold(charset, "utf8") || strings.EqualFold(charset, "utf-8") {
 		return unicode.UTF8
 	}
 	e, err := htmlindex.Get(charset)

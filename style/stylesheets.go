@@ -24,7 +24,7 @@ var fontCache = make(map[string]*draw.Font)
 var dui *duit.DUI
 var availableFontNames []string
 
-const FontBaseSize = 11.0
+const FontBaseSize = 12.0
 
 var WindowWidth = 1280
 var WindowHeight = 1080
@@ -57,7 +57,7 @@ button, textarea, input, select {
 }
 
 /* https://developer.mozilla.org/en-US/docs/Web/HTML/Block-level_elements */
-address, article, aside, blockquote, details, dialog, dd, div, dl, dt, fieldset, figcaption, figure, footer, form, h1, h2, h3, h4, h5, h6, header, hgroup, hr, li, main, nav, ol, p, pre, section, table, ul {
+address, article, aside, blockquote, details, dialog, dd, div, dl, dt, fieldset, figcaption, figure, footer, form, h1, h2, h3, h4, h5, h6, header, hgroup, hr, html, body, li, main, nav, ol, p, pre, section, table, ul {
   display: block;
 }
 
@@ -469,8 +469,8 @@ func colorHex(propVal string) (c draw.Color, ok bool) {
 		a /= 257
 	}
 
-	// Correctly assemble ARGB32
-	c = draw.Color((a << 24) | (r << 16) | (g << 8) | b)
+	// Correctly assemble RGBA (0xRRGGBBAA)
+	c = draw.Color((r << 24) | (g << 16) | (b << 8) | a)
 	return draw.Color(c), true
 
 default_value:
@@ -532,7 +532,7 @@ func (cs Map) IsFlexDirectionRow() bool {
 			return false
 		}
 	}
-	return true // TODO: be more specific
+	return false // standard blocks stack vertically
 }
 
 // tlbr parses 4-tuple of top-right-bottom-left like in margin,
@@ -776,16 +776,4 @@ func (cs Map) SetCss(k, v string) {
 		Prop: k,
 		Val:  v,
 	}
-}
-
-// FixColor converts RGBA (9fans/go/draw.Color) to ARGB (Plan 9 standard),
-// correcting the channel order for AllocImage on surfaces that expect ARGB.
-// RGBA: 0xRRGGBBAA
-// ARGB: 0xAARRGGBB
-func FixColor(c draw.Color) draw.Color {
-	r := (c >> 24) & 0xFF
-	g := (c >> 16) & 0xFF
-	b := (c >> 8) & 0xFF
-	a := c & 0xFF
-	return (a << 24) | (r << 16) | (g << 8) | b
 }
