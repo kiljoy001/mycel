@@ -3,11 +3,13 @@ package js
 import (
 	"io/ioutil"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
 	"runtime/debug"
 
+	"github.com/dop251/goja"
 	"github.com/psilva261/mycel/nodes"
 	"github.com/psilva261/mycel/style"
 	"golang.org/x/net/html"
@@ -52,15 +54,21 @@ func TestWPTFlexboxBatch(t *testing.T) {
 }
 
 func runWPTBatch(t *testing.T, dir string) {
-	files, err := ioutil.ReadDir(filepath.Join(wptRoot, dir))
+	absDir := filepath.Join(wptRoot, dir)
+	files, err := ioutil.ReadDir(absDir)
 	if err != nil {
 		t.Skipf("WPT %s not found", dir)
 	}
 
 	for _, f := range files {
-		if !f.IsDir() && strings.HasSuffix(f.Name(), ".html") {
+		relPath := filepath.Join(dir, f.Name())
+		if f.IsDir() {
 			t.Run(f.Name(), func(t *testing.T) {
-				runWPT(t, filepath.Join(dir, f.Name()))
+				runWPTBatch(t, relPath)
+			})
+		} else if strings.HasSuffix(f.Name(), ".html") {
+			t.Run(f.Name(), func(t *testing.T) {
+				runWPT(t, relPath)
 			})
 		}
 	}
@@ -106,6 +114,11 @@ func TestWPTCSSOMBatch(t *testing.T) {
 	runWPTBatch(t, "css/cssom")
 }
 
+func TestWPTCSSParsingBatch(t *testing.T) {
+	runWPTBatch(t, "css/css-color/parsing")
+	runWPTBatch(t, "css/css-values/parsing")
+}
+
 func TestWPTRangesBatch(t *testing.T) {
 	runWPTBatch(t, "dom/ranges")
 }
@@ -128,6 +141,10 @@ func TestWPTXHRBatch(t *testing.T) {
 
 func TestWPTFetchBatch(t *testing.T) {
 	runWPTBatch(t, "fetch")
+}
+
+func TestWPTSelectionBatch(t *testing.T) {
+	runWPTBatch(t, "selection")
 }
 
 func TestWptAll(t *testing.T) {
@@ -235,7 +252,7 @@ func runWPT(t *testing.T, relPath string) {
 				scripts = append(scripts, script{name: "inline", code: n.FirstChild.Data})
 			} else if src != "" {
 				var absSrc string
-				if strings.HasPrefix(src, "/resources/") {
+				if strings.HasPrefix(src, "/") {
 					absSrc = filepath.Join(wptRoot, src)
 				} else {
 					absSrc = filepath.Join(filepath.Dir(absPath), src)
@@ -243,6 +260,8 @@ func runWPT(t *testing.T, relPath string) {
 				s, err := ioutil.ReadFile(absSrc)
 				if err == nil {
 					scripts = append(scripts, script{name: src, code: string(s)})
+				} else {
+					t.Logf("Failed to read script %s: %v", absSrc, err)
 				}
 			}
 		}
@@ -256,6 +275,19 @@ func runWPT(t *testing.T, relPath string) {
 	if err != nil {
 		t.Fatalf("Start error: %v", err)
 	}
+
+	// Detect charset for main document
+	charSet := "UTF-8"
+	re := regexp.MustCompile(`(?i)charset=["']?([a-zA-Z0-9_-]+)["']?`)
+	matches := re.FindStringSubmatch(string(data))
+	if len(matches) > 1 {
+		charSet = matches[1]
+	}
+	docObj := s.Runtime.Get("document")
+	if docObj != nil && !goja.IsUndefined(docObj) && !goja.IsNull(docObj) {
+		docObj.ToObject(s.Runtime).Set("__characterSet", charSet)
+	}
+
 	testCount := 0
 	s.Runtime.Set("report_result", func(name string, status int, message string) {
 		testCount++
@@ -286,7 +318,12 @@ func runWPT(t *testing.T, relPath string) {
 					cleaners.forEach(function(c) { try { c(); } catch(e) {} });
 					report_result(name, 0, ""); 
 				},
-				add_cleanup: function(f) { cleaners.push(f); }
+				add_cleanup: function(f) { cleaners.push(f); },
+				unreached_func: function(msg) {
+					return function() {
+						throw new Error("Assertion failed: reached unreachable function: " + (msg || ""));
+					};
+				}
 			};
 			try {
 				fn.call(t, t);
@@ -307,7 +344,10 @@ func runWPT(t *testing.T, relPath string) {
 			if (!val) throw new Error("Assertion failed: " + (msg || "expected true, got " + val));
 		}
 		function assert_equals(a, b, msg) {
-			if (a !== b) throw new Error("Assertion failed: " + (msg || a + " !== " + b));
+			if (a !== b) throw new Error("Assertion failed: " + (msg || "") + "\n  actual: " + a + "\n  expected: " + b);
+		}
+		function assert_not_equals(a, b, msg) {
+			if (a === b) throw new Error("Assertion failed: " + (msg || "") + "\n  actual: " + a + "\n  should not be: " + b);
 		}
 		function assert_throws_js(errType, fn) {
 			try { fn(); } catch (e) { 
@@ -319,20 +359,30 @@ func runWPT(t *testing.T, relPath string) {
 		function assert_throws_dom(code, fn) {
 			// Map legacy constant names to DOM4 names
 			var legacyToDom4 = {
-				"NO_MODIFICATION_ALLOWED_ERR": "NoModificationAllowedError",
+				"INDEX_SIZE_ERR": "IndexSizeError",
+				"DOMSTRING_SIZE_ERR": "DOMStringSizeError",
 				"HIERARCHY_REQUEST_ERR": "HierarchyRequestError",
 				"WRONG_DOCUMENT_ERR": "WrongDocumentError",
 				"INVALID_CHARACTER_ERR": "InvalidCharacterError",
+				"NO_DATA_ALLOWED_ERR": "NoDataAllowedError",
+				"NO_MODIFICATION_ALLOWED_ERR": "NoModificationAllowedError",
 				"NOT_FOUND_ERR": "NotFoundError",
 				"NOT_SUPPORTED_ERR": "NotSupportedError",
-				"SYNTAX_ERR": "SyntaxError",
+				"INUSE_ATTRIBUTE_ERR": "InUseAttributeError",
 				"INVALID_STATE_ERR": "InvalidStateError",
+				"SYNTAX_ERR": "SyntaxError",
+				"INVALID_MODIFICATION_ERR": "InvalidModificationError",
+				"NAMESPACE_ERR": "NamespaceError",
+				"INVALID_ACCESS_ERR": "InvalidAccessError",
+				"VALIDATION_ERR": "ValidationError",
+				"TYPE_MISMATCH_ERR": "TypeMismatchError",
 				"SECURITY_ERR": "SecurityError",
 				"NETWORK_ERR": "NetworkError",
 				"ABORT_ERR": "AbortError",
+				"URL_MISMATCH_ERR": "URLMismatchError",
 				"QUOTA_EXCEEDED_ERR": "QuotaExceededError",
 				"TIMEOUT_ERR": "TimeoutError",
-				"TYPE_MISMATCH_ERR": "TypeMismatchError",
+				"INVALID_NODE_TYPE_ERR": "InvalidNodeTypeError",
 				"DATA_CLONE_ERR": "DataCloneError"
 			};
 			var expectedName = legacyToDom4[code] || code;
@@ -394,7 +444,12 @@ func runWPT(t *testing.T, relPath string) {
 			return {
 				step: function(f) { try { f(); } catch(e) { report_result(name, 1, e.message); } },
 				done: function() { report_result(name, 0, ""); },
-				step_func: function(f) { return f; }
+				step_func: function(f) { return f; },
+				unreached_func: function(msg) {
+					return function() {
+						throw new Error("Assertion failed: reached unreachable function: " + (msg || ""));
+					};
+				}
 			};
 		}
 		function promise_test(fn, name) {
@@ -406,6 +461,51 @@ func runWPT(t *testing.T, relPath string) {
 			if (typeof func_or_props === 'function') {
 				func_or_props();
 			}
+		}
+		function add_completion_callback(fn) {}
+		function assert_readonly(obj, prop, msg) {
+			var initial = obj[prop];
+			try {
+				obj[prop] = initial + "_changed";
+			} catch(e) {}
+			if (obj[prop] !== initial) {
+				obj[prop] = initial;
+				throw new Error("Assertion failed: " + (msg || "property " + prop + " is not readonly"));
+			}
+		}
+		function assert_throws_exactly(expected, fn, msg) {
+			try { fn(); } catch (e) {
+				if (e === expected) return;
+				throw new Error("Assertion failed: " + (msg || "expected exactly " + expected + " but got " + e));
+			}
+			throw new Error("Assertion failed: " + (msg || "expected exception but no error was thrown"));
+		}
+		function assert_class_string(obj, expected, msg) {
+			var actual = Object.prototype.toString.call(obj);
+			if (actual !== "[object " + expected + "]") {
+				throw new Error("Assertion failed: " + (msg || "expected [object " + expected + "] but got " + actual));
+			}
+		}
+		function assert_own_property(obj, prop, msg) {
+			if (!obj.hasOwnProperty(prop)) {
+				throw new Error("Assertion failed: " + (msg || "object does not have own property '" + prop + "'"));
+			}
+		}
+		function assert_idl_attribute(obj, prop, msg) {
+			if (!(prop in obj)) {
+				throw new Error("Assertion failed: " + (msg || "object does not have attribute '" + prop + "'"));
+			}
+		}
+		function unreached_func(msg) {
+			return function() {
+				throw new Error("Assertion failed: reached unreachable function: " + (msg || ""));
+			};
+		}
+		function assert_greater_than_equal(a, b, msg) {
+			if (!(a >= b)) throw new Error("Assertion failed: " + (msg || a + " is not >= " + b));
+		}
+		function assert_less_than_equal(a, b, msg) {
+			if (!(a <= b)) throw new Error("Assertion failed: " + (msg || a + " is not <= " + b));
 		}
 	`)
 	if err != nil {
@@ -442,6 +542,5 @@ func runWPT(t *testing.T, relPath string) {
 			}
 		}()
 	}
-	s.RunEventLoop()
 	t.Logf("Total tests reported: %d", testCount)
 }

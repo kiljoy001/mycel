@@ -11,6 +11,7 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -84,11 +85,30 @@ type Label struct {
 	n *nodes.Node
 }
 
+func transformText(t string, transform string) string {
+	switch transform {
+	case "uppercase":
+		return strings.ToUpper(t)
+	case "lowercase":
+		return strings.ToLower(t)
+	case "capitalize":
+		if len(t) == 0 {
+			return t
+		}
+		// strings.Title is deprecated but works for basic cases
+		return strings.Title(t)
+	default:
+		return t
+	}
+}
+
 var NewLabelFunc = func(t string, n *nodes.Node) duit.UI {
+	tt := transformText(t, n.Style().TextTransform())
 	return &Label{
 		Label: &duitx.Label{
-			Text: t + " ",
-			Font: n.Font(),
+			Text:       tt + " ",
+			Font:       n.Font(),
+			WhiteSpace: n.Style().WhiteSpace(),
 		},
 		n: n,
 	}
@@ -96,6 +116,90 @@ var NewLabelFunc = func(t string, n *nodes.Node) duit.UI {
 
 func NewLabel(t string, n *nodes.Node) duit.UI {
 	return NewLabelFunc(t, n)
+}
+
+func getListMarker(n *nodes.Node) string {
+	if ul := n.Ancestor("ul"); ul != nil {
+		if ul.Css("list-style") == "none" || n.Css("list-style-type") == "none" {
+			return ""
+		}
+		lst := n.Css("list-style-type")
+		if lst == "" {
+			lst = ul.Css("list-style-type")
+		}
+		if lst == "" {
+			lst = "disc"
+		}
+		switch lst {
+		case "circle":
+			return "◦ "
+		case "square":
+			return "▪ "
+		case "none":
+			return ""
+		default:
+			return "• "
+		}
+	} else if ol := n.Ancestor("ol"); ol != nil {
+		if ol.Css("list-style") == "none" || n.Css("list-style-type") == "none" {
+			return ""
+		}
+		lst := n.Css("list-style-type")
+		if lst == "" {
+			lst = ol.Css("list-style-type")
+		}
+		if lst == "" {
+			lst = "decimal"
+		}
+		index := 1
+		for _, child := range ol.Children {
+			if child == n {
+				break
+			}
+			if child.NodeName() == "li" {
+				index++
+			}
+		}
+		return formatOrderedMarker(index, lst) + ". "
+	}
+	return ""
+}
+
+func formatOrderedMarker(n int, lst string) string {
+	switch lst {
+	case "lower-alpha":
+		return string('a' + rune((n-1)%26)) // Simplistic
+	case "upper-alpha":
+		return string('A' + rune((n-1)%26))
+	case "lower-roman":
+		return toRoman(n, false)
+	case "upper-roman":
+		return toRoman(n, true)
+	default:
+		return strconv.Itoa(n)
+	}
+}
+
+func toRoman(n int, upper bool) string {
+	if n <= 0 || n >= 4000 {
+		return strconv.Itoa(n)
+	}
+	arabic := []int{1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1}
+	romanUpper := []string{"M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"}
+	romanLower := []string{"m", "cm", "d", "cd", "c", "xc", "l", "xl", "x", "ix", "v", "iv", "i"}
+
+	res := ""
+	romans := romanUpper
+	if !upper {
+		romans = romanLower
+	}
+	for i, v := range arabic {
+		for n >= v {
+			res += romans[i]
+			n -= v
+		}
+	}
+	return res
 }
 
 func NewText(b *Browser, content []string, n *nodes.Node) (el []*Element) {
@@ -310,6 +414,7 @@ type Element struct {
 	n       *nodes.Node
 	orig    image.Point
 	IsLink  bool
+	Hovered bool
 	Click   func() duit.Event
 	Changed func(*Element)
 
@@ -435,24 +540,242 @@ func (el *Element) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig ima
 		return
 	}
 
-	// It would be possible to avoid flickers under certain circumstances
-	// of overlapping elements but the load for this is high:
-	// if self.Draw == duit.DirtyKid {
-	//	force = true
-	// }
-	//
-	// Make boxes use full size for image backgrounds
-	box, ok := el.UI.(*duitx.Box)
-	if ok && box.Width > 0 && box.Height > 0 {
-		uiSize := image.Point{
-			X: dui.Scale(box.Width),
-			Y: dui.Scale(box.Height),
-		}
-		duit.KidsDraw(dui, self, box.Kids, uiSize, box.Background, img, orig, m, force)
+	var st style.Map
+	if el.n != nil {
+		st = el.n.Style()
 	} else {
-		el.UI.Draw(dui, self, img, orig, m, force)
+		st = style.Map{}
 	}
+
+	if el.n != nil {
+		if st.Visibility() == "hidden" {
+			return
+		}
+	}
+
+	// Transform (basic support)
+	if t := st.Transform(); t != "" {
+		// For now just log, full transform is out of scope for pure draw
+		log.Infof("Transform: %v", t)
+	}
+
+	// Overflow clipping
+	var oldClip draw.Rectangle
+	clipped := false
+	if el.n != nil && st.Overflow() == "hidden" {
+		oldClip = img.Clipr
+		clipped = true
+		img.ReplClipr(false, self.R.Add(orig))
+	}
+
+	opacity := st.Opacity()
+	dstImg := img
+	origDraw := orig
+
+	// Relative positioning offsets
+	if st.Position() == "relative" {
+		if top, ok := st.Top(); ok {
+			origDraw.Y += dui.Scale(top)
+		} else if bottom, ok := st.Bottom(); ok {
+			origDraw.Y -= dui.Scale(bottom)
+		}
+		if left, ok := st.Left(); ok {
+			origDraw.X += dui.Scale(left)
+		} else if right, ok := st.Right(); ok {
+			origDraw.X -= dui.Scale(right)
+		}
+		orig = origDraw
+	}
+
+	radTL, radTR, radBR, radBL := st.BorderRadius()
+	tl := dui.Scale(int(radTL))
+	tr := dui.Scale(int(radTR))
+	br := dui.Scale(int(radBR))
+	bl := dui.Scale(int(radBL))
+	hasRadius := tl > 0 || tr > 0 || br > 0 || bl > 0
+
+	if (opacity < 1.0 || hasRadius) && dui != nil {
+		// Create temporary image for opacity and border-radius
+		tmp, err := dui.Display.AllocImage(self.R, draw.ARGB32, false, draw.Transparent)
+		if err == nil {
+			defer tmp.Free()
+			dstImg = tmp
+			origDraw = self.R.Min
+		}
+	}
+
+	// box-shadow
+	if el.n != nil && st.BoxShadow() != "" {
+		if dx, dy, blur, spread, color, ok := parseShadow(dui, st.BoxShadow()); ok {
+			sRect := self.R.Add(origDraw.Sub(self.R.Min)).Add(image.Pt(dx, dy))
+			if spread != 0 {
+				sRect = sRect.Inset(-spread)
+			}
+			if blur > 0 {
+				// Simulating blur with multiple draws (very basic)
+				// Production would use a real blur filter
+				offsets := []image.Point{
+					{0, 0},
+					{blur / 2, 0}, {-blur / 2, 0}, {0, blur / 2}, {0, -blur / 2},
+				}
+				for _, off := range offsets {
+					dstImg.Draw(sRect.Add(off), color, nil, image.ZP)
+				}
+			} else {
+				dstImg.Draw(sRect, color, nil, image.ZP)
+			}
+		}
+	}
+
+	// Make boxes use full size for image backgrounds
+	// text-shadow implementation for labels
+	if label, ok := el.UI.(*duit.Label); ok && el.n != nil && st.TextShadow() != "" {
+		if dx, dy, blur, _, color, ok := parseShadow(dui, st.TextShadow()); ok {
+			offsets := []image.Point{{dx, dy}}
+			if blur > 0 {
+				offsets = append(offsets,
+					image.Pt(dx+blur/2, dy), image.Pt(dx-blur/2, dy),
+					image.Pt(dx, dy+blur/2), image.Pt(dx, dy-blur/2),
+				)
+			}
+			for _, off := range offsets {
+				// We draw the label text manually with the shadow color
+				// because duit.Label doesn't easily support color overrides in Draw.
+				// This is a simplified approach.
+				dstImg.String(self.R.Min.Add(origDraw).Add(off), color, image.ZP, label.Font, label.Text)
+			}
+		}
+	}
+
+	if box, ok := el.UI.(*duitx.Box); ok {
+		if bg, err := st.BoxBackground(); err == nil && bg != nil {
+			box.Background = bg
+		}
+		// Pass radii to box for optimized background drawing if possible
+		// (though we also mask at the end for full clipping)
+		box.RadiusTL = tl
+		box.RadiusTR = tr
+		box.RadiusBR = br
+		box.RadiusBL = bl
+
+		if box.Width > 0 && box.Height > 0 {
+			uiSize := image.Point{
+				X: dui.Scale(box.Width),
+				Y: dui.Scale(box.Height),
+			}
+
+			// Sort kids by z-index for correct painting order
+			sortedKids := make([]*duit.Kid, len(box.Kids))
+			copy(sortedKids, box.Kids)
+			sort.SliceStable(sortedKids, func(i, j int) bool {
+				zi := 0
+				zj := 0
+				if el, ok := sortedKids[i].UI.(*Element); ok && el.n != nil {
+					zi, _ = el.n.Style().ZIndex()
+				}
+				if el, ok := sortedKids[j].UI.(*Element); ok && el.n != nil {
+					zj, _ = el.n.Style().ZIndex()
+				}
+				return zi < zj
+			})
+
+			duit.KidsDraw(dui, self, sortedKids, uiSize, box.Background, dstImg, origDraw, m, force)
+		} else {
+			// Sort kids even if no explicit size
+			sortedKids := make([]*duit.Kid, len(box.Kids))
+			copy(sortedKids, box.Kids)
+			sort.SliceStable(sortedKids, func(i, j int) bool {
+				zi := 0
+				zj := 0
+				if el, ok := sortedKids[i].UI.(*Element); ok && el.n != nil {
+					zi, _ = el.n.Style().ZIndex()
+				}
+				if el, ok := sortedKids[j].UI.(*Element); ok && el.n != nil {
+					zj, _ = el.n.Style().ZIndex()
+				}
+				return zi < zj
+			})
+			duit.KidsDraw(dui, self, sortedKids, image.ZP, box.Background, dstImg, origDraw, m, force)
+		}
+	} else {
+		el.UI.Draw(dui, self, dstImg, origDraw, m, force)
+	}
+
+	if dstImg != img {
+		// Draw back with opacity and/or border-radius mask
+		alpha := int(opacity * 255)
+		var mask *draw.Image
+		if hasRadius {
+			mask = createRoundedMask(dui, self.R, tl, tr, br, bl, alpha)
+		} else {
+			mask, _ = dui.Display.AllocImage(image.Rect(0, 0, 1, 1), draw.GREY8, true, draw.Color(alpha<<24|alpha<<16|alpha<<8|alpha))
+		}
+
+		if mask != nil {
+			defer mask.Free()
+			img.Draw(self.R.Add(orig), dstImg, mask, self.R.Min)
+		} else {
+			img.Draw(self.R.Add(orig), dstImg, nil, self.R.Min)
+		}
+	}
+
+	if clipped {
+		img.ReplClipr(false, oldClip)
+	}
+
 	el.orig = orig
+}
+
+func parseShadow(dui *duit.DUI, s string) (dx, dy, blur, spread int, color *draw.Image, ok bool) {
+	fields := strings.Fields(s)
+	if len(fields) < 3 {
+		return
+	}
+	// Simplified parsing: dx dy [blur] [spread] color
+	// Example: 10px 10px #888
+	var err error
+	var f float64
+	f, _, err = style.ParseLength(nil, fields[0])
+	if err != nil {
+		return
+	}
+	dx = dui.Scale(int(f))
+	f, _, err = style.ParseLength(nil, fields[1])
+	if err != nil {
+		return
+	}
+	dy = dui.Scale(int(f))
+
+	// Blur and Spread
+	colorIdx := 2
+	if len(fields) > 3 {
+		f, _, err = style.ParseLength(nil, fields[2])
+		if err == nil {
+			blur = dui.Scale(int(f))
+			colorIdx++
+		}
+		if len(fields) > 4 {
+			f, _, err = style.ParseLength(nil, fields[3])
+			if err == nil {
+				spread = dui.Scale(int(f))
+				colorIdx++
+			}
+		}
+	}
+
+	// Find color (last field or current colorIdx)
+	cStr := fields[len(fields)-1]
+	c, ok := style.ColorHex(nil, cStr)
+	if !ok && colorIdx < len(fields) {
+		cStr = fields[colorIdx]
+		c, ok = style.ColorHex(nil, cStr)
+	}
+	if !ok {
+		return
+	}
+	color = dui.Display.AllocImageMix(draw.Color(c), draw.White)
+	ok = true
+	return
 }
 
 func (el *Element) Layout(dui *duit.DUI, self *duit.Kid, sizeAvail image.Point, force bool) {
@@ -478,7 +801,7 @@ func (el *Element) Layout(dui *duit.DUI, self *duit.Kid, sizeAvail image.Point, 
 		//duit.KidsLayout(dui, self, box.Kids, true)
 
 		el.UI.Layout(dui, self, sizeAvail, force)
-		self.R = image.Rect(0, 0, dui.Scale(box.Width), dui.Scale(box.Height))
+		self.R = image.Rectangle{Min: image.Point{X: 0, Y: 0}, Max: image.Point{X: dui.Scale(box.Width), Y: dui.Scale(box.Height)}}
 	} else {
 		el.UI.Layout(dui, self, sizeAvail, force)
 	}
@@ -495,6 +818,12 @@ func (el *Element) Mark(self *duit.Kid, o duit.UI, forLayout bool) (marked bool)
 	return
 }
 
+type SubmitButton struct {
+	*duit.Button
+	b *Browser
+	n *nodes.Node
+}
+
 func NewSubmitButton(b *Browser, n *nodes.Node) *Element {
 	var t string
 
@@ -506,34 +835,35 @@ func NewSubmitButton(b *Browser, n *nodes.Node) *Element {
 		t = "Submit"
 	}
 
-	// TODO: would be better to deal with *nodes.Node but keeping the correct
-	// references in the closure is tricky. Probably better to write a separate
-	// type Button to avoid this problem completely.
-	click := func() (r duit.Event) {
-		f := n.Ancestor("form")
+	sb := &SubmitButton{
+		Button: &duit.Button{
+			Text: t,
+			Font: n.Font(),
+		},
+		b: b,
+		n: n,
+	}
+	sb.Click = sb.click
 
-		if f == nil {
-			return
-		}
+	return NewElement(b, sb, n)
+}
 
-		if !b.loading {
-			b.loading = true
-			go b.submit(f.DomSubtree, n.DomSubtree)
-		}
-
-		return duit.Event{
-			Consumed:   true,
-			NeedLayout: true,
-			NeedDraw:   true,
-		}
+func (sb *SubmitButton) click() (r duit.Event) {
+	f := sb.n.Ancestor("form")
+	if f == nil {
+		return
 	}
 
-	btn := &duit.Button{
-		Text:  t,
-		Font:  n.Font(),
-		Click: click,
+	if !sb.b.loading {
+		sb.b.loading = true
+		go sb.b.submit(f, sb.n)
 	}
-	return NewElement(b, btn, n)
+
+	return duit.Event{
+		Consumed:   true,
+		NeedLayout: true,
+		NeedDraw:   true,
+	}
 }
 
 func NewInputField(b *Browser, n *nodes.Node) *Element {
@@ -559,7 +889,7 @@ func NewInputField(b *Browser, n *nodes.Node) *Element {
 				}
 				if !b.loading {
 					b.loading = true
-					go b.submit(f.DomSubtree, nil)
+					go b.submit(f, nil)
 				}
 				return duit.Event{
 					Consumed:   true,
@@ -687,6 +1017,21 @@ func (el *Element) Mouse(dui *duit.DUI, self *duit.Kid, m draw.Mouse, origM draw
 	maxY := self.R.Dy()
 	border := 1 > x || x > (maxX-1) || 1 > y || y > (maxY-1)
 
+	oldHovered := el.Hovered
+	el.Hovered = !border
+	if el.Hovered != oldHovered {
+		if el.n != nil {
+			el.n.Hovered = el.Hovered
+		}
+		self.Draw = duit.Dirty
+	}
+
+	if !border && el.IsLink {
+		dui.Display.SwitchCursor(&draw.Cursor{
+			Black: cursor,
+		})
+	}
+
 	if l, ok := el.UI.(*Label); ok && l != nil {
 		fromLabel = l.Label
 	}
@@ -701,17 +1046,7 @@ func (el *Element) Mouse(dui *duit.DUI, self *duit.Kid, m draw.Mouse, origM draw
 			Consumed: true,
 		}
 	}
-	/*if !border && el.IsLink {
-		dui.Display.SwitchCursor(&draw.Cursor{
-			Black: cursor,
-		})
-		if m.Buttons == 0 {
-			//r.Consumed = true
-			return r
-		}
-	} else {
-		dui.Display.SwitchCursor(nil)
-	}*/
+
 	if border {
 		el.m = draw.Mouse{}
 	} else {
@@ -958,6 +1293,13 @@ func arrangeAbsolute(b *Browser, n *nodes.Node, elements ...*Element) (ael *Elem
 		return nil, false
 	}
 
+	// Sort by z-index
+	sort.SliceStable(absolutes, func(i, j int) bool {
+		zi, _ := absolutes[i].n.Style().ZIndex()
+		zj, _ := absolutes[j].n.Style().ZIndex()
+		return zi < zj
+	})
+
 	bg, err := dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, 0x00000000)
 	if err != nil {
 		log.Fatalf("%v", err)
@@ -1080,172 +1422,15 @@ func verticalSeq(es []*Element) duit.UI {
 	}
 
 	return &duitx.Grid{
-		Columns:  1,
-		Rows:     len(uis),
-		ColSpans: colSpans,
-		RowSpans: rowSpans,
-		Padding:  duit.NSpace(1, duit.SpaceXY(0, 3)),
-		Halign:   []duit.Halign{duit.HalignLeft},
-		Valign:   []duit.Valign{duit.ValignTop},
-		Kids:     duit.NewKids(uis...),
+		Columns: 1,
+		Rows:    len(uis),
+		ColSpan: colSpans,
+		RowSpan: rowSpans,
+		Padding: duit.NSpace(1, duit.SpaceXY(0, 3)),
+		Halign:  []duit.Halign{duit.HalignLeft},
+		Valign:  []duit.Valign{duit.ValignTop},
+		Kids:    duit.NewKids(uis...),
 	}
-}
-
-type Table struct {
-	rows []*TableRow
-}
-
-func NewTable(n *nodes.Node) (t *Table) {
-	t = &Table{
-		rows: make([]*TableRow, 0, 10),
-	}
-
-	if n.Text != "" || n.DomSubtree.Data != "table" {
-		log.Printf("invalid table root")
-		return nil
-	}
-
-	trContainers := make([]*nodes.Node, 0, 2)
-	for _, c := range n.Children {
-		if c.DomSubtree.Data == "tbody" || c.DomSubtree.Data == "thead" {
-			trContainers = append(trContainers, c)
-		}
-	}
-	if len(trContainers) == 0 {
-		trContainers = []*nodes.Node{n}
-	}
-
-	for _, tc := range trContainers {
-		for _, c := range tc.Children {
-			if txt := c.Text; txt != "" && strings.TrimSpace(txt) == "" {
-				continue
-			}
-			if c.DomSubtree.Data == "tr" {
-				row := NewTableRow(c)
-				t.rows = append(t.rows, row)
-			} else {
-				log.Printf("unexpected row element '%v' (%v)", c.DomSubtree.Data, c.DomSubtree.Type)
-			}
-		}
-	}
-	return
-}
-
-func (t *Table) numColsMin() (min int) {
-	min = t.numColsMax()
-	for _, r := range t.rows {
-		if l := len(r.columns); l < min {
-			min = l
-		}
-	}
-	return
-}
-
-func (t *Table) numColsMax() (max int) {
-	for _, r := range t.rows {
-		if l := len(r.columns); l > max {
-			max = l
-		}
-	}
-	return
-}
-
-func (t *Table) Element(r int, b *Browser, n *nodes.Node) *Element {
-	numRows := len(t.rows)
-	numCols := t.numColsMax()
-	useOneGrid := t.numColsMin() == t.numColsMax()
-
-	if numCols == 0 {
-		return nil
-	}
-
-	if useOneGrid {
-		uis := make([]duit.UI, 0, numRows*numCols)
-
-		for _, row := range t.rows {
-			for _, td := range row.columns {
-				uis = append(uis, NodeToBox(r+1, b, td))
-			}
-		}
-
-		colSpans := make([]int, 0, len(uis))
-		rowSpans := make([]int, 0, len(uis))
-		halign := make([]duit.Halign, 0, len(uis))
-		valign := make([]duit.Valign, 0, len(uis))
-
-		for j := 0; j < numCols; j++ {
-			for i := 0; i < len(t.rows); i++ {
-				colSpans = append(colSpans, 1)
-				rowSpans = append(rowSpans, 1)
-			}
-			halign = append(halign, duit.HalignLeft)
-			valign = append(valign, duit.ValignTop)
-		}
-
-		return NewElement(
-			b,
-			&duitx.Grid{
-				Columns:  numCols,
-				Rows:     len(t.rows),
-				ColSpans: colSpans,
-				RowSpans: rowSpans,
-				Padding:  duit.NSpace(numCols, duit.SpaceXY(0, 3)),
-				Halign:   halign,
-				Valign:   valign,
-				Kids:     duit.NewKids(uis...),
-			},
-			n,
-		)
-	} else {
-		seqs := make([]*Element, 0, len(t.rows))
-
-		for _, row := range t.rows {
-			rowEls := make([]*Element, 0, len(row.columns))
-			for _, col := range row.columns {
-				ui := NodeToBox(r+1, b, col)
-				if ui != nil {
-					el := NewElement(b, ui, col)
-					rowEls = append(rowEls, el)
-				}
-			}
-
-			if len(rowEls) > 0 {
-				seq := horizontalSeq(b, nil, false, rowEls)
-				seqs = append(seqs, NewElement(b, seq, row.n))
-			}
-		}
-		return NewElement(b, verticalSeq(seqs), n)
-	}
-}
-
-type TableRow struct {
-	n       *nodes.Node
-	columns []*nodes.Node
-}
-
-func NewTableRow(n *nodes.Node) (tr *TableRow) {
-	tr = &TableRow{
-		n:       n,
-		columns: make([]*nodes.Node, 0, 5),
-	}
-
-	if n.Type() != html.ElementNode || n.Data() != "tr" {
-		log.Printf("invalid tr root")
-		return nil
-	}
-
-	for _, c := range n.Children {
-		if c.Type() == html.TextNode && strings.TrimSpace(c.Data()) == "" {
-			continue
-		}
-		if c.DomSubtree.Data == "td" || c.DomSubtree.Data == "th" {
-			tr.columns = append(tr.columns, c)
-		} else {
-			log.Printf("unexpected row element '%v' (%v)", c.Data(), c.Type())
-		}
-	}
-
-	return tr
 }
 
 func grep(n *html.Node, tag string) *html.Node {
@@ -1317,12 +1502,8 @@ func NodeToBox(r int, b *Browser, n *nodes.Node) (el *Element) {
 
 			if nodes.IsPureTextContent(*n) {
 				t := n.ContentString(false)
-
-				if ul := n.Ancestor("ul"); ul != nil {
-					if ul.Css("list-style") != "none" && n.Css("list-style-type") != "none" {
-						t = "• " + t
-					}
-				}
+				marker := getListMarker(n)
+				t = marker + t
 				innerContent = NewLabel(t, n)
 			} else {
 				return InnerNodesToBox(r+1, b, n)
@@ -1464,11 +1645,19 @@ func traverseTree(r int, ui duit.UI, f func(ui duit.UI)) {
 			traverseTree(r+1, kid.UI, f)
 		}
 	case *duit.Scroll:
+		if v.Kid.UI != nil {
+			traverseTree(r+1, v.Kid.UI, f)
+		}
+	case *SubmitButton:
+		traverseTree(r+1, v.Button, f)
 	case *CodeView:
 	case *FlexBox:
 		traverseTree(r+1, v.UI, f)
 	default:
-		panic(fmt.Sprintf("unknown: %+v", v))
+		if v == nil {
+			return
+		}
+		panic(fmt.Sprintf("unknown: %T %+v", v, v))
 	}
 }
 
@@ -1615,6 +1804,36 @@ func (b *Browser) LinkedUrl(addr string) (a *url.URL, err error) {
 
 func (b *Browser) Origin() *url.URL {
 	return b.History.URL()
+}
+
+func (b *Browser) Cookie() string {
+	if b.client.Jar == nil {
+		return ""
+	}
+	u := b.URL()
+	if u == nil {
+		return ""
+	}
+	cookies := b.client.Jar.Cookies(u)
+	var s []string
+	for _, c := range cookies {
+		s = append(s, c.Name+"="+c.Value)
+	}
+	return strings.Join(s, "; ")
+}
+
+func (b *Browser) SetCookie(s string) {
+	if b.client.Jar == nil {
+		return
+	}
+	u := b.URL()
+	if u == nil {
+		return
+	}
+	header := http.Header{"Set-Cookie": {s}}
+	resp := &http.Response{Header: header}
+	cookies := resp.Cookies()
+	b.client.Jar.SetCookies(u, cookies)
 }
 
 func (b *Browser) Back() (e duit.Event) {
@@ -1826,4 +2045,93 @@ func (b *Browser) PostForm(uri *url.URL, data url.Values) (buf []byte, contentTy
 	contentType, err = mycel.NewContentType(resp.Header.Get("Content-Type"), resp.Request.URL)
 	contentType.DetectEncoding(buf)
 	return
+}
+func createRoundedMask(dui *duit.DUI, r image.Rectangle, tl, tr, br, bl int, alpha int) *draw.Image {
+	mask, err := dui.Display.AllocImage(r, draw.GREY8, true, draw.Transparent)
+	if err != nil {
+		return nil
+	}
+
+	color := draw.Color(alpha<<24 | alpha<<16 | alpha<<8 | alpha)
+	white, _ := dui.Display.AllocImage(image.Rect(0, 0, 1, 1), draw.GREY8, true, color)
+	if white == nil {
+		mask.Free()
+		return nil
+	}
+	defer white.Free()
+
+	// scaling of radii is also handled in box.go, but we do it here for the mask too
+	scaleRadii(r.Dx(), r.Dy(), &tl, &tr, &br, &bl)
+
+	// Central horizontal strip
+	h := r.Min.Y + maximum(tl, tr)
+	h2 := r.Max.Y - maximum(bl, br)
+	if h < h2 {
+		mask.Draw(image.Rect(r.Min.X, h, r.Max.X, h2), white, nil, image.ZP)
+	}
+
+	// Top middle strip
+	if r.Min.X+tl < r.Max.X-tr {
+		mask.Draw(image.Rect(r.Min.X+tl, r.Min.Y, r.Max.X-tr, h), white, nil, image.ZP)
+	}
+
+	// Bottom middle strip
+	if r.Min.X+bl < r.Max.X-br {
+		mask.Draw(image.Rect(r.Min.X+bl, h2, r.Max.X-br, r.Max.Y), white, nil, image.ZP)
+	}
+
+	// Vertical side strips
+	if tl > 0 || bl > 0 {
+		leftWidth := maximum(tl, bl)
+		mask.Draw(image.Rect(r.Min.X, r.Min.Y+tl, r.Min.X+leftWidth, r.Max.Y-bl), white, nil, image.ZP)
+	}
+	if tr > 0 || br > 0 {
+		rightWidth := maximum(tr, br)
+		mask.Draw(image.Rect(r.Max.X-rightWidth, r.Min.Y+tr, r.Max.X, r.Max.Y-br), white, nil, image.ZP)
+	}
+
+	// Corners
+	if tl > 0 {
+		mask.FillArc(r.Min.Add(image.Pt(tl, tl)), tl, tl, white, image.ZP, 180, 90)
+	}
+	if tr > 0 {
+		mask.FillArc(image.Pt(r.Max.X-tr, r.Min.Y+tr), tr, tr, white, image.ZP, 270, 90)
+	}
+	if br > 0 {
+		mask.FillArc(r.Max.Sub(image.Pt(br, br)), br, br, white, image.ZP, 0, 90)
+	}
+	if bl > 0 {
+		mask.FillArc(image.Pt(r.Min.X+bl, r.Max.Y-bl), bl, bl, white, image.ZP, 90, 90)
+	}
+
+	return mask
+}
+
+func scaleRadii(w, h int, tl, tr, br, bl *int) {
+	f := 1.0
+	if *tl+*tr > w {
+		f = math.Min(f, float64(w)/float64(*tl+*tr))
+	}
+	if *bl+*br > w {
+		f = math.Min(f, float64(w)/float64(*bl+*br))
+	}
+	if *tl+*bl > h {
+		f = math.Min(f, float64(h)/float64(*tl+*bl))
+	}
+	if *tr+*br > h {
+		f = math.Min(f, float64(h)/float64(*tr+*br))
+	}
+	if f < 1.0 {
+		*tl = int(float64(*tl) * f)
+		*tr = int(float64(*tr) * f)
+		*br = int(float64(*br) * f)
+		*bl = int(float64(*bl) * f)
+	}
+}
+
+func maximum(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
 }

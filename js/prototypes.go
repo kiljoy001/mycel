@@ -16,6 +16,12 @@ func (js *JS) initPrototypes() {
 		}
 		js.protos[name] = proto
 
+		// Set Symbol.toStringTag so toString returns [object ClassName]
+		symToStringTag := vm.Get("Symbol").ToObject(vm).Get("toStringTag")
+		if sym, ok := symToStringTag.(*goja.Symbol); ok {
+			proto.SetSymbol(sym, vm.ToValue(name))
+		}
+
 		helperName := "_create_" + name
 		vm.Set(helperName, func(call goja.FunctionCall) goja.Value {
 			instance := vm.NewObject()
@@ -33,13 +39,39 @@ func (js *JS) initPrototypes() {
 
 	js.initEventTargetPrototype(createProto)
 	js.initNodePrototype(createProto)
+	js.initAttrPrototype(createProto)
 	js.initElementPrototype(createProto)
 	js.initHTMLElementPrototype(createProto)
 	js.initDocumentPrototype(createProto)
+	js.initDocumentFragmentPrototype(createProto)
 	js.initCharacterDataPrototype(createProto)
+	js.initDocumentTypePrototype(createProto)
+	js.initProcessingInstructionPrototype(createProto)
+	js.initCDATASectionPrototype(createProto)
 	js.initCollectionsPrototypes(createProto)
 	js.initEventPrototypes(createProto)
 	js.initXPathResultPrototype(createProto)
 	js.initStylePrototypes(createProto)
+	js.initURLPrototypes(createProto)
 	js.initMiscPrototypes(createProto)
+	js.initXMLHttpRequestPrototype(createProto)
+	js.initSelectionPrototype(createProto)
+	js.initRangePrototype(createProto)
+	js.initGeometryPrototypes(createProto)
+	js.initTraversalPrototypes(createProto)
+	js.initStoragePrototype(createProto)
+	js.initAbortPrototype(createProto)
+}
+
+func (js *JS) DefineReadOnlyProperty(obj *goja.Object, name string, getter func(goja.FunctionCall) goja.Value) {
+	vm := js.Runtime
+	obj.DefineAccessorProperty(name, vm.ToValue(getter), nil, goja.FLAG_TRUE, goja.FLAG_FALSE)
+}
+
+func (js *JS) DefineConstant(obj *goja.Object, name string, val goja.Value) {
+	obj.DefineDataProperty(name, val, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
+}
+
+func (js *JS) DefineMethod(obj *goja.Object, name string, method func(goja.FunctionCall) goja.Value) {
+	obj.Set(name, method)
 }

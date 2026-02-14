@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"image"
+	"os"
 	"strings"
 
 	log "github.com/psilva261/mycel/logger"
@@ -11,17 +12,42 @@ import (
 	"golang.org/x/net/html"
 )
 
+type MutationListener interface {
+	OnMutation(parent, child *Node, offset int, removal bool)
+}
+
+func (n *Node) Style() style.Map {
+	return n.Map.Styled(n.Hovered)
+}
+
+func (n *Node) Css(propName string) string {
+	return n.Style().Css(propName)
+}
+
+func (n *Node) CssPx(propName string) (int, error) {
+	s := n.Style()
+	return (&s).CssPx(propName)
+}
+
 type Node struct {
 	DomSubtree *html.Node `json:"-"`
 	Text       string
 	IsCDATA    bool
 	Wrappable  bool
 	style.Map
+	Hovered bool
 	Rectangular
-	PublicID string
-	SystemID string
-	Children []*Node
-	parent   *Node `json:"-"`
+	PublicID    string
+	SystemID    string
+	Children    []*Node
+	parent      *Node            `json:"-"`
+	Owner       *Node            `json:"-"`
+	Listener    MutationListener `json:"-"`
+	IsSecondary bool
+}
+
+func (n *Node) SetParent(p *Node) {
+	n.parent = p
 }
 
 type Rectangular interface {
@@ -68,9 +94,6 @@ func NewNodeTree(doc *html.Node, ps style.Map, nodeMap map[*html.Node]style.Map,
 	}
 	i := 0
 	for c := doc.FirstChild; c != nil; c = c.NextSibling {
-		if c.Type == html.CommentNode || (c.Type == html.TextNode && strings.TrimSpace(c.Data) == "") {
-			continue
-		}
 		cnt := NewNodeTree(c, ncs, nodeMap, n)
 		n.Children = append(n.Children, cnt)
 		i++
@@ -125,7 +148,100 @@ func (n *Node) ParentNode() *Node {
 	return n.parent
 }
 
+func (n *Node) Contains(other *Node) bool {
+	if other == nil {
+		return false
+	}
+	for curr := other; curr != nil; curr = curr.parent {
+		if curr == n {
+			return true
+		}
+	}
+	return false
+}
+
+const (
+	DOCUMENT_POSITION_DISCONNECTED            = 0x01
+	DOCUMENT_POSITION_PRECEDING               = 0x02
+	DOCUMENT_POSITION_FOLLOWING               = 0x04
+	DOCUMENT_POSITION_CONTAINS                = 0x08
+	DOCUMENT_POSITION_CONTAINED_BY            = 0x10
+	DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC = 0x20
+)
+
+func (n *Node) CompareDocumentPosition(other *Node) uint16 {
+	if n == other {
+		return 0
+	}
+	if n == nil || other == nil {
+		return DOCUMENT_POSITION_DISCONNECTED
+	}
+
+	nPath := n.nodePath()
+	oPath := other.nodePath()
+
+	if nPath[0] != oPath[0] {
+		res := uint16(DOCUMENT_POSITION_DISCONNECTED | DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC)
+		if nPath[0].DomSubtree == nil || oPath[0].DomSubtree == nil {
+			res |= DOCUMENT_POSITION_FOLLOWING
+		} else if fmt.Sprintf("%p", nPath[0]) < fmt.Sprintf("%p", oPath[0]) {
+			res |= DOCUMENT_POSITION_FOLLOWING
+		} else {
+			res |= DOCUMENT_POSITION_PRECEDING
+		}
+		return res
+	}
+
+	// Find common ancestor
+	minLen := len(nPath)
+	if len(oPath) < minLen {
+		minLen = len(oPath)
+	}
+
+	i := 0
+	for ; i < minLen; i++ {
+		if nPath[i] != oPath[i] {
+			break
+		}
+	}
+
+	if i == len(nPath) {
+		return DOCUMENT_POSITION_CONTAINED_BY | DOCUMENT_POSITION_FOLLOWING
+	}
+	if i == len(oPath) {
+		return DOCUMENT_POSITION_CONTAINS | DOCUMENT_POSITION_PRECEDING
+	}
+
+	// Both are descendants of common ancestor nPath[i-1]
+	// Compare index in Children of common ancestor
+	parent := nPath[i-1]
+	nDesc := nPath[i]
+	oDesc := oPath[i]
+
+	for _, child := range parent.Children {
+		if child == nDesc {
+			return DOCUMENT_POSITION_FOLLOWING
+		}
+		if child == oDesc {
+			return DOCUMENT_POSITION_PRECEDING
+		}
+	}
+
+	return DOCUMENT_POSITION_DISCONNECTED
+}
+
+func (n *Node) nodePath() []*Node {
+	var path []*Node
+	for curr := n; curr != nil; curr = curr.parent {
+		path = append([]*Node{curr}, path...)
+	}
+	return path
+}
+
 func (n *Node) OwnerDocument() *Node {
+	if n.Owner != nil {
+		return n.Owner
+	}
 	curr := n
 	for curr.parent != nil {
 		curr = curr.parent
@@ -136,8 +252,11 @@ func (n *Node) OwnerDocument() *Node {
 	return nil
 }
 
-func (n *Node) Style() style.Map {
-	return n.Map
+func (n *Node) SetOwner(doc *Node) {
+	n.Owner = doc
+	for _, c := range n.Children {
+		c.SetOwner(doc)
+	}
 }
 
 func (n *Node) Rect() image.Rectangle {
@@ -198,9 +317,18 @@ func (n *Node) Attr(k string) string {
 	return ""
 }
 
+func splitQName(qname string) (prefix, localName string) {
+	if i := strings.Index(qname, ":"); i != -1 {
+		return qname[:i], qname[i+1:]
+	}
+	return "", qname
+}
+
 func (n *Node) SetAttrNS(ns, k, v string) {
+	_, ln := splitQName(k)
 	for i, a := range n.DomSubtree.Attr {
-		if a.Namespace == ns && a.Key == k {
+		_, aln := splitQName(a.Key)
+		if a.Namespace == ns && aln == ln {
 			n.DomSubtree.Attr[i].Val = v
 			return
 		}
@@ -210,6 +338,37 @@ func (n *Node) SetAttrNS(ns, k, v string) {
 		Key:       k,
 		Val:       v,
 	})
+}
+
+func (n *Node) AttributeNS(ns, localName string) (string, bool) {
+	if n.DomSubtree == nil {
+		return "", false
+	}
+	for _, a := range n.DomSubtree.Attr {
+		_, aln := splitQName(a.Key)
+		if a.Namespace == ns && aln == localName {
+			return a.Val, true
+		}
+	}
+	return "", false
+}
+
+func (n *Node) RemoveAttributeNS(ns, localName string) {
+	if n.DomSubtree == nil {
+		return
+	}
+	for i, a := range n.DomSubtree.Attr {
+		_, aln := splitQName(a.Key)
+		if a.Namespace == ns && aln == localName {
+			n.DomSubtree.Attr = append(n.DomSubtree.Attr[:i], n.DomSubtree.Attr[i+1:]...)
+			return
+		}
+	}
+}
+
+func (n *Node) HasAttributeNS(ns, k string) bool {
+	_, ok := n.AttributeNS(ns, k)
+	return ok
 }
 
 func (n *Node) SetAttr(k, v string) {
@@ -240,6 +399,16 @@ func (n *Node) HasAttr(k string) bool {
 
 func (n *Node) HasAttribute(k string) bool {
 	return n.HasAttr(k)
+}
+
+func (n *Node) HasClass(c string) bool {
+	classes := strings.Fields(n.Attr("class"))
+	for _, cls := range classes {
+		if cls == c {
+			return true
+		}
+	}
+	return false
 }
 
 // https://developer.mozilla.org/en-US/docs/Web/CSS/Containing_block#identifying_the_containing_block
@@ -455,14 +624,36 @@ func (n *Node) SetText(t string) {
 }
 
 func (n *Node) AppendChild(c *Node) {
+	if c.Type() == html.NodeType(11) { // DocumentFragment
+		cs := make([]*Node, len(c.Children))
+		copy(cs, c.Children)
+		for _, child := range cs {
+			n.AppendChild(child)
+		}
+		c.Children = nil
+		c.DomSubtree.FirstChild = nil
+		c.DomSubtree.LastChild = nil
+		return
+	}
 	if c.parent != nil {
 		c.parent.RemoveChild(c)
 	} else if c.DomSubtree.Parent != nil {
 		c.DomSubtree.Parent.RemoveChild(c.DomSubtree)
 	}
-	n.DomSubtree.AppendChild(c.DomSubtree)
+
+	// Adoption
+	doc := n.OwnerDocument()
+	if c.OwnerDocument() != doc {
+		c.SetOwner(doc)
+	}
+
 	n.Children = append(n.Children, c)
+	n.DomSubtree.AppendChild(c.DomSubtree)
 	c.parent = n
+	if doc := n.OwnerDocument(); doc != nil && doc.Listener != nil {
+		doc.Listener.OnMutation(n, c, len(n.Children)-1, false)
+	}
+	fmt.Fprintf(os.Stderr, "AppendChild: parent=%p(%s) child=%p(%s) count=%d\n", n, n.Data(), c, c.Data(), len(n.Children))
 }
 
 func (n *Node) RemoveChild(c *Node) {
@@ -470,10 +661,17 @@ func (n *Node) RemoveChild(c *Node) {
 		return
 	}
 	n.DomSubtree.RemoveChild(c.DomSubtree)
+	idx := -1
 	for i, cc := range n.Children {
 		if cc == c {
+			idx = i
 			n.Children = append(n.Children[:i], n.Children[i+1:]...)
 			break
+		}
+	}
+	if idx != -1 {
+		if doc := n.OwnerDocument(); doc != nil && doc.Listener != nil {
+			doc.Listener.OnMutation(n, c, idx, true)
 		}
 	}
 	c.parent = nil
@@ -551,9 +749,27 @@ func (n *Node) PrintTree() {
 }
 
 func (n *Node) InsertBefore(new, ref *Node) {
+	if new.Type() == html.NodeType(11) { // DocumentFragment
+		cs := make([]*Node, len(new.Children))
+		copy(cs, new.Children)
+		for _, child := range cs {
+			n.InsertBefore(child, ref)
+		}
+		new.Children = nil
+		new.DomSubtree.FirstChild = nil
+		new.DomSubtree.LastChild = nil
+		return
+	}
 	if new.parent != nil {
 		new.parent.RemoveChild(new)
 	}
+
+	// Adoption
+	doc := n.OwnerDocument()
+	if new.OwnerDocument() != doc {
+		new.SetOwner(doc)
+	}
+
 	idx := -1
 	for i, c := range n.Children {
 		if c == ref {
@@ -568,6 +784,10 @@ func (n *Node) InsertBefore(new, ref *Node) {
 	n.DomSubtree.InsertBefore(new.DomSubtree, ref.DomSubtree)
 	n.Children = append(n.Children[:idx], append([]*Node{new}, n.Children[idx:]...)...)
 	new.parent = n
+	if doc := n.OwnerDocument(); doc != nil && doc.Listener != nil {
+		doc.Listener.OnMutation(n, new, idx, false)
+	}
+	fmt.Fprintf(os.Stderr, "InsertBefore: parent=%p(%s) new=%p(%s) ref=%p(%s) count=%d\n", n, n.Data(), new, new.Data(), ref, ref.Data(), len(n.Children))
 }
 
 func (n *Node) Clone(deep bool) *Node {
