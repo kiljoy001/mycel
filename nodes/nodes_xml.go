@@ -3,6 +3,7 @@ package nodes
 import (
 	"encoding/xml"
 	"fmt"
+	"io"
 	"strings"
 	"unicode"
 
@@ -71,6 +72,14 @@ func FromXML(xml *xmlquery.Node) (*Node, error) {
 			}
 			if strings.HasPrefix(attr.Name.Local, ":") {
 				return nil, fmt.Errorf("XML syntax error: invalid attribute name %s", attr.Name.Local)
+			}
+			if attr.Name.Space == "" {
+				if idx := strings.Index(attr.Name.Local, ":"); idx > 0 {
+					prefix := attr.Name.Local[:idx]
+					if prefix != "xml" && prefix != "xmlns" {
+						return nil, fmt.Errorf("XML syntax error: undeclared prefix %s", prefix)
+					}
+				}
 			}
 
 			key := attr.Name.Local
@@ -239,6 +248,89 @@ func extractEntities(s string) map[string]string {
 	return res
 }
 
+func parseDoctypeDirective(dir string) *Node {
+	data := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(dir), "DOCTYPE"))
+	if data == "" {
+		return nil
+	}
+
+	name := ""
+	for i, r := range data {
+		if unicode.IsSpace(r) || r == '[' || r == '>' {
+			name = data[:i]
+			break
+		}
+	}
+	if name == "" {
+		name = data
+	}
+
+	dt := &Node{
+		DomSubtree: &html.Node{
+			Type: html.DoctypeNode,
+			Data: name,
+		},
+		Wrappable: true,
+	}
+
+	if strings.Contains(data, "PUBLIC") {
+		parts := strings.SplitN(data, "PUBLIC", 2)
+		if len(parts) == 2 {
+			afterPublic := strings.TrimSpace(parts[1])
+			var ids []string
+			var current strings.Builder
+			inQuote := false
+			var quoteChar rune
+			for _, r := range afterPublic {
+				if r == '"' || r == '\'' {
+					if !inQuote {
+						inQuote = true
+						quoteChar = r
+					} else if r == quoteChar {
+						inQuote = false
+						ids = append(ids, current.String())
+						current.Reset()
+					}
+				} else if inQuote {
+					current.WriteRune(r)
+				}
+				if !inQuote && r == '[' {
+					break
+				}
+			}
+			if len(ids) >= 1 {
+				dt.PublicID = ids[0]
+			}
+			if len(ids) >= 2 {
+				dt.SystemID = ids[1]
+			}
+		}
+	} else if strings.Contains(data, "SYSTEM") {
+		parts := strings.SplitN(data, "SYSTEM", 2)
+		if len(parts) == 2 {
+			afterSystem := strings.TrimSpace(parts[1])
+			inQuote := false
+			var quoteChar rune
+			var current strings.Builder
+			for _, r := range afterSystem {
+				if r == '"' || r == '\'' {
+					if !inQuote {
+						inQuote = true
+						quoteChar = r
+					} else if r == quoteChar {
+						dt.SystemID = current.String()
+						break
+					}
+				} else if inQuote {
+					current.WriteRune(r)
+				}
+			}
+		}
+	}
+
+	return dt
+}
+
 func createParserError(msg string) *Node {
 	doc := &Node{DomSubtree: &html.Node{Type: html.DocumentNode}, Wrappable: true}
 	// http://www.mozilla.org/newlayout/xml/parsererror.xml
@@ -262,15 +354,22 @@ func createParserError(msg string) *Node {
 // ParseXML parses an XML string and returns a Mycel Node tree.
 func ParseXML(s string) (*Node, error) {
 	entities := extractEntities(s)
+	var doctype *Node
 
 	// Manual DOCTYPE validation because encoding/xml and xmlquery are too lenient.
 	// WPT expects failure if PUBLIC is present but System ID is missing.
 	d := xml.NewDecoder(strings.NewReader(s))
 	d.Entity = entities
+	nsStack := []map[string]string{{
+		"xml": "http://www.w3.org/XML/1998/namespace",
+	}}
 	for {
 		t, err := d.Token()
 		if err != nil {
-			break
+			if err == io.EOF {
+				break
+			}
+			return createParserError(err.Error()), nil
 		}
 		if t == nil {
 			break
@@ -278,6 +377,7 @@ func ParseXML(s string) (*Node, error) {
 		if dir, ok := t.(xml.Directive); ok {
 			str := string(dir)
 			if strings.HasPrefix(str, "DOCTYPE") {
+				doctype = parseDoctypeDirective(str)
 				data := strings.TrimSpace(strings.TrimPrefix(str, "DOCTYPE"))
 				if strings.Contains(data, "PUBLIC") {
 					parts := strings.SplitN(data, "PUBLIC", 2)
@@ -304,9 +404,40 @@ func ParseXML(s string) (*Node, error) {
 				}
 			}
 		}
-		if _, ok := t.(xml.StartElement); ok {
-			// Stop at first element
-			break
+		if se, ok := t.(xml.StartElement); ok {
+			curr := make(map[string]string, len(nsStack[len(nsStack)-1]))
+			for k, v := range nsStack[len(nsStack)-1] {
+				curr[k] = v
+			}
+			for _, attr := range se.Attr {
+				if attr.Name.Space == "xmlns" {
+					curr[attr.Name.Local] = attr.Value
+				} else if attr.Name.Space == "" && attr.Name.Local == "xmlns" {
+					curr[""] = attr.Value
+				}
+			}
+			for _, attr := range se.Attr {
+				if attr.Name.Space == "" || attr.Name.Space == "xml" || attr.Name.Space == "xmlns" {
+					continue
+				}
+				found := false
+				for _, uri := range curr {
+					if uri == attr.Name.Space {
+						found = true
+						break
+					}
+				}
+				if !found {
+					return createParserError(fmt.Sprintf("XML syntax error: undeclared prefix %s", attr.Name.Space)), nil
+				}
+			}
+			nsStack = append(nsStack, curr)
+			continue
+		}
+		if _, ok := t.(xml.EndElement); ok {
+			if len(nsStack) > 1 {
+				nsStack = nsStack[:len(nsStack)-1]
+			}
 		}
 	}
 
@@ -320,7 +451,18 @@ func ParseXML(s string) (*Node, error) {
 	if err != nil {
 		return createParserError(err.Error()), nil
 	}
-	return FromXML(doc)
+	n, err := FromXML(doc)
+	if err != nil {
+		return nil, err
+	}
+	if n != nil && doctype != nil && n.Type() == html.DocumentNode {
+		if first := n.FirstChild(); first != nil {
+			n.InsertBefore(doctype, first)
+		} else {
+			n.AppendChild(doctype)
+		}
+	}
+	return n, nil
 }
 
 // ToXML converts a Mycel Node tree back to an xmlquery.Node tree.

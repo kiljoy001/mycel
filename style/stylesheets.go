@@ -1,15 +1,14 @@
 package style
 
 import (
-	"bytes"
 	"fmt"
 	"image"
 	"math"
-	"os/exec"
 	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"9fans.net/go/draw"
 	"github.com/andybalholm/cascadia"
@@ -61,9 +60,45 @@ address, article, aside, blockquote, details, dialog, dd, div, dl, dt, fieldset,
   display: block;
 }
 
+h1 { font-size: 2em; margin: 0.67em 0; font-weight: bold; }
+h2 { font-size: 1.5em; margin: 0.75em 0; font-weight: bold; }
+h3 { font-size: 1.17em; margin: 0.83em 0; font-weight: bold; }
+h4 { font-size: 1em; margin: 1.12em 0; font-weight: bold; }
+h5 { font-size: 0.83em; margin: 1.5em 0; font-weight: bold; }
+h6 { font-size: 0.75em; margin: 1.67em 0; font-weight: bold; }
+
+p, blockquote, ul, ol, dl, table, fieldset, figure {
+  margin: 1em 0;
+}
+
+ul, ol, dd {
+  margin-left: 40px;
+}
+
+ul { list-style-type: disc; }
+ol { list-style-type: decimal; }
+
+blockquote {
+  margin-left: 40px;
+  margin-right: 40px;
+}
+
 *[href] {
-  color: blue;
-  margin-right: 2px;
+  color: #0000EE;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+b, strong, th {
+  font-weight: bold;
+}
+
+td, th {
+  display: table-cell;
+}
+
+i, em, cite, dfn {
+  font-style: italic;
 }
 `
 
@@ -83,31 +118,583 @@ func MergeNodeMaps(m, addOn map[*html.Node]Map) {
 }
 
 func FetchNodeMap(doc *html.Node, cssText string) (m map[*html.Node]Map, err error) {
-	mr, rv, err := FetchNodeRules(doc, cssText)
+	mr, _, err := FetchNodeRules(doc, cssText)
 	if err != nil {
 		return nil, fmt.Errorf("fetch rules: %w", err)
 	}
 	m = make(map[*html.Node]Map)
 	for n, rs := range mr {
 		ds := make(map[string]Declaration)
+		hds := make(map[string]Declaration)
+		bds := make(map[string]Declaration)
+		ads := make(map[string]Declaration)
 		for _, r := range rs {
 			for _, d := range r.Declarations {
-				if exist, ok := ds[d.Prop]; ok && smaller(d, exist) {
-					continue
-				}
-				if strings.HasPrefix(d.Val, "var(") {
-					v := strings.TrimPrefix(d.Val, "var(")
-					v = strings.TrimSuffix(v, ")")
-					if vv, ok := rv[v]; ok {
-						d.Val = vv
+				for _, ed := range ExpandShorthand(d) {
+					targetDs := ds
+					if r.IsHover {
+						targetDs = hds
+					} else if r.PseudoElement == "before" {
+						targetDs = bds
+					} else if r.PseudoElement == "after" {
+						targetDs = ads
 					}
+
+					if exist, ok := targetDs[ed.Prop]; ok && smaller(ed, exist) {
+						continue
+					}
+					targetDs[ed.Prop] = ed
 				}
-				ds[d.Prop] = d
 			}
 		}
-		m[n] = Map{Declarations: ds}
+		m[n] = Map{
+			Declarations:       ds,
+			HoverDeclarations:  hds,
+			BeforeDeclarations: bds,
+			AfterDeclarations:  ads,
+		}
 	}
 	return
+}
+func ExpandShorthand(d Declaration) []Declaration {
+	switch d.Prop {
+	case "font":
+		return expandFontShorthand(d)
+	case "border":
+		return expandBorderShorthand(d)
+	case "border-radius":
+		return expandBorderRadiusShorthand(d)
+	case "margin":
+		return expandMarginShorthand(d)
+	case "padding":
+		return expandPaddingShorthand(d)
+	case "background":
+		return expandBackgroundShorthand(d)
+	case "flex":
+		return expandFlexShorthand(d)
+	case "list-style":
+		return expandListStyleShorthand(d)
+	case "gap":
+		return expandGapShorthand(d)
+	case "outline":
+		return expandOutlineShorthand(d)
+	case "grid":
+		return expandGridShorthand(d)
+	case "grid-template":
+		return expandGridTemplateShorthand(d)
+	case "grid-gap":
+		return expandGapShorthand(d) // grid-gap is same as gap
+	case "place-items":
+		return expandPlaceItemsShorthand(d)
+	default:
+		return []Declaration{d}
+	}
+}
+
+func isWeight(p string) bool {
+	switch p {
+	case "bold", "bolder", "lighter", "normal":
+		return true
+	}
+	if len(p) > 0 && p[0] >= '1' && p[0] <= '9' {
+		if n, err := strconv.Atoi(p); err == nil {
+			return n >= 100 && n <= 900 && n%100 == 0
+		}
+	}
+	return false
+}
+
+func expandFontShorthand(d Declaration) (decls []Declaration) {
+	parts := strings.Fields(d.Val)
+	if len(parts) == 0 {
+		return nil
+	}
+
+	style, weight, variant, size, lineHeight, family := "", "", "", "", "", ""
+	i := 0
+	for ; i < len(parts); i++ {
+		p := parts[i]
+		if p == "italic" || p == "oblique" {
+			style = p
+		} else if isWeight(p) {
+			weight = p
+		} else if p == "small-caps" {
+			variant = p
+		} else {
+			size = p
+			if slash := strings.Index(size, "/"); slash != -1 {
+				lineHeight = size[slash+1:]
+				size = size[:slash]
+			}
+			i++
+			break
+		}
+	}
+
+	if i < len(parts) {
+		family = strings.Join(parts[i:], " ")
+	}
+
+	add := func(prop, val string) {
+		if val != "" {
+			decls = append(decls, Declaration{
+				Prop:        prop,
+				Val:         val,
+				Important:   d.Important,
+				Specificity: d.Specificity,
+			})
+		}
+	}
+
+	add("font-style", style)
+	add("font-weight", weight)
+	add("font-variant", variant)
+	add("font-size", size)
+	add("line-height", lineHeight)
+	add("font-family", family)
+	return
+}
+
+func expandBorderShorthand(d Declaration) (decls []Declaration) {
+	parts := strings.Fields(d.Val)
+	width, style, color := "", "", ""
+
+	for _, p := range parts {
+		if isBorderStyle(p) {
+			style = p
+		} else if _, ok := ColorHex(nil, p); ok {
+			color = p
+		} else {
+			width = p
+		}
+	}
+
+	add := func(prop, val string) {
+		if val != "" {
+			decls = append(decls, Declaration{
+				Prop:        prop,
+				Val:         val,
+				Important:   d.Important,
+				Specificity: d.Specificity,
+			})
+		}
+	}
+
+	// border shorthand sets all 4 sides
+	for _, side := range []string{"top", "right", "bottom", "left"} {
+		add("border-"+side+"-width", width)
+		add("border-"+side+"-style", style)
+		add("border-"+side+"-color", color)
+	}
+	return
+}
+
+func expandOutlineShorthand(d Declaration) (decls []Declaration) {
+	parts := strings.Fields(d.Val)
+	width, style, color := "", "", ""
+
+	for _, p := range parts {
+		if isBorderStyle(p) {
+			style = p
+		} else if _, ok := ColorHex(nil, p); ok {
+			color = p
+		} else {
+			width = p
+		}
+	}
+
+	add := func(prop, val string) {
+		if val != "" {
+			decls = append(decls, Declaration{
+				Prop:        prop,
+				Val:         val,
+				Important:   d.Important,
+				Specificity: d.Specificity,
+			})
+		}
+	}
+
+	add("outline-width", width)
+	add("outline-style", style)
+	add("outline-color", color)
+	return decls
+}
+
+func expandMarginShorthand(d Declaration) []Declaration {
+	return expandBoxShorthand("margin", d)
+}
+
+func expandPaddingShorthand(d Declaration) []Declaration {
+	return expandBoxShorthand("padding", d)
+}
+
+func expandBoxShorthand(prefix string, d Declaration) (decls []Declaration) {
+	parts := strings.Fields(d.Val)
+	var top, right, bottom, left string
+
+	switch len(parts) {
+	case 1:
+		top, right, bottom, left = parts[0], parts[0], parts[0], parts[0]
+	case 2:
+		top, bottom = parts[0], parts[0]
+		right, left = parts[1], parts[1]
+	case 3:
+		top = parts[0]
+		right, left = parts[1], parts[1]
+		bottom = parts[2]
+	case 4:
+		top, right, bottom, left = parts[0], parts[1], parts[2], parts[3]
+	default:
+		return []Declaration{d}
+	}
+
+	add := func(prop, val string) {
+		decls = append(decls, Declaration{
+			Prop:        prop,
+			Val:         val,
+			Important:   d.Important,
+			Specificity: d.Specificity,
+		})
+	}
+
+	add(prefix+"-top", top)
+	add(prefix+"-right", right)
+	add(prefix+"-bottom", bottom)
+	add(prefix+"-left", left)
+	return
+}
+
+func splitCSSValues(s string) []string {
+	var parts []string
+	var current strings.Builder
+	inParen := 0
+	inQuote := rune(0)
+	escaped := false
+
+	for _, r := range s {
+		if escaped {
+			current.WriteRune(r)
+			escaped = false
+			continue
+		}
+		if r == '\\' {
+			escaped = true
+			current.WriteRune(r)
+			continue
+		}
+		if inQuote != 0 {
+			if r == inQuote {
+				inQuote = 0
+			}
+			current.WriteRune(r)
+		} else if r == '\'' || r == '"' {
+			inQuote = r
+			current.WriteRune(r)
+		} else if r == '(' {
+			inParen++
+			current.WriteRune(r)
+		} else if r == ')' {
+			if inParen > 0 {
+				inParen--
+			}
+			current.WriteRune(r)
+		} else if unicode.IsSpace(r) && inParen == 0 {
+			if current.Len() > 0 {
+				parts = append(parts, current.String())
+				current.Reset()
+			}
+		} else {
+			current.WriteRune(r)
+		}
+	}
+	if current.Len() > 0 {
+		parts = append(parts, current.String())
+	}
+	return parts
+}
+
+func expandBackgroundShorthand(d Declaration) (decls []Declaration) {
+	// background can be comma-separated layers.
+	// Only the last layer can have a background-color.
+
+	splitLayers := func(s string) []string {
+		var layers []string
+		var current strings.Builder
+		inParen := 0
+		inQuote := rune(0)
+		escaped := false
+		for _, r := range s {
+			if escaped {
+				current.WriteRune(r)
+				escaped = false
+				continue
+			}
+			if r == '\\' {
+				escaped = true
+				current.WriteRune(r)
+				continue
+			}
+			if inQuote != 0 {
+				if r == inQuote {
+					inQuote = 0
+				}
+				current.WriteRune(r)
+			} else if r == '\'' || r == '"' {
+				inQuote = r
+				current.WriteRune(r)
+			} else if r == '(' {
+				inParen++
+				current.WriteRune(r)
+			} else if r == ')' {
+				if inParen > 0 {
+					inParen--
+				}
+				current.WriteRune(r)
+			} else if r == ',' && inParen == 0 {
+				layers = append(layers, current.String())
+				current.Reset()
+			} else {
+				current.WriteRune(r)
+			}
+		}
+		if current.Len() > 0 {
+			layers = append(layers, current.String())
+		}
+		return layers
+	}
+
+	layers := splitLayers(d.Val)
+	if len(layers) == 0 {
+		return nil
+	}
+
+	add := func(prop, val string) {
+		if val != "" {
+			decls = append(decls, Declaration{
+				Prop:        prop,
+				Val:         val,
+				Important:   d.Important,
+				Specificity: d.Specificity,
+			})
+		}
+	}
+
+	images := make([]string, 0)
+	var color string
+
+	for i, layer := range layers {
+		parts := splitCSSValues(layer)
+		layerImage := ""
+		for _, p := range parts {
+			p = strings.TrimSpace(p)
+			_, isNamed := colornames.Map[p]
+			// Only last layer can have background-color
+			if i == len(layers)-1 && (isColor(p) || isNamed) {
+				color = p
+			} else if isImage(p) {
+				layerImage = p
+			}
+		}
+		if layerImage != "" {
+			images = append(images, layerImage)
+		} else if i < len(layers)-1 {
+			// If not the last layer and no image found, default to none?
+			images = append(images, "none")
+		}
+	}
+
+	if len(images) > 0 {
+		add("background-image", strings.Join(images, ", "))
+	}
+	add("background-color", color)
+	return
+}
+
+func expandFlexShorthand(d Declaration) (decls []Declaration) {
+	parts := strings.Fields(d.Val)
+	grow, shrink, basis := "0", "1", "auto"
+
+	if len(parts) > 0 {
+		grow = parts[0]
+	}
+	if len(parts) > 1 {
+		shrink = parts[1]
+	}
+	if len(parts) > 2 {
+		basis = parts[2]
+	}
+
+	add := func(prop, val string) {
+		decls = append(decls, Declaration{
+			Prop:        prop,
+			Val:         val,
+			Important:   d.Important,
+			Specificity: d.Specificity,
+		})
+	}
+
+	add("flex-grow", grow)
+	add("flex-shrink", shrink)
+	add("flex-basis", basis)
+	return
+}
+
+func expandListStyleShorthand(d Declaration) (decls []Declaration) {
+	parts := strings.Fields(d.Val)
+	ltype, pos, image := "disc", "outside", "none"
+
+	for _, p := range parts {
+		if p == "inside" || p == "outside" {
+			pos = p
+		} else if strings.HasPrefix(p, "url(") {
+			image = p
+		} else {
+			ltype = p
+		}
+	}
+
+	add := func(prop, val string) {
+		decls = append(decls, Declaration{
+			Prop:        prop,
+			Val:         val,
+			Important:   d.Important,
+			Specificity: d.Specificity,
+		})
+	}
+
+	add("list-style-type", ltype)
+	add("list-style-position", pos)
+	add("list-style-image", image)
+	return
+}
+
+func expandGapShorthand(d Declaration) (decls []Declaration) {
+	parts := strings.Fields(d.Val)
+	row, col := "", ""
+	if len(parts) > 0 {
+		row = parts[0]
+		col = parts[0]
+	}
+	if len(parts) > 1 {
+		col = parts[1]
+	}
+
+	add := func(prop, val string) {
+		decls = append(decls, Declaration{
+			Prop:        prop,
+			Val:         val,
+			Important:   d.Important,
+			Specificity: d.Specificity,
+		})
+	}
+
+	add("row-gap", row)
+	add("column-gap", col)
+	return
+}
+
+func expandGridShorthand(d Declaration) (decls []Declaration) {
+	// grid: <grid-template-rows> / <grid-template-columns>
+	// or: <grid-template-rows> <grid-template-columns> <grid-auto-flow>
+	// Simplified: just split by / for rows/columns
+	val := strings.TrimSpace(d.Val)
+
+	// Handle explicit grid-template syntax: "rows / columns"
+	if strings.Contains(val, "/") {
+		parts := strings.SplitN(val, "/", 2)
+		rows := strings.TrimSpace(parts[0])
+		cols := strings.TrimSpace(parts[1])
+
+		add := func(prop, val string) {
+			if val != "" {
+				decls = append(decls, Declaration{
+					Prop:        prop,
+					Val:         val,
+					Important:   d.Important,
+					Specificity: d.Specificity,
+				})
+			}
+		}
+
+		add("grid-template-rows", rows)
+		add("grid-template-columns", cols)
+		return
+	}
+
+	// For other values, just pass through
+	return []Declaration{d}
+}
+
+func expandGridTemplateShorthand(d Declaration) (decls []Declaration) {
+	// grid-template: <grid-template-rows> / <grid-template-columns>
+	// or grid-template-areas syntax
+	val := strings.TrimSpace(d.Val)
+
+	if strings.Contains(val, "/") {
+		parts := strings.SplitN(val, "/", 2)
+		rows := strings.TrimSpace(parts[0])
+		cols := strings.TrimSpace(parts[1])
+
+		add := func(prop, val string) {
+			if val != "" {
+				decls = append(decls, Declaration{
+					Prop:        prop,
+					Val:         val,
+					Important:   d.Important,
+					Specificity: d.Specificity,
+				})
+			}
+		}
+
+		add("grid-template-rows", rows)
+		add("grid-template-columns", cols)
+		return
+	}
+
+	return []Declaration{d}
+}
+
+func expandPlaceItemsShorthand(d Declaration) (decls []Declaration) {
+	// place-items: <align-items> <justify-items>
+	parts := strings.Fields(d.Val)
+	align, justify := "", ""
+	if len(parts) > 0 {
+		align = parts[0]
+		justify = parts[0]
+	}
+	if len(parts) > 1 {
+		justify = parts[1]
+	}
+
+	add := func(prop, val string) {
+		decls = append(decls, Declaration{
+			Prop:        prop,
+			Val:         val,
+			Important:   d.Important,
+			Specificity: d.Specificity,
+		})
+	}
+
+	add("align-items", align)
+	add("justify-items", justify)
+	return
+}
+
+func isColor(p string) bool {
+	_, ok := ColorHex(nil, p)
+	return ok || strings.HasPrefix(p, "rgb") || strings.HasPrefix(p, "hsl")
+}
+
+func isImage(p string) bool {
+	return strings.HasPrefix(p, "url(") || strings.HasPrefix(p, "linear-gradient(") || strings.HasPrefix(p, "radial-gradient(")
+}
+
+func isBorderStyle(s string) bool {
+	switch s {
+	case "none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge", "inset", "outset":
+		return true
+	}
+	return false
 }
 
 func smaller(d, dd Declaration) bool {
@@ -119,6 +706,10 @@ func smaller(d, dd Declaration) bool {
 		return d.Specificity.Less(dd.Specificity)
 	}
 }
+
+var reHover = regexp.MustCompile(`:hover\b`)
+var reBefore = regexp.MustCompile(`::?before\b`)
+var reAfter = regexp.MustCompile(`::?after\b`)
 
 func compile(v string) (cs cascadia.SelectorGroup, err error) {
 	return cascadia.ParseGroup(v)
@@ -133,14 +724,36 @@ func FetchNodeRules(doc *html.Node, cssText string) (m map[*html.Node][]Rule, rV
 	}
 	processRule := func(m map[*html.Node][]Rule, r Rule) (err error) {
 		for _, sel := range r.Selectors {
-			if sel.Val == ":root" {
+			selVal := sel.Val
+			if selVal == ":root" {
 				for _, d := range r.Declarations {
 					rVars[d.Prop] = d.Val
 				}
+				selVal = "html"
 			}
-			csg, err := compile(sel.Val)
+			isHover := reHover.MatchString(selVal)
+			if isHover {
+				selVal = reHover.ReplaceAllString(selVal, "")
+				if selVal == "" {
+					selVal = "*"
+				}
+			}
+
+			isPseudo := ""
+			if reBefore.MatchString(selVal) {
+				isPseudo = "before"
+				selVal = reBefore.ReplaceAllString(selVal, "")
+			} else if reAfter.MatchString(selVal) {
+				isPseudo = "after"
+				selVal = reAfter.ReplaceAllString(selVal, "")
+			}
+			if selVal == "" {
+				selVal = "*" // e.g. ::before -> *::before -> *
+			}
+
+			csg, err := compile(selVal)
 			if err != nil {
-				log.Printf("cssSel compile %v: %v", sel.Val, err)
+				log.Printf("cssSel compile %v: %v", selVal, err)
 				continue
 			}
 			for _, cs := range csg {
@@ -151,7 +764,9 @@ func FetchNodeRules(doc *html.Node, cssText string) (m map[*html.Node][]Rule, rV
 					}
 					var sr Rule
 					sr = r
-					sr.Selectors = []Selector{sel}
+					sr.IsHover = isHover
+					sr.PseudoElement = isPseudo
+					sr.Selectors = []Selector{{Val: sel.Val}}
 					for j := range sr.Declarations {
 						sr.Declarations[j].Specificity[0] = cs.Specificity()[0]
 						sr.Declarations[j].Specificity[1] = cs.Specificity()[1]
@@ -192,12 +807,57 @@ func FetchNodeRules(doc *html.Node, cssText string) (m map[*html.Node][]Rule, rV
 type DomTree interface {
 	Rect() image.Rectangle
 	Parent() (p DomTree, ok bool)
+	Root() DomTree
 	Style() Map
+	BorderRadius() (tl, tr, br, bl float64)
 }
 
 type Map struct {
-	Declarations map[string]Declaration
-	DomTree      `json:"-"`
+	Declarations       map[string]Declaration
+	HoverDeclarations  map[string]Declaration
+	BeforeDeclarations map[string]Declaration
+	AfterDeclarations  map[string]Declaration
+	DomTree            `json:"-"`
+}
+
+func (cs Map) Styled(hovered bool) Map {
+	if !hovered || len(cs.HoverDeclarations) == 0 {
+		return cs
+	}
+	res := Map{
+		Declarations:      make(map[string]Declaration),
+		HoverDeclarations: cs.HoverDeclarations,
+		DomTree:           cs.DomTree,
+	}
+	for k, v := range cs.Declarations {
+		res.Declarations[k] = v
+	}
+	for k, v := range cs.HoverDeclarations {
+		res.Declarations[k] = v
+	}
+
+	return res
+}
+
+func (cs Map) Pseudo(name string) (res Map, ok bool) {
+	res = Map{
+		DomTree:      cs.DomTree,
+		Declarations: make(map[string]Declaration),
+	}
+	var source map[string]Declaration
+	switch name {
+	case "before":
+		source = cs.BeforeDeclarations
+	case "after":
+		source = cs.AfterDeclarations
+	}
+	if len(source) == 0 {
+		return res, false
+	}
+	for k, v := range source {
+		res.Declarations[k] = v
+	}
+	return res, true
 }
 
 func NewMap(n *html.Node) Map {
@@ -220,11 +880,16 @@ func NewMap(n *html.Node) Map {
 
 			if err != nil {
 				log.Printf("could not parse '%v'", a.Val)
-				break
+				if len(decls) == 0 {
+					decls = parseInlineDeclarationsFallback(v)
+				}
 			}
 
 			for _, d := range decls {
-				s.Declarations[d.Prop] = d
+				for _, ed := range ExpandShorthand(d) {
+					ed.Specificity = [3]int{100, 0, 0}
+					s.Declarations[ed.Prop] = ed
+				}
 			}
 		} else if a.Key == "height" || a.Key == "width" {
 			v := a.Val
@@ -248,8 +913,61 @@ func NewMap(n *html.Node) Map {
 	return s
 }
 
+func parseInlineDeclarationsFallback(v string) []Declaration {
+	decls := make([]Declaration, 0, 4)
+	inQuote := byte(0)
+	depth := 0
+	start := 0
+	for i := 0; i <= len(v); i++ {
+		ch := byte(';')
+		if i < len(v) {
+			ch = v[i]
+		}
+		if inQuote != 0 {
+			if ch == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"':
+			inQuote = ch
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ';':
+			if depth != 0 {
+				continue
+			}
+			part := strings.TrimSpace(v[start:i])
+			start = i + 1
+			if part == "" {
+				continue
+			}
+			colon := strings.Index(part, ":")
+			if colon <= 0 {
+				continue
+			}
+			prop := strings.TrimSpace(part[:colon])
+			val := strings.TrimSpace(part[colon+1:])
+			if prop == "" || val == "" {
+				continue
+			}
+			decls = append(decls, Declaration{
+				Prop: prop,
+				Val:  val,
+			})
+		}
+	}
+	return decls
+}
+
 func (cs Map) ApplyChildStyle(ccs Map, copyAll bool) (res Map) {
 	res.Declarations = make(map[string]Declaration)
+	res.HoverDeclarations = make(map[string]Declaration)
 
 	for k, v := range cs.Declarations {
 		switch k {
@@ -271,6 +989,18 @@ func (cs Map) ApplyChildStyle(ccs Map, copyAll bool) (res Map) {
 			continue
 		}
 		res.Declarations[k] = d
+	}
+
+	for k, v := range cs.HoverDeclarations {
+		if copyAll {
+			res.HoverDeclarations[k] = v
+		}
+	}
+	for k, d := range ccs.HoverDeclarations {
+		if exist, ok := res.HoverDeclarations[k]; ok && smaller(d, exist) {
+			continue
+		}
+		res.HoverDeclarations[k] = d
 	}
 
 	return
@@ -330,97 +1060,379 @@ func matchClosestFontSize(desired float64, available []int) (closest int) {
 	return
 }
 
+func (cs Map) FontHeight() float64 {
+	if dui != nil {
+		if f := cs.Font(); f != nil {
+			return float64(f.Height) / float64(dui.Scale(1))
+		}
+	}
+	return cs.FontSize()
+}
+
 func (cs Map) FontSize() float64 {
 	fs, ok := cs.Declarations["font-size"]
 	if !ok || fs.Val == "" {
+		if cs.DomTree != nil {
+			if p, ok := cs.DomTree.Parent(); ok {
+				return p.Style().FontHeight()
+			}
+		}
 		return FontBaseSize
 	}
 
-	if len(fs.Val) <= 2 {
-		log.Printf("error parsing font size %v", fs.Val)
-		return FontBaseSize
+	val := fs.Val
+	if (strings.HasSuffix(val, "em") && !strings.HasSuffix(val, "rem")) || strings.HasSuffix(val, "%") {
+		numStr := strings.TrimSuffix(strings.TrimSuffix(val, "em"), "%")
+		f, _ := strconv.ParseFloat(numStr, 64)
+		if strings.HasSuffix(val, "%") {
+			f /= 100.0
+		}
+		ph := FontBaseSize
+		if cs.DomTree != nil {
+			if p, ok := cs.DomTree.Parent(); ok {
+				ph = p.Style().FontHeight()
+			}
+		}
+		return f * ph
 	}
-	numStr := fs.Val[0 : len(fs.Val)-2]
-	f, err := strconv.ParseFloat(numStr, 64)
+
+	f, _, err := ParseLength(&cs, val)
 	if err != nil {
-		log.Printf("error parsing font size %v", fs.Val)
 		return FontBaseSize
-	}
-	if strings.HasSuffix(fs.Val, "em") {
-		f *= FontBaseSize
 	}
 	return f
 }
 
-// FontHeight in lowDPI pixels.
-func (cs Map) FontHeight() float64 {
-	return float64(cs.Font().Height) / float64(dui.Scale(1))
-}
-
 func (cs Map) Color() draw.Color {
 	if d, ok := cs.Declarations["color"]; ok {
-		if h, ok := colorHex(d.Val); ok {
-			c := draw.Color(h)
-			return c
+		val := cs.ResolveVars(d.Val)
+		if h, ok := ColorHex(&cs, val); ok {
+			return h
 		}
 	}
 	return draw.Black
 }
 
-func colorHex(propVal string) (c draw.Color, ok bool) {
-	var r, g, b uint32
-	var a uint32
-	if strings.HasPrefix(propVal, "rgb") {
-		alpha := uint32(255) // Default to opaque
-		val := propVal[3:]
-		isRGBA := false
-		if strings.HasPrefix(val, "a") {
-			isRGBA = true
-			val = val[1:]
+func splitColorComponents(s string) []string {
+	var parts []string
+	var current strings.Builder
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '(' {
+			depth++
+		} else if c == ')' {
+			depth--
 		}
-		val = strings.TrimPrefix(val, "(")
-		val = strings.TrimSuffix(val, ")")
-		vals := strings.Split(val, ",")
 
-		if isRGBA {
-			if len(vals) < 4 {
-				log.Errorf("rgba: expected 4 values, got %d", len(vals))
-				goto default_value
+		if depth == 0 && (c == ' ' || c == ',' || c == '/') {
+			if current.Len() > 0 {
+				parts = append(parts, current.String())
+				current.Reset()
 			}
-			aFloat, err := strconv.ParseFloat(strings.TrimSpace(vals[3]), 64)
-			if err != nil {
-				log.Errorf("rgba alpha parse error: %v", err)
-				goto default_value
+		} else {
+			current.WriteByte(c)
+		}
+	}
+	if current.Len() > 0 {
+		parts = append(parts, current.String())
+	}
+	return parts
+}
+
+func CanonicalizeColor(cs *Map, val string) string {
+	val = strings.TrimSpace(val)
+	if strings.Contains(val, "var(") && cs != nil {
+		val = cs.ResolveVars(val)
+	}
+	if strings.HasPrefix(strings.ToLower(val), "color(") {
+		if c, ok := canonicalizeColorFunction(cs, val); ok {
+			return c
+		}
+		return val
+	}
+	if !strings.HasPrefix(val, "rgb") && !strings.HasPrefix(val, "hsl") {
+		// Try to see if it's a named color or hex
+		if c, ok := ColorHex(cs, val); ok {
+			return SerializeColor(c)
+		}
+		return val
+	}
+
+	isHsl := strings.HasPrefix(val, "hsl")
+
+	inner := val
+	inner = strings.TrimPrefix(inner, "rgba")
+	inner = strings.TrimPrefix(inner, "rgb")
+	inner = strings.TrimPrefix(inner, "hsla")
+	inner = strings.TrimPrefix(inner, "hsl")
+	inner = strings.TrimSpace(inner)
+	if strings.HasPrefix(inner, "(") && strings.HasSuffix(inner, ")") {
+		inner = inner[1 : len(inner)-1]
+	}
+
+	parts := splitColorComponents(inner)
+	if len(parts) < 3 {
+		return val
+	}
+
+	newParts := make([]string, 0, len(parts))
+	for i, p := range parts {
+		max := 255.0
+		if isHsl {
+			if i == 0 {
+				max = 360.0
+			} else {
+				max = 100.0
 			}
-			alpha = uint32(aFloat * 255)
-			vals = vals[:3] // Keep only RGB
+		}
+		if i >= 3 {
+			max = 1.0
 		}
 
-		if len(vals) < 3 {
-			log.Errorf("rgb: expected 3 values, got %d", len(vals))
-			return
+		f, err := parseColorValue(cs, p, max)
+		if err == nil {
+			if i >= 3 {
+				newParts = append(newParts, fmt.Sprintf("%g", f))
+			} else {
+				newParts = append(newParts, fmt.Sprintf("%g", f))
+			}
+		} else {
+			newParts = append(newParts, p)
+		}
+	}
+
+	name := "rgb"
+	if isHsl {
+		name = "hsl"
+	}
+
+	res := name + "(" + newParts[0] + " " + newParts[1] + " " + newParts[2]
+	if len(newParts) >= 4 {
+		res += " / " + newParts[3]
+	}
+	res += ")"
+	return res
+}
+
+func cssNumberString(f float64) string {
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return "0"
+	}
+	if f == 0 {
+		return "0"
+	}
+	return strconv.FormatFloat(f, 'f', -1, 64)
+}
+
+var (
+	reColorCalcPercent = regexp.MustCompile(`(-?[0-9]*\.?[0-9]+)%`)
+	reColorCalcLength  = regexp.MustCompile(`(-?[0-9]*\.?[0-9]+)\s*(rem|em|vw|vh|cm|mm|in|pt|pc|px|cqw|cqh|cqi|cqb|cqmin|cqmax)`)
+)
+
+func evalColorCalcExpression(cs *Map, token string) (float64, bool) {
+	t := strings.TrimSpace(token)
+	if !strings.HasPrefix(t, "calc(") || !strings.HasSuffix(t, ")") {
+		return 0, false
+	}
+	expr := strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(t, "calc("), ")"))
+	expr = reColorCalcLength.ReplaceAllStringFunc(expr, func(m string) string {
+		f, _, err := ParseLength(cs, strings.TrimSpace(m))
+		if err != nil {
+			return "0"
+		}
+		return cssNumberString(f)
+	})
+	expr = reColorCalcPercent.ReplaceAllString(expr, "($1/100)")
+	f, err := evalExpr(expr)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, true
+	}
+	return f, true
+}
+
+func canonicalizeColorComponent(cs *Map, token string) (string, bool) {
+	t := strings.TrimSpace(token)
+	if t == "" {
+		return "", false
+	}
+	if t == "none" {
+		return "none", true
+	}
+	if strings.Contains(t, "calc(") {
+		if f, ok := evalColorCalcExpression(cs, t); ok {
+			return cssNumberString(f), true
+		}
+		f, unit, err := calc(cs, t)
+		if err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			if unit == "%" {
+				return cssNumberString(f / 100.0), true
+			}
+			if unit == "" {
+				return cssNumberString(f), true
+			}
+		}
+		return "0", true
+	}
+	if strings.HasSuffix(t, "%") {
+		f, err := strconv.ParseFloat(strings.TrimSuffix(t, "%"), 64)
+		if err != nil {
+			return "", false
+		}
+		return cssNumberString(f / 100.0), true
+	}
+	f, err := strconv.ParseFloat(t, 64)
+	if err != nil {
+		return "", false
+	}
+	return cssNumberString(f), true
+}
+
+func canonicalizeColorAlpha(cs *Map, token string) (string, bool) {
+	t := strings.TrimSpace(token)
+	if t == "" {
+		return "", false
+	}
+	if t == "none" {
+		return "none", true
+	}
+	if strings.Contains(t, "calc(") {
+		if f, ok := evalColorCalcExpression(cs, t); ok {
+			if f < 0 {
+				f = 0
+			}
+			if f > 1 {
+				f = 1
+			}
+			return cssNumberString(f), true
+		}
+		f, unit, err := calc(cs, t)
+		if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return "0", true
+		}
+		if unit == "%" {
+			f /= 100.0
+		}
+		if f < 0 {
+			f = 0
+		}
+		if f > 1 {
+			f = 1
+		}
+		return cssNumberString(f), true
+	}
+	if strings.HasSuffix(t, "%") {
+		f, err := strconv.ParseFloat(strings.TrimSuffix(t, "%"), 64)
+		if err != nil {
+			return "", false
+		}
+		f /= 100.0
+		if f < 0 {
+			f = 0
+		}
+		if f > 1 {
+			f = 1
+		}
+		return cssNumberString(f), true
+	}
+	f, err := strconv.ParseFloat(t, 64)
+	if err != nil {
+		return "", false
+	}
+	if f < 0 {
+		f = 0
+	}
+	if f > 1 {
+		f = 1
+	}
+	return cssNumberString(f), true
+}
+
+func canonicalizeColorFunction(cs *Map, val string) (string, bool) {
+	v := strings.TrimSpace(val)
+	lv := strings.ToLower(v)
+	if !strings.HasPrefix(lv, "color(") || !strings.HasSuffix(v, ")") {
+		return "", false
+	}
+	inner := strings.TrimSpace(v[len("color(") : len(v)-1])
+	if strings.HasPrefix(strings.ToLower(inner), "from ") {
+		return v, true
+	}
+	parts := splitColorComponents(inner)
+	if len(parts) < 4 {
+		return "", false
+	}
+	space := strings.ToLower(strings.TrimSpace(parts[0]))
+	if space == "xyz" {
+		space = "xyz-d65"
+	}
+	c1, ok1 := canonicalizeColorComponent(cs, parts[1])
+	c2, ok2 := canonicalizeColorComponent(cs, parts[2])
+	c3, ok3 := canonicalizeColorComponent(cs, parts[3])
+	if !ok1 || !ok2 || !ok3 {
+		return "", false
+	}
+	res := "color(" + space + " " + c1 + " " + c2 + " " + c3
+	if len(parts) >= 5 {
+		a, ok := canonicalizeColorAlpha(cs, parts[4])
+		if ok && a != "" && a != "1" {
+			res += " / " + a
+		}
+	}
+	res += ")"
+	return res, true
+}
+
+func ColorHex(cs *Map, propVal string) (c draw.Color, ok bool) {
+	var r, g, b, a uint32
+	propVal = strings.TrimSpace(propVal)
+	if strings.Contains(propVal, "var(") && cs != nil {
+		propVal = cs.ResolveVars(propVal)
+	}
+
+	if strings.HasPrefix(propVal, "rgb") || strings.HasPrefix(propVal, "hsl") {
+		isHsl := strings.HasPrefix(propVal, "hsl")
+		val := propVal
+		val = strings.TrimPrefix(val, "rgba")
+		val = strings.TrimPrefix(val, "rgb")
+		val = strings.TrimPrefix(val, "hsla")
+		val = strings.TrimPrefix(val, "hsl")
+		val = strings.TrimSpace(val)
+		if strings.HasPrefix(val, "(") && strings.HasSuffix(val, ")") {
+			val = val[1 : len(val)-1]
 		}
 
-		rr, err := strconv.ParseUint(strings.TrimSpace(vals[0]), 10, 8)
-		if err != nil {
-			log.Errorf("rgb red parse error: %v", err)
-			goto default_value
-		}
-		gg, err := strconv.ParseUint(strings.TrimSpace(vals[1]), 10, 8)
-		if err != nil {
-			log.Errorf("rgb green parse error: %v", err)
-			goto default_value
-		}
-		bb, err := strconv.ParseUint(strings.TrimSpace(vals[2]), 10, 8)
-		if err != nil {
-			log.Errorf("rgb blue parse error: %v", err)
-			goto default_value
-		}
-		r = uint32(rr)
-		g = uint32(gg)
-		b = uint32(bb)
-		a = alpha
+		parts := splitColorComponents(val)
 
+		if len(parts) < 3 {
+			return 0, false
+		}
+
+		alpha := 1.0
+		if len(parts) >= 4 {
+			if f, err := parseColorValue(cs, parts[3], 1.0); err == nil {
+				alpha = f
+			}
+		}
+
+		if isHsl {
+			h, errH := parseColorValue(cs, parts[0], 360.0)
+			s, errS := parseColorValue(cs, parts[1], 100.0)
+			l, errL := parseColorValue(cs, parts[2], 100.0)
+			if errH != nil || errS != nil || errL != nil {
+				return 0, false
+			}
+			r, g, b = hslToRgb(h/360.0, s/100.0, l/100.0)
+		} else {
+			rv, errR := parseColorValue(cs, parts[0], 255.0)
+			gv, errG := parseColorValue(cs, parts[1], 255.0)
+			bv, errB := parseColorValue(cs, parts[2], 255.0)
+			if errR != nil || errG != nil || errB != nil {
+				return 0, false
+			}
+			r, g, b = uint32(rv), uint32(gv), uint32(bv)
+		}
+		a = uint32(alpha * 255)
 	} else if strings.HasPrefix(propVal, "#") {
 		hexColor := propVal[1:]
 		var parsed int64
@@ -434,7 +1446,7 @@ func colorHex(propVal string) (c draw.Color, ok bool) {
 		if len(hexColor) == 6 {
 			parsed, err = strconv.ParseInt(hexColor, 16, 32)
 			if err != nil {
-				goto default_value
+				return 0, false
 			}
 			r = uint32((parsed >> 16) & 0xFF)
 			g = uint32((parsed >> 8) & 0xFF)
@@ -444,23 +1456,27 @@ func colorHex(propVal string) (c draw.Color, ok bool) {
 			// #RRGGBBAA
 			parsed, err = strconv.ParseInt(hexColor, 16, 32)
 			if err != nil {
-				goto default_value
+				return 0, false
 			}
 			r = uint32((parsed >> 24) & 0xFF)
 			g = uint32((parsed >> 16) & 0xFF)
 			b = uint32((parsed >> 8) & 0xFF)
 			a = uint32(parsed & 0xFF)
-		} else {
-			goto default_value
 		}
-	} else if propVal == "inherit" {
-		// TODO: handle properly
-		goto default_value
+	} else if propVal == "transparent" {
+		return 0, true
+	} else if propVal == "currentcolor" || propVal == "currentColor" {
+		if cs != nil {
+			return cs.Color(), true
+		}
+		return draw.Black, true
+	} else if propVal == "inherit" || propVal == "initial" || propVal == "unset" {
+		return 0, false
 	} else {
 		// Try colornames
 		colorRGBA, ok := colornames.Map[propVal]
 		if !ok {
-			goto default_value
+			return 0, false
 		}
 		r, g, b, a = colorRGBA.RGBA()
 		r /= 257 // Convert 0-65535 to 0-255
@@ -472,10 +1488,135 @@ func colorHex(propVal string) (c draw.Color, ok bool) {
 	// Correctly assemble RGBA (0xRRGGBBAA)
 	c = draw.Color((r << 24) | (g << 16) | (b << 8) | a)
 	return draw.Color(c), true
+}
 
-default_value:
-	log.Printf("could not interpret %v", propVal)
-	return 0, false
+func parseColorValue(cs *Map, s string, max float64) (float64, error) {
+	s = strings.TrimSpace(s)
+	if strings.Contains(s, "var(") && cs != nil {
+		s = cs.ResolveVars(s)
+	}
+	if s == "none" {
+		return 0, nil
+	}
+	if strings.Contains(s, "calc(") {
+		f, unit, err := calc(cs, s)
+		if err != nil {
+			return 0, err
+		}
+		if unit == "rad" {
+			f = f * 180.0 / math.Pi
+		}
+		if max == 100.0 && f < 0 {
+			f = 0
+		}
+		if max == 1.0 && f < 0 {
+			f = 0
+		}
+		if max == 1.0 && f > 1.0 {
+			f = 1.0
+		}
+		return f, nil
+	}
+	if strings.HasSuffix(s, "%") {
+		f, err := strconv.ParseFloat(strings.TrimSuffix(s, "%"), 64)
+		if err != nil {
+			return 0, err
+		}
+		res := f
+		if max == 255.0 {
+			res = (f / 100.0) * 255.0
+		}
+		if max == 1.0 {
+			res = f / 100.0
+		}
+		// Clamp
+		if max == 100.0 && res < 0 {
+			res = 0
+		}
+		if max == 1.0 && res < 0 {
+			res = 0
+		}
+		if max == 1.0 && res > 1.0 {
+			res = 1.0
+		}
+		return res, nil
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err == nil {
+		if max == 100.0 && f < 0 {
+			f = 0
+		}
+		if max == 1.0 && f < 0 {
+			f = 0
+		}
+		if max == 1.0 && f > 1.0 {
+			f = 1.0
+		}
+	}
+	return f, err
+}
+
+func hslToRgb(h, s, l float64) (r, g, b uint32) {
+	var fR, fG, fB float64
+	if s == 0 {
+		fR, fG, fB = l, l, l
+	} else {
+		var q float64
+		if l < 0.5 {
+			q = l * (1 + s)
+		} else {
+			q = l + s - l*s
+		}
+		p := 2*l - q
+		fR = hueToRgb(p, q, h+1.0/3.0)
+		fG = hueToRgb(p, q, h)
+		fB = hueToRgb(p, q, h-1.0/3.0)
+	}
+	return uint32(math.Round(fR * 255)), uint32(math.Round(fG * 255)), uint32(math.Round(fB * 255))
+}
+
+func SerializeColor(c draw.Color) string {
+	r := (uint32(c) >> 24) & 0xff
+	g := (uint32(c) >> 16) & 0xff
+	b := (uint32(c) >> 8) & 0xff
+	a := uint32(c) & 0xff
+
+	if a == 255 {
+		return fmt.Sprintf("rgb(%d %d %d)", r, g, b)
+	}
+	af := float64(a) / 255.0
+	// Format alpha to match WPT expectations (up to 3 decimal places, no trailing zeros if integer)
+	as := fmt.Sprintf("%.3f", af)
+	as = strings.TrimSuffix(as, "0")
+	as = strings.TrimSuffix(as, "0")
+	as = strings.TrimSuffix(as, ".")
+	return fmt.Sprintf("rgb(%d %d %d / %s)", r, g, b, as)
+}
+
+func hueToRgb(p, q, t float64) float64 {
+	if t < 0 {
+		t += 1
+	}
+	if t > 1 {
+		t -= 1
+	}
+	if t < 1.0/6.0 {
+		return p + (q-p)*6*t
+	}
+	if t < 1.0/2.0 {
+		return q
+	}
+	if t < 2.0/3.0 {
+		return p + (q-p)*(2.0/3.0-t)*6
+	}
+	return p
+}
+
+func (cs Map) TextTransform() string {
+	if d, ok := cs.Declarations["text-transform"]; ok {
+		return d.Val
+	}
+	return "none"
 }
 
 func (cs Map) IsInline() bool {
@@ -517,7 +1658,7 @@ func (cs Map) IsDisplayNone() bool {
 func (cs Map) IsFlex() bool {
 	propVal, ok := cs.Declarations["display"]
 	if ok {
-		return propVal.Val == "flex"
+		return propVal.Val == "flex" || propVal.Val == "inline-flex"
 	}
 	return false
 }
@@ -525,24 +1666,425 @@ func (cs Map) IsFlex() bool {
 func (cs Map) IsFlexDirectionRow() bool {
 	propVal, ok := cs.Declarations["flex-direction"]
 	if ok {
-		switch propVal.Val {
-		case "row":
-			return true
-		case "column":
-			return false
+		return propVal.Val == "row"
+	}
+	return cs.IsFlex()
+}
+
+// IsGrid returns true if display is grid or inline-grid
+func (cs Map) IsGrid() bool {
+	propVal, ok := cs.Declarations["display"]
+	if ok {
+		return propVal.Val == "grid" || propVal.Val == "inline-grid"
+	}
+	return false
+}
+
+// Grid property accessors
+
+// GridTemplateColumns returns the grid-template-columns value
+func (cs Map) GridTemplateColumns() string {
+	if d, ok := cs.Declarations["grid-template-columns"]; ok {
+		return d.Val
+	}
+	return ""
+}
+
+// GridTemplateRows returns the grid-template-rows value
+func (cs Map) GridTemplateRows() string {
+	if d, ok := cs.Declarations["grid-template-rows"]; ok {
+		return d.Val
+	}
+	return ""
+}
+
+// GridAutoColumns returns the grid-auto-columns value
+func (cs Map) GridAutoColumns() string {
+	if d, ok := cs.Declarations["grid-auto-columns"]; ok {
+		return d.Val
+	}
+	return "auto"
+}
+
+// GridAutoRows returns the grid-auto-rows value
+func (cs Map) GridAutoRows() string {
+	if d, ok := cs.Declarations["grid-auto-rows"]; ok {
+		return d.Val
+	}
+	return "auto"
+}
+
+// GridAutoFlow returns the grid-auto-flow value (row, column, dense, row dense, column dense)
+func (cs Map) GridAutoFlow() string {
+	if d, ok := cs.Declarations["grid-auto-flow"]; ok {
+		return d.Val
+	}
+	return "row"
+}
+
+// GridColumnStart returns the grid-column-start value
+func (cs Map) GridColumnStart() string {
+	if d, ok := cs.Declarations["grid-column-start"]; ok {
+		return d.Val
+	}
+	return "auto"
+}
+
+// GridColumnEnd returns the grid-column-end value
+func (cs Map) GridColumnEnd() string {
+	if d, ok := cs.Declarations["grid-column-end"]; ok {
+		return d.Val
+	}
+	return "auto"
+}
+
+// GridRowStart returns the grid-row-start value
+func (cs Map) GridRowStart() string {
+	if d, ok := cs.Declarations["grid-row-start"]; ok {
+		return d.Val
+	}
+	return "auto"
+}
+
+// GridRowEnd returns the grid-row-end value
+func (cs Map) GridRowEnd() string {
+	if d, ok := cs.Declarations["grid-row-end"]; ok {
+		return d.Val
+	}
+	return "auto"
+}
+
+// GridColumn returns the grid-column shorthand value (start / end)
+func (cs Map) GridColumn() string {
+	if d, ok := cs.Declarations["grid-column"]; ok {
+		return d.Val
+	}
+	return "auto"
+}
+
+// GridRow returns the grid-row shorthand value (start / end)
+func (cs Map) GridRow() string {
+	if d, ok := cs.Declarations["grid-row"]; ok {
+		return d.Val
+	}
+	return "auto"
+}
+
+// GridArea returns the grid-area value
+func (cs Map) GridArea() string {
+	if d, ok := cs.Declarations["grid-area"]; ok {
+		return d.Val
+	}
+	return ""
+}
+
+// GridTemplateAreas returns the grid-template-areas value
+func (cs Map) GridTemplateAreas() string {
+	if d, ok := cs.Declarations["grid-template-areas"]; ok {
+		return d.Val
+	}
+	return ""
+}
+
+// JustifyItems returns the justify-items value (for grid items)
+func (cs Map) JustifyItems() string {
+	if d, ok := cs.Declarations["justify-items"]; ok {
+		return d.Val
+	}
+	return "stretch"
+}
+
+// PlaceItems returns the place-items shorthand (sets both align-items and justify-items)
+func (cs Map) PlaceItems() string {
+	if d, ok := cs.Declarations["place-items"]; ok {
+		return d.Val
+	}
+	return ""
+}
+
+func (cs Map) Gap() (row, col float64, ok bool) {
+	row, ok1 := cs.RowGap()
+	col, ok2 := cs.ColumnGap()
+	return row, col, ok1 || ok2
+}
+
+func (cs Map) RowGap() (float64, bool) {
+	if d, ok := cs.Declarations["row-gap"]; ok {
+		f, _, err := ParseLength(&cs, d.Val)
+		return f, err == nil
+	}
+	return 0, false
+}
+
+func (cs Map) ColumnGap() (float64, bool) {
+	if d, ok := cs.Declarations["column-gap"]; ok {
+		f, _, err := ParseLength(&cs, d.Val)
+		return f, err == nil
+	}
+	return 0, false
+}
+
+func (cs Map) JustifyContent() string {
+	if d, ok := cs.Declarations["justify-content"]; ok {
+		return d.Val
+	}
+	return "flex-start"
+}
+
+func (cs Map) AlignItems() string {
+	if d, ok := cs.Declarations["align-items"]; ok {
+		return d.Val
+	}
+	return "stretch"
+}
+
+func (cs Map) AlignSelf() string {
+	if d, ok := cs.Declarations["align-self"]; ok {
+		return d.Val
+	}
+	return "auto"
+}
+
+func (cs Map) AlignContent() string {
+	if d, ok := cs.Declarations["align-content"]; ok {
+		return d.Val
+	}
+	return "stretch"
+}
+
+func (cs Map) Position() string {
+	if d, ok := cs.Declarations["position"]; ok {
+		return d.Val
+	}
+	return "static"
+}
+
+func (cs Map) ZIndex() (int, bool) {
+	if d, ok := cs.Declarations["z-index"]; ok {
+		if d.Val == "auto" {
+			return 0, false
+		}
+		if i, err := strconv.Atoi(d.Val); err == nil {
+			return i, true
 		}
 	}
-	return false // standard blocks stack vertically
+	return 0, false
+}
+
+func (cs Map) Top() (int, bool) {
+	d, ok := cs.Declarations["top"]
+	if !ok || d.Val == "auto" {
+		return 0, false
+	}
+	l, err := cs.CssPx("top")
+	return l, err == nil
+}
+
+func (cs Map) Left() (int, bool) {
+	d, ok := cs.Declarations["left"]
+	if !ok || d.Val == "auto" {
+		return 0, false
+	}
+	l, err := cs.CssPx("left")
+	return l, err == nil
+}
+
+func (cs Map) Right() (int, bool) {
+	d, ok := cs.Declarations["right"]
+	if !ok || d.Val == "auto" {
+		return 0, false
+	}
+	l, err := cs.CssPx("right")
+	return l, err == nil
+}
+
+func (cs Map) Bottom() (int, bool) {
+	d, ok := cs.Declarations["bottom"]
+	if !ok || d.Val == "auto" {
+		return 0, false
+	}
+	l, err := cs.CssPx("bottom")
+	return l, err == nil
+}
+
+func (cs Map) WhiteSpace() string {
+	if d, ok := cs.Declarations["white-space"]; ok {
+		return d.Val
+	}
+	return "normal"
+}
+
+func (cs Map) Visibility() string {
+	if d, ok := cs.Declarations["visibility"]; ok {
+		return d.Val
+	}
+	return "visible"
+}
+
+func (cs Map) Overflow() string {
+	if d, ok := cs.Declarations["overflow"]; ok {
+		return d.Val
+	}
+	return "visible"
+}
+
+func (cs Map) TextDecoration() string {
+	if d, ok := cs.Declarations["text-decoration"]; ok {
+		return d.Val
+	}
+	return "none"
+}
+
+func (cs Map) BorderStyle() string {
+	if d, ok := cs.Declarations["border-style"]; ok {
+		return d.Val
+	}
+	if d, ok := cs.Declarations["border-top-style"]; ok {
+		return d.Val
+	}
+	return "solid"
+}
+
+func (cs Map) BorderColor() string {
+	if d, ok := cs.Declarations["border-color"]; ok {
+		return d.Val
+	}
+	if d, ok := cs.Declarations["border-top-color"]; ok {
+		return d.Val
+	}
+	return "black"
+}
+
+func (cs Map) Cursor() string {
+	if d, ok := cs.Declarations["cursor"]; ok {
+		return d.Val
+	}
+	return "default"
+}
+
+func (cs Map) OutlineStyle() string {
+	if d, ok := cs.Declarations["outline-style"]; ok {
+		return d.Val
+	}
+	return "none"
+}
+
+func (cs Map) OutlineColor() string {
+	if d, ok := cs.Declarations["outline-color"]; ok {
+		return d.Val
+	}
+	return "black"
+}
+
+func (cs Map) OutlineWidth() int {
+	v := cs.Css("outline-width")
+	if v == "" {
+		return 0
+	}
+	f, _, err := ParseLength(&cs, v)
+	if err != nil {
+		return 0
+	}
+	return int(f)
+}
+
+func (cs Map) ObjectFit() string {
+	if d, ok := cs.Declarations["object-fit"]; ok {
+		return d.Val
+	}
+	return "fill"
+}
+
+func (cs Map) AspectRatio() (width, height float64, ok bool) {
+	val := cs.Css("aspect-ratio")
+	if val == "" || val == "auto" {
+		return 0, 0, false
+	}
+	parts := strings.Split(val, "/")
+	if len(parts) == 1 {
+		f, err := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+		if err == nil {
+			return f, 1, true
+		}
+	} else if len(parts) == 2 {
+		w, errW := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
+		h, errH := strconv.ParseFloat(strings.TrimSpace(parts[1]), 64)
+		if errW == nil && errH == nil {
+			return w, h, true
+		}
+	}
+	return 0, 0, false
+}
+
+func (cs Map) BoxShadow() string {
+	if d, ok := cs.Declarations["box-shadow"]; ok {
+		return d.Val
+	}
+	return ""
+}
+
+func (cs Map) TextShadow() string {
+	if d, ok := cs.Declarations["text-shadow"]; ok {
+		return d.Val
+	}
+	return ""
+}
+
+func (cs Map) TextAlign() duit.Halign {
+	val := cs.Css("text-align")
+	switch val {
+	case "center":
+		return duit.HalignMiddle
+	case "right":
+		return duit.HalignRight
+	default:
+		return duit.HalignLeft
+	}
+}
+
+func (cs Map) VerticalAlign() duit.Valign {
+	val := cs.Css("vertical-align")
+	switch val {
+	case "middle":
+		return duit.ValignMiddle
+	case "bottom":
+		return duit.ValignBottom
+	default:
+		return duit.ValignTop
+	}
+}
+
+func (cs Map) Opacity() float64 {
+	if _, ok := cs.Declarations["opacity"]; ok {
+		val := cs.Css("opacity")
+		if f, err := strconv.ParseFloat(val, 64); err == nil {
+			if f < 0 {
+				return 0
+			}
+			if f > 1 {
+				return 1
+			}
+			return f
+		}
+	}
+	return 1.0
+}
+
+func (cs Map) Transform() string {
+	if d, ok := cs.Declarations["transform"]; ok {
+		return d.Val
+	}
+	return ""
 }
 
 // tlbr parses 4-tuple of top-right-bottom-left like in margin,
 // margin-top, ...-right, ...-bottom, ...-left.
-func (cs *Map) Tlbr(key string) (s duit.Space, err error) {
+func (cs Map) Tlbr(key string) (s duit.Space, err error) {
 	if all, ok := cs.Declarations[key]; ok {
 		parts := strings.Split(all.Val, " ")
 		nums := make([]int, len(parts))
 		for i, p := range parts {
-			if f, _, err := length(cs, p); err == nil {
+			if f, _, err := ParseLength(&cs, p); err == nil {
 				nums[i] = int(f)
 			} else {
 				return s, fmt.Errorf("length: %w", err)
@@ -588,48 +2130,339 @@ func (cs *Map) Tlbr(key string) (s duit.Space, err error) {
 	return
 }
 
-var reBcInput = regexp.MustCompile(`^[0-9\+\*\-\/\(\)\\.\s]+$`)
+var reBcInput = regexp.MustCompile(`^[0-9\+\*\-\/\(\)\\.\s,a-z%]+$`)
 
 func calc(cs *Map, l string) (f float64, unit string, err error) {
-	if !strings.HasPrefix(l, "calc(") && !strings.HasSuffix(l, ")") {
+	if strings.Contains(l, "var(") {
+		l = cs.ResolveVars(l)
+	}
+
+	if !strings.HasPrefix(l, "calc(") || !strings.HasSuffix(l, ")") {
 		return 0, "", fmt.Errorf("wrong format")
 	}
-	l = strings.TrimPrefix(l, "calc(")
-	l = strings.TrimSuffix(l, ")")
-	if len(l) > 50 {
-		return 0, "", fmt.Errorf("parse expression: %v", l)
+	expr := strings.TrimPrefix(l, "calc(")
+	expr = strings.TrimSuffix(expr, ")")
+	if len(expr) > 500 { // Increased limit for complex expressions with variables
+		return 0, "", fmt.Errorf("parse expression: %v", expr)
 	}
-	l = strings.ReplaceAll(l, "px", "")
-	for _, u := range []string{"rem", "em", "%", "vw", "vh"} {
-		if !strings.Contains(l, u) {
+
+	// Pre-process units: replace absolute units with their pixel values
+	// and relative units with their computed values based on the context.
+	units := []string{"rem", "em", "vw", "vh", "cm", "mm", "in", "pt", "pc", "px", "deg", "rad", "grad", "turn", "%"}
+	// Sort by length descending to avoid partial matches (e.g. 'em' before 'rem')
+	for i := 0; i < len(units); i++ {
+		for j := i + 1; j < len(units); j++ {
+			if len(units[i]) < len(units[j]) {
+				units[i], units[j] = units[j], units[i]
+			}
+		}
+	}
+
+	var unitType string
+	for _, u := range units {
+		if !strings.Contains(expr, u) {
 			continue
 		}
-		r, _, err := length(cs, "1"+u)
-		if err != nil {
-			return 0, "", fmt.Errorf("u %v: %v", u, err)
-		}
-		l = strings.ReplaceAll(l, u, fmt.Sprintf("*%v", r))
+		// Match number followed by unit
+		re := regexp.MustCompile(`([0-9.]+)\s*` + u)
+		expr = re.ReplaceAllStringFunc(expr, func(m string) string {
+			numStr := re.FindStringSubmatch(m)[1]
+			val, _ := strconv.ParseFloat(numStr, 64)
+
+			// Transform to a common base (px for lengths, rad for angles)
+			switch u {
+			case "cm":
+				val *= 96 / 2.54
+			case "mm":
+				val *= 96 / 25.4
+			case "in":
+				val *= 96
+			case "pt":
+				val *= 96.0 / 72.0
+			case "pc":
+				val *= 16
+			case "deg":
+				val = val * math.Pi / 180.0
+			case "grad":
+				val = val * math.Pi / 200.0
+			case "turn":
+				val = val * 2 * math.Pi
+			case "rem", "em", "vw", "vh", "%":
+				// These need context from cs
+				v, _, err := ParseLength(cs, numStr+u)
+				if err == nil {
+					val = v
+				}
+			}
+			switch u {
+			case "deg", "rad", "grad", "turn":
+				unitType = "A"
+			case "%":
+				if unitType == "" {
+					unitType = "P"
+				}
+			default:
+				unitType = "L"
+			}
+			return fmt.Sprintf("%f", val)
+		})
 	}
-	if !reBcInput.MatchString(l) {
-		return 0, "", fmt.Errorf("parse expression: %v", l)
+
+	// Handle sign(), abs(), min(), max(), clamp()
+	// (Normalized by exprParser)
+
+	// Very basic evaluator for simple expressions.
+	// For production, we'd use a real parser. Here we use an opportunistic approach.
+	// We'll use a simple regex-based replacement for +, -, *, /
+	// Note: CSS calc requires spaces around + and -
+
+	// For now, let's use a simple goja runtime for evaluation as it's already a dependency
+	// and handles the math functions perfectly.
+	val, err := evalExpr(expr)
+	if err != nil {
+		return 0, "", err
 	}
-	cmd := exec.Command("bc")
-	cmd.Stdin = strings.NewReader(l + "\n")
-	var out bytes.Buffer
-	var er bytes.Buffer
-	cmd.Stdout = &out
-	cmd.Stderr = &er
-	if e := er.String(); e != "" {
-		log.Errorf("bc: %v", e)
+	unit = ""
+	if unitType == "L" {
+		unit = "px"
+	} else if unitType == "A" {
+		unit = "rad"
+	} else if unitType == "P" {
+		unit = "%"
 	}
-	if err = cmd.Run(); err != nil {
-		return
-	}
-	f, err = strconv.ParseFloat(strings.TrimSpace(out.String()), 64)
-	return
+	return val, unit, nil
 }
 
-func length(cs *Map, l string) (f float64, unit string, err error) {
+func evalExpr(expr string) (float64, error) {
+
+	// Use goja for safe mathematical evaluation
+	// (Avoid eval() directly if possible, but here we control the input tokens primarily)
+	// Actually, let's just use a simple regex to ensure only safe chars are present
+	if !reBcInput.MatchString(expr) {
+		return 0, fmt.Errorf("invalid characters in expression: %v", expr)
+	}
+
+	// We can't easily use goja here without passing the JS object which might be overkill
+	// but since it's already in the project, we can create a small ephemeral runtime.
+	// However, to keep style independent of js package, let's do a simple implementation.
+
+	// Fallback to a very simple shunting-yard or similar?
+	// Actually, if we're in 'style' package, we shouldn't depend on 'js' package.
+	// Let's implement a very simple recursive descent parser for basic math.
+
+	p := &exprParser{tokens: tokenize(expr)}
+	return p.parseExpression()
+}
+
+type exprParser struct {
+	tokens []string
+	pos    int
+}
+
+func tokenize(expr string) []string {
+	// Simple tokenizer for numbers, operators, parens, and units
+	re := regexp.MustCompile(`[0-9.]+%?|Math\.[a-z]+\(|[a-z]+\(|[a-zA-Z_][a-zA-Z0-9_-]*|[+\-*/()]|,`)
+	return re.FindAllString(expr, -1)
+}
+
+func (p *exprParser) parseExpression() (float64, error) {
+	return p.parseAddition()
+}
+
+func (p *exprParser) parseAddition() (float64, error) {
+	val, err := p.parseMultiplication()
+	if err != nil {
+		return 0, err
+	}
+	for p.pos < len(p.tokens) {
+		op := p.tokens[p.pos]
+		if op != "+" && op != "-" {
+			break
+		}
+		p.pos++
+		next, err := p.parseMultiplication()
+		if err != nil {
+			return 0, err
+		}
+		if op == "+" {
+			val += next
+		} else {
+			val -= next
+		}
+	}
+	return val, nil
+}
+
+func (p *exprParser) parseMultiplication() (float64, error) {
+	val, err := p.parsePrimary()
+	if err != nil {
+		return 0, err
+	}
+	for p.pos < len(p.tokens) {
+		op := p.tokens[p.pos]
+		if op != "*" && op != "/" {
+			break
+		}
+		p.pos++
+		next, err := p.parsePrimary()
+		if err != nil {
+			return 0, err
+		}
+		if op == "*" {
+			val *= next
+		} else {
+			if next == 0 {
+				return 0, fmt.Errorf("division by zero")
+			}
+			val /= next
+		}
+	}
+	return val, nil
+}
+
+func (p *exprParser) parsePrimary() (float64, error) {
+	if p.pos >= len(p.tokens) {
+		return 0, fmt.Errorf("unexpected end of expression")
+	}
+	t := p.tokens[p.pos]
+	p.pos++
+
+	if t == "-" {
+		val, err := p.parsePrimary()
+		return -val, err
+	}
+	if t == "+" {
+		return p.parsePrimary()
+	}
+
+	if t == "(" {
+		val, err := p.parseExpression()
+		if err != nil {
+			return 0, err
+		}
+		if p.pos >= len(p.tokens) || p.tokens[p.pos] != ")" {
+			return 0, fmt.Errorf("expected ')'")
+		}
+		p.pos++
+		return val, nil
+	}
+
+	if strings.Contains(t, "Math.") || strings.HasSuffix(t, "(") || t == "clamp" {
+		// Handle functions
+		name := strings.TrimSuffix(t, "(")
+		name = strings.TrimPrefix(name, "Math.")
+
+		args := make([]float64, 0)
+		for {
+			arg, err := p.parseExpression()
+			if err != nil {
+				return 0, err
+			}
+			args = append(args, arg)
+			if p.pos >= len(p.tokens) {
+				return 0, fmt.Errorf("unexpected end of function")
+			}
+			if p.tokens[p.pos] == ")" {
+				p.pos++
+				break
+			}
+			if p.tokens[p.pos] == "," {
+				p.pos++
+				continue
+			}
+			return 0, fmt.Errorf("expected ',' or ')' in function %s", name)
+		}
+
+		switch name {
+		case "sign":
+			if args[0] > 0 {
+				return 1, nil
+			} else if args[0] < 0 {
+				return -1, nil
+			} else {
+				return 0, nil
+			}
+		case "abs":
+			return math.Abs(args[0]), nil
+		case "min":
+			minVal := args[0]
+			for _, a := range args[1:] {
+				if a < minVal {
+					minVal = a
+				}
+			}
+			return minVal, nil
+		case "max":
+			maxVal := args[0]
+			for _, a := range args[1:] {
+				if a > maxVal {
+					maxVal = a
+				}
+			}
+			return maxVal, nil
+		case "clamp":
+			if len(args) != 3 {
+				return 0, fmt.Errorf("clamp expects 3 arguments")
+			}
+			return math.Min(math.Max(args[1], args[0]), args[2]), nil
+		default:
+			return 0, fmt.Errorf("unknown function: %s", name)
+		}
+	}
+
+	f, err := strconv.ParseFloat(t, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid number: %s", t)
+	}
+	return f, nil
+}
+
+func nearestQueryContainer(node DomTree) (inlineSize, blockSize float64, ok bool) {
+	if node == nil {
+		return 0, 0, false
+	}
+
+	var parent DomTree
+	if p, hasParent := node.Parent(); hasParent {
+		parent = p
+	}
+	for cur := parent; cur != nil; {
+		s := cur.Style()
+		containerType := strings.TrimSpace(strings.ToLower(s.Css("container-type")))
+		if containerType == "inline-size" || containerType == "size" {
+			inlineSize = float64(s.Width())
+			blockSize = float64(s.Height())
+			if blockSize == 0 {
+				blockSize = inlineSize
+			}
+			if inlineSize > 0 {
+				return inlineSize, blockSize, true
+			}
+		}
+		next, hasNext := cur.Parent()
+		if !hasNext {
+			break
+		}
+		cur = next
+	}
+
+	// Fallback to immediate parent dimensions when no explicit container exists.
+	if parent != nil {
+		s := parent.Style()
+		inlineSize = float64(s.Width())
+		blockSize = float64(s.Height())
+		if blockSize == 0 {
+			blockSize = inlineSize
+		}
+		if inlineSize > 0 {
+			return inlineSize, blockSize, true
+		}
+	}
+
+	return 0, 0, false
+}
+
+func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 	var s string
 
 	if l == "auto" || l == "inherit" || l == "initial" || l == "0" {
@@ -640,7 +2473,7 @@ func length(cs *Map, l string) (f float64, unit string, err error) {
 		return calc(cs, l)
 	}
 
-	for _, suffix := range []string{"px", "%", "rem", "em", "ex", "vw", "vh", "mm"} {
+	for _, suffix := range []string{"px", "%", "rem", "em", "ex", "vw", "vh", "cm", "mm", "in", "pt", "pc", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax"} {
 		if strings.HasSuffix(l, suffix) {
 			if s = strings.TrimSuffix(l, suffix); s != "" {
 				f, err = strconv.ParseFloat(s, 64)
@@ -656,8 +2489,11 @@ func length(cs *Map, l string) (f float64, unit string, err error) {
 	switch unit {
 	case "px":
 	case "rem":
-		// TODO: use font size from root element
-		f *= FontBaseSize
+		if cs != nil && cs.DomTree != nil {
+			f *= cs.DomTree.Root().Style().FontHeight()
+		} else {
+			f *= FontBaseSize
+		}
 	case "em", "ex":
 		// TODO: distinguish between em and ex
 		if cs == nil {
@@ -670,22 +2506,47 @@ func length(cs *Map, l string) (f float64, unit string, err error) {
 	case "vh":
 		f *= float64(WindowHeight) / 100.0
 	case "%":
-		if cs == nil {
-			return 0.0, "%", nil
+		if cs == nil || cs.DomTree == nil {
+			return f, "%", nil
 		}
-		var wp int
+		wp := WindowWidth
 		if p, ok := cs.DomTree.Parent(); ok {
 			wp = p.Style().baseWidth()
-		} else {
-			log.Printf("%% unit used in root element")
+			if wp == 0 {
+				wp = p.Style().Width()
+			}
 		}
 		f *= 0.01 * float64(wp)
+	case "cm":
+		f *= 96 / 2.54
 	case "mm":
-		dpi := 100
-		if dui != nil && dui.Display != nil && dui.Display.DPI != 0 {
-			dpi = dui.Display.DPI
+		f *= 96 / 25.4
+	case "in":
+		f *= 96
+	case "pt":
+		f *= 96.0 / 72.0
+	case "pc":
+		f *= 16
+	case "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax":
+		if cs == nil || cs.DomTree == nil {
+			return 0, unit, nil
 		}
-		f *= float64(dpi) / 25.4
+		inlineSize, blockSize, ok := nearestQueryContainer(cs.DomTree)
+		if !ok {
+			return 0, unit, nil
+		}
+		inlinePct := inlineSize / 100.0
+		blockPct := blockSize / 100.0
+		switch unit {
+		case "cqw", "cqi":
+			f *= inlinePct
+		case "cqh", "cqb":
+			f *= blockPct
+		case "cqmin":
+			f *= math.Min(inlinePct, blockPct)
+		case "cqmax":
+			f *= math.Max(inlinePct, blockPct)
+		}
 	default:
 		return f, unit, fmt.Errorf("unknown suffix: %v", l)
 	}
@@ -693,27 +2554,48 @@ func length(cs *Map, l string) (f float64, unit string, err error) {
 	return
 }
 
-func (cs *Map) Height() int {
+func (cs Map) Height() int {
 	d, ok := cs.Declarations["height"]
-	if ok {
-		f, _, err := length(cs, d.Val)
-		if err != nil {
-			log.Errorf("cannot parse height: %v", err)
-		}
-		return int(f)
+	if !ok {
+		return 0
 	}
-	return 0
+	f, _, err := ParseLength(&cs, d.Val)
+	if err != nil {
+		log.Errorf("cannot parse height: %v", err)
+	}
+	h := int(f)
+	if cs.BoxSizing() == "border-box" {
+		h -= cs.VerticalPadding() + cs.VerticalBorder()
+		if h < 0 {
+			h = 0
+		}
+	}
+	return h
 }
 
 func (cs Map) Width() int {
 	w := cs.width()
 	if w > 0 {
+		if cs.BoxSizing() == "border-box" {
+			w -= cs.HorizontalPadding() + cs.HorizontalBorder()
+			if w < 0 {
+				w = 0
+			}
+		}
+
 		if d, ok := cs.Declarations["max-width"]; ok {
-			f, _, err := length(&cs, d.Val)
+			f, _, err := ParseLength(&cs, d.Val)
 			if err != nil {
 				log.Errorf("cannot parse width: %v", err)
 			}
-			if mw := int(f); 0 < mw && mw < w {
+			mw := int(f)
+			if cs.BoxSizing() == "border-box" {
+				mw -= cs.HorizontalPadding() + cs.HorizontalBorder()
+				if mw < 0 {
+					mw = 0
+				}
+			}
+			if 0 < mw && mw < w {
 				return int(mw)
 			}
 		}
@@ -724,7 +2606,7 @@ func (cs Map) Width() int {
 func (cs Map) width() int {
 	d, ok := cs.Declarations["width"]
 	if ok {
-		f, _, err := length(&cs, d.Val)
+		f, _, err := ParseLength(&cs, d.Val)
 		if err != nil {
 			log.Errorf("cannot parse width: %v", err)
 		}
@@ -740,8 +2622,16 @@ func (cs Map) width() int {
 
 // baseWidth to calculate relative widths
 func (cs Map) baseWidth() int {
-	if w := cs.Width(); w != 0 {
-		return w
+	if cs.DomTree == nil {
+		return WindowWidth
+	}
+	if d, ok := cs.Declarations["width"]; ok {
+		v := strings.TrimSpace(d.Val)
+		if v != "" && !strings.Contains(v, "%") {
+			if f, _, err := ParseLength(&cs, v); err == nil && f > 0 {
+				return int(f)
+			}
+		}
 	}
 	if p, ok := cs.DomTree.Parent(); !ok {
 		return WindowWidth
@@ -750,20 +2640,221 @@ func (cs Map) baseWidth() int {
 	}
 }
 
-func (cs Map) Css(propName string) string {
-	d, ok := cs.Declarations[propName]
-	if !ok {
-		return ""
+func (cs Map) BoxSizing() string {
+	if d, ok := cs.Declarations["box-sizing"]; ok {
+		return d.Val
 	}
-	return d.Val
+	return "content-box"
 }
 
-func (cs *Map) CssPx(propName string) (l int, err error) {
+func (cs Map) HorizontalPadding() int {
+	pl, _, _ := ParseLength(&cs, cs.Css("padding-left"))
+	pr, _, _ := ParseLength(&cs, cs.Css("padding-right"))
+	return int(pl + pr)
+}
+
+func (cs Map) VerticalPadding() int {
+	pt, _, _ := ParseLength(&cs, cs.Css("padding-top"))
+	pb, _, _ := ParseLength(&cs, cs.Css("padding-bottom"))
+	return int(pt + pb)
+}
+
+func (cs Map) HorizontalBorder() int {
+	bl, _, _ := ParseLength(&cs, cs.Css("border-left-width"))
+	br, _, _ := ParseLength(&cs, cs.Css("border-right-width"))
+	return int(bl + br)
+}
+
+func (cs Map) VerticalBorder() int {
+	bt, _, _ := ParseLength(&cs, cs.Css("border-top-width"))
+	bb, _, _ := ParseLength(&cs, cs.Css("border-bottom-width"))
+	return int(bt + bb)
+}
+
+var colorProperties = map[string]bool{
+	"color":                     true,
+	"background-color":          true,
+	"border-top-color":          true,
+	"border-right-color":        true,
+	"border-bottom-color":       true,
+	"border-left-color":         true,
+	"outline-color":             true,
+	"stop-color":                true,
+	"flood-color":               true,
+	"lighting-color":            true,
+	"text-decoration-color":     true,
+	"text-emphasis-color":       true,
+	"caret-color":               true,
+	"column-rule-color":         true,
+	"border-block-start-color":  true,
+	"border-block-end-color":    true,
+	"border-inline-start-color": true,
+	"border-inline-end-color":   true,
+}
+
+func isColorProperty(prop string) bool {
+	return colorProperties[prop]
+}
+
+func (cs Map) RawCss(propName string) string {
+	d, ok := cs.Declarations[propName]
+	if ok {
+		return d.Val
+	}
+	// Try to inherit if it's a known inheritable property or custom property
+	// Custom properties are inherited by default.
+	if isInheritable(propName) || strings.HasPrefix(propName, "--") {
+		if cs.DomTree != nil {
+			if p, ok := cs.DomTree.Parent(); ok {
+				return p.Style().RawCss(propName)
+			}
+		}
+	}
+	return ""
+}
+
+func (cs Map) Css(propName string) string {
+	val := cs.RawCss(propName)
+
+	if strings.Contains(val, "var(") {
+		val = cs.ResolveVars(val)
+	}
+
+	if strings.Contains(val, "calc(") {
+		if f, unit, err := calc(&cs, val); err == nil {
+			if unit == "rad" {
+				// Convert back to deg for serialization
+				f = f * 180 / math.Pi
+				unit = "deg"
+			}
+			if unit == "%" && propName == "opacity" {
+				f /= 100.0
+				unit = ""
+			}
+			// Clamping for non-negative properties
+			switch propName {
+			case "tab-size", "opacity", "width", "height", "padding-top", "padding-right", "padding-bottom", "padding-left", "margin-top", "margin-right", "margin-bottom", "margin-left":
+				if f < 0 {
+					f = 0
+				}
+			}
+			if propName == "opacity" && f > 1 {
+				f = 1
+			}
+
+			if unit == "" {
+				val = fmt.Sprintf("%g", f)
+			} else if unit == "%" {
+				val = fmt.Sprintf("%g%%", f)
+			} else {
+				val = fmt.Sprintf("%g%s", f, unit)
+			}
+		}
+	}
+
+	if isColorProperty(propName) {
+		return CanonicalizeColor(&cs, val)
+	}
+	return val
+}
+
+func (cs Map) ResolveVars(val string) string {
+	return cs.resolveVarsInternal(val, make(map[string]bool))
+}
+
+func (cs Map) resolveVarsInternal(val string, activeVars map[string]bool) string {
+	// Standardize: find first var(
+	start := strings.Index(val, "var(")
+	if start == -1 {
+		return val
+	}
+
+	// Find matching )
+	end := -1
+	depth := 1
+	for i := start + 4; i < len(val); i++ {
+		if val[i] == '(' {
+			depth++
+		} else if val[i] == ')' {
+			depth--
+			if depth == 0 {
+				end = i
+				break
+			}
+		}
+	}
+	if end == -1 {
+		return val // Invalid var()
+	}
+
+	content := val[start+4 : end]
+	// split by comma, but only top-level comma
+	varName := ""
+	fallback := ""
+	commaIdx := -1
+	d := 0
+	for i, c := range content {
+		if c == '(' {
+			d++
+		} else if c == ')' {
+			d--
+		} else if c == ',' && d == 0 {
+			commaIdx = i
+			break
+		}
+	}
+
+	if commaIdx != -1 {
+		varName = strings.TrimSpace(content[:commaIdx])
+		fallback = strings.TrimSpace(content[commaIdx+1:])
+	} else {
+		varName = strings.TrimSpace(content)
+	}
+
+	if activeVars[varName] {
+		// Circular dependency detected
+		return ""
+	}
+
+	// Look for variable in current node or ancestors
+	res := cs.RawCss(varName)
+	var resolved string
+	if res == "" {
+		if fallback == "" {
+			resolved = ""
+		} else {
+			resolved = cs.resolveVarsInternal(fallback, activeVars)
+		}
+	} else {
+		newActive := make(map[string]bool)
+		for k, v := range activeVars {
+			newActive[k] = v
+		}
+		newActive[varName] = true
+		resolved = cs.resolveVarsInternal(res, newActive)
+	}
+
+	// Now replace the WHOLE var(...) with the resolved value
+	// and continue searching for more var() in the remaining string
+	newVal := val[:start] + resolved + val[end+1:]
+	return cs.resolveVarsInternal(newVal, activeVars)
+}
+
+func isInheritable(prop string) bool {
+	// Very incomplete list of inheritable properties
+	switch prop {
+	case "color", "font-family", "font-size", "font-style", "font-variant", "font-weight", "letter-spacing", "line-height", "text-align", "text-indent", "text-transform", "visibility", "white-space", "word-spacing":
+		return true
+	}
+	return false
+}
+
+func (cs Map) CssPx(propName string) (l int, err error) {
 	d, ok := cs.Declarations[propName]
 	if !ok {
 		return 0, fmt.Errorf("property doesn't exist")
 	}
-	f, _, err := length(cs, d.Val)
+	f, _, err := ParseLength(&cs, d.Val)
 	if err != nil {
 		return 0, err
 	}
@@ -771,9 +2862,23 @@ func (cs *Map) CssPx(propName string) (l int, err error) {
 	return
 }
 
-func (cs Map) SetCss(k, v string) {
-	cs.Declarations[k] = Declaration{
+func (cs *Map) SetCss(k, v string) {
+	if cs.Declarations == nil {
+		cs.Declarations = make(map[string]Declaration)
+	}
+	d := Declaration{
 		Prop: k,
 		Val:  v,
 	}
+	for _, ed := range ExpandShorthand(d) {
+		cs.Declarations[ed.Prop] = ed
+	}
+}
+
+func (cs Map) Length(propName string) (f float64, unit string, err error) {
+	d, ok := cs.Declarations[propName]
+	if !ok {
+		return 0, "", fmt.Errorf("property doesn't exist")
+	}
+	return ParseLength(nil, d.Val)
 }

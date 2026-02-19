@@ -3,7 +3,6 @@ package js
 import (
 	"strconv"
 	"strings"
-	"unicode/utf16"
 
 	"github.com/dop251/goja"
 	"github.com/psilva261/mycel/nodes"
@@ -18,6 +17,14 @@ func (js *JS) isHTMLDocument(n *nodes.Node) bool {
 	doc := n.OwnerDocument()
 	if doc == nil && n.Type() == html.DocumentNode {
 		doc = n
+	}
+	if doc == nil {
+		for cur := n; cur != nil; cur = cur.ParentNode() {
+			if cur.Type() == html.DocumentNode {
+				doc = cur
+				break
+			}
+		}
 	}
 	if doc != nil {
 		if obj, ok := js.nodeCache[doc]; ok {
@@ -98,7 +105,9 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 	js.nodeCache[n] = obj
 
 	if id := n.Attr("id"); id != "" {
-		js.Runtime.GlobalObject().Set(id, obj)
+		if doc := n.OwnerDocument(); doc != nil && !doc.IsSecondary {
+			js.Runtime.GlobalObject().Set(id, obj)
+		}
 	}
 
 	isElementLike := n.Type() == html.ElementNode
@@ -136,6 +145,56 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 			pName = "HTMLScriptElement"
 		case "style":
 			pName = "HTMLStyleElement"
+		case "title":
+			pName = "HTMLTitleElement"
+		case "meta":
+			pName = "HTMLMetaElement"
+		case "link":
+			pName = "HTMLLinkElement"
+		case "tr":
+			pName = "HTMLTableRowElement"
+		case "td":
+			pName = "HTMLTableCellElement"
+		case "th":
+			pName = "HTMLTableHeaderCellElement"
+		case "caption":
+			pName = "HTMLTableCaptionElement"
+		case "col", "colgroup":
+			pName = "HTMLTableColElement"
+		case "table":
+			pName = "HTMLTableElement"
+		case "tbody", "thead", "tfoot":
+			pName = "HTMLTableSectionElement"
+		case "fieldset":
+			pName = "HTMLFieldSetElement"
+		case "datalist":
+			pName = "HTMLDataListElement"
+		case "optgroup":
+			pName = "HTMLOptGroupElement"
+		case "textarea":
+			pName = "HTMLTextAreaElement"
+		case "iframe":
+			pName = "HTMLIFrameElement"
+		case "br":
+			pName = "HTMLBRElement"
+		case "hr":
+			pName = "HTMLHRElement"
+		case "li":
+			pName = "HTMLLIElement"
+		case "ol":
+			pName = "HTMLOListElement"
+		case "ul":
+			pName = "HTMLUListElement"
+		case "dl":
+			pName = "HTMLDListElement"
+		case "blockquote", "q":
+			pName = "HTMLQuoteElement"
+		case "del", "ins":
+			pName = "HTMLModElement"
+		case "menuitem":
+			pName = "HTMLMenuItemElement"
+		case "h1", "h2", "h3", "h4", "h5", "h6":
+			pName = "HTMLHeadingElement"
 		default:
 			betterName := "HTML" + strings.ToUpper(tagName[:1]) + tagName[1:] + "Element"
 			if _, ok := js.protos[betterName]; ok {
@@ -183,10 +242,12 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 				if err != nil {
 					return goja.Undefined()
 				}
-				for _, h := range nodes_list {
-					parent.InsertBefore(nodes.NewNodeTree(h, style.Map{}, make(map[*html.Node]style.Map), nil), n)
-				}
-				n.Remove()
+				js.withScriptExecutionSuppressed(func() {
+					for _, h := range nodes_list {
+						parent.InsertBefore(nodes.NewNodeTree(h, style.Map{}, make(map[*html.Node]style.Map), nil), n)
+					}
+					n.Remove()
+				})
 				return goja.Undefined()
 			}),
 			goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -709,6 +770,11 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			}
 			val := call.Argument(0).String()
 			n.SetTextContent(val)
+			if n.Type() == html.ElementNode && strings.ToLower(n.Data()) == "style" {
+				js.maybeRefreshStylesForMutation(n)
+			} else if p := n.ParentNode(); p != nil && p.Type() == html.ElementNode && strings.ToLower(p.Data()) == "style" {
+				js.maybeRefreshStylesForMutation(p)
+			}
 			return goja.Undefined()
 		}),
 		goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -777,6 +843,7 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		js.checkPreInsertionValidity(n, other, nil, false)
 
 		n.AppendChild(other)
+		js.maybeExecuteInsertedNode(other)
 		return arg
 	})
 
@@ -822,6 +889,7 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		js.checkPreInsertionValidity(n, newNode, refNode, false)
 
 		n.InsertBefore(newNode, refNode)
+		js.maybeExecuteInsertedNode(newNode)
 		return newArg
 	})
 
@@ -850,6 +918,7 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		js.checkPreInsertionValidity(n, newChild, oldChild, true)
 
 		n.ReplaceChild(newChild, oldChild)
+		js.maybeExecuteInsertedNode(newChild)
 		return oldArg
 	})
 
@@ -921,6 +990,35 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			n := js.unwrapNode(call.This)
 			if n != nil {
 				return vm.ToValue(js.domNodeName(n))
+			}
+			return goja.Null()
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	nodeProto.DefineAccessorProperty("namespaceURI",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil || n.DomSubtree == nil {
+				return goja.Null()
+			}
+			ns := strings.TrimSpace(n.DomSubtree.Namespace)
+			if ns == "" {
+				if n.Type() == html.ElementNode && js.isHTMLDocument(n.OwnerDocument()) {
+					return vm.ToValue("http://www.w3.org/1999/xhtml")
+				}
+				return goja.Null()
+			}
+			return vm.ToValue(ns)
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	nodeProto.DefineAccessorProperty("prefix",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil || n.DomSubtree == nil {
+				return goja.Null()
+			}
+			data := n.DomSubtree.Data
+			if idx := strings.Index(data, ":"); idx > 0 {
+				return vm.ToValue(data[:idx])
 			}
 			return goja.Null()
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -1141,18 +1239,43 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 	js.addChildNodeMethods(charDataProto)
 	js.addNonDocumentTypeChildNodeMethods(charDataProto)
 
+	vm.Set("_create_Text", func(call goja.FunctionCall) goja.Value {
+		n := &nodes.Node{
+			DomSubtree: &html.Node{Type: html.TextNode},
+			Wrappable:  true,
+		}
+		res := js.wrapNode(n).ToObject(vm)
+		res.SetPrototype(js.protos["Text"])
+		return res
+	})
+	vm.Set("_create_Comment", func(call goja.FunctionCall) goja.Value {
+		n := &nodes.Node{
+			DomSubtree: &html.Node{Type: html.CommentNode},
+			Wrappable:  true,
+		}
+		res := js.wrapNode(n).ToObject(vm)
+		res.SetPrototype(js.protos["Comment"])
+		return res
+	})
+
 	charDataProto.DefineAccessorProperty("data",
 		js.Runtime.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
 			if n != nil {
-				return js.Runtime.ToValue(n.Data())
+				return js.utf16ToValue(js.goStrToUtf16(n.Data()))
 			}
 			return goja.Null()
 		}),
 		js.Runtime.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
 			if n != nil {
-				n.SetData(call.Argument(0).String())
+				arg := call.Argument(0)
+				if goja.IsNull(arg) {
+					n.SetData("")
+				} else {
+					u16 := js.valueToUtf16(arg)
+					n.SetData(js.utf16ToGoStr(u16))
+				}
 			}
 			return goja.Undefined()
 		}),
@@ -1162,7 +1285,7 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 		js.Runtime.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
 			if n != nil {
-				return js.Runtime.ToValue(len(utf16.Encode([]rune(n.Data()))))
+				return js.Runtime.ToValue(len(js.goStrToUtf16(n.Data())))
 			}
 			return js.Runtime.ToValue(0)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -1175,8 +1298,10 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 		if len(call.Arguments) < 1 {
 			panic(vm.NewTypeError("appendData requires 1 argument"))
 		}
-		data := call.Argument(0).String()
-		n.SetData(n.Data() + data)
+		u16 := js.goStrToUtf16(n.Data())
+		u16Data := js.valueToUtf16(call.Argument(0))
+		u16 = append(u16, u16Data...)
+		n.SetData(js.utf16ToGoStr(u16))
 		return goja.Undefined()
 	})
 
@@ -1189,14 +1314,13 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 			panic(vm.NewTypeError("insertData requires 2 arguments"))
 		}
 		offset := int(js.ToUint32(call.Argument(0)))
-		data := call.Argument(1).String()
-		u16 := utf16.Encode([]rune(n.Data()))
+		u16 := js.goStrToUtf16(n.Data())
 		if offset < 0 || offset > len(u16) {
 			js.throwDOMException("IndexSizeError", "Index out of bounds")
 		}
-		dataU16 := utf16.Encode([]rune(data))
-		resU16 := append(u16[:offset], append(dataU16, u16[offset:]...)...)
-		n.SetData(string(utf16.Decode(resU16)))
+		u16Data := js.valueToUtf16(call.Argument(1))
+		resU16 := append(u16[:offset], append(u16Data, u16[offset:]...)...)
+		n.SetData(js.utf16ToGoStr(resU16))
 		return goja.Undefined()
 	})
 
@@ -1210,7 +1334,7 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 		}
 		offset := int(js.ToUint32(call.Argument(0)))
 		count := int(js.ToUint32(call.Argument(1)))
-		u16 := utf16.Encode([]rune(n.Data()))
+		u16 := js.goStrToUtf16(n.Data())
 		if offset < 0 || offset > len(u16) {
 			js.throwDOMException("IndexSizeError", "Index out of bounds")
 		}
@@ -1219,7 +1343,7 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 			end = len(u16)
 		}
 		resU16 := append(u16[:offset], u16[end:]...)
-		n.SetData(string(utf16.Decode(resU16)))
+		n.SetData(js.utf16ToGoStr(resU16))
 		return goja.Undefined()
 	})
 
@@ -1233,8 +1357,7 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 		}
 		offset := int(js.ToUint32(call.Argument(0)))
 		count := int(js.ToUint32(call.Argument(1)))
-		data := call.Argument(2).String()
-		u16 := utf16.Encode([]rune(n.Data()))
+		u16 := js.goStrToUtf16(n.Data())
 		if offset < 0 || offset > len(u16) {
 			js.throwDOMException("IndexSizeError", "Index out of bounds")
 		}
@@ -1242,9 +1365,9 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 		if end > len(u16) {
 			end = len(u16)
 		}
-		dataU16 := utf16.Encode([]rune(data))
-		resU16 := append(u16[:offset], append(dataU16, u16[end:]...)...)
-		n.SetData(string(utf16.Decode(resU16)))
+		u16Data := js.valueToUtf16(call.Argument(2))
+		resU16 := append(u16[:offset], append(u16Data, u16[end:]...)...)
+		n.SetData(js.utf16ToGoStr(resU16))
 		return goja.Undefined()
 	})
 
@@ -1258,7 +1381,7 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 		}
 		offset := int(js.ToUint32(call.Argument(0)))
 		count := int(js.ToUint32(call.Argument(1)))
-		u16 := utf16.Encode([]rune(n.Data()))
+		u16 := js.goStrToUtf16(n.Data())
 		if offset < 0 || offset > len(u16) {
 			js.throwDOMException("IndexSizeError", "Index out of bounds")
 		}
@@ -1266,7 +1389,7 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 		if end > len(u16) {
 			end = len(u16)
 		}
-		return vm.ToValue(string(utf16.Decode(u16[offset:end])))
+		return js.utf16ToValue(u16[offset:end])
 	})
 
 	textProto := js.protos["Text"]
@@ -1276,13 +1399,12 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 			panic(vm.NewTypeError("splitText called on non-Text node"))
 		}
 		offset := int(js.ToUint32(call.Argument(0)))
-		u16 := utf16.Encode([]rune(n.Data()))
+		u16 := js.goStrToUtf16(n.Data())
 		if offset < 0 || offset > len(u16) {
 			js.throwDOMException("IndexSizeError", "Index out of bounds")
 		}
-
-		newData := string(utf16.Decode(u16[offset:]))
-		n.SetData(string(utf16.Decode(u16[:offset])))
+		newData := js.utf16ToGoStr(u16[offset:])
+		n.SetData(js.utf16ToGoStr(u16[:offset]))
 
 		newNode := &nodes.Node{
 			DomSubtree: &html.Node{
@@ -1299,11 +1421,25 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 
 		return js.wrapNode(newNode)
 	})
+
+	vm.RunString(`
+		Comment = function(data) {
+			const c = _create_Comment();
+			c.data = (data === undefined) ? "" : String(data);
+			return c;
+		};
+		Text = function(data) {
+			const t = _create_Text();
+			t.data = (data === undefined) ? "" : String(data);
+			return t;
+		};
+	`)
 }
 
 func (js *JS) initDocumentTypePrototype(createProto func(string, *goja.Object) *goja.Object) {
 	vm := js.Runtime
 	proto := createProto("DocumentType", js.protos["Node"])
+	js.addChildNodeMethods(proto)
 	js.DefineReadOnlyProperty(proto, "name", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
 		if n != nil {
@@ -1340,6 +1476,20 @@ func (js *JS) wrapDOMStringMap(n *nodes.Node) goja.Value {
 	proxyCtor, _ := goja.AssertConstructor(vm.Get("Proxy"))
 	handler := vm.NewObject()
 
+	// Helper to get all data-* attribute names as camelCase properties
+	getDataProps := func() []string {
+		var props []string
+		for _, attr := range n.DomSubtree.Attr {
+			if strings.HasPrefix(attr.Key, "data-") {
+				// Convert data-foo-bar to fooBar (camelCase)
+				name := attr.Key[5:] // Remove "data-"
+				camel := kebabToCamel(name)
+				props = append(props, camel)
+			}
+		}
+		return props
+	}
+
 	handler.Set("get", func(call goja.FunctionCall) goja.Value {
 		target := call.Argument(0).ToObject(vm)
 		propVal := call.Argument(1)
@@ -1349,10 +1499,12 @@ func (js *JS) wrapDOMStringMap(n *nodes.Node) goja.Value {
 			return target.GetSymbol(propVal.(*goja.Symbol))
 		}
 
+		// Check for existing property on target (like __node)
 		if val := target.Get(prop); val != nil && !goja.IsUndefined(val) {
 			return val
 		}
 
+		// Convert camelCase to data-kebab-case
 		attrName := "data-" + camelToKebab(prop)
 		if n.HasAttr(attrName) {
 			return vm.ToValue(n.Attr(attrName))
@@ -1363,10 +1515,79 @@ func (js *JS) wrapDOMStringMap(n *nodes.Node) goja.Value {
 
 	handler.Set("set", func(call goja.FunctionCall) goja.Value {
 		prop := call.Argument(1).String()
-		val := call.Argument(2).String()
+		val := call.Argument(2)
 		attrName := "data-" + camelToKebab(prop)
-		n.SetAttr(attrName, val)
+		if goja.IsUndefined(val) || goja.IsNull(val) {
+			n.RemoveAttribute(attrName)
+		} else {
+			n.SetAttr(attrName, val.String())
+		}
 		return vm.ToValue(true)
+	})
+
+	handler.Set("has", func(call goja.FunctionCall) goja.Value {
+		target := call.Argument(0).ToObject(vm)
+		propVal := call.Argument(1)
+		prop := propVal.String()
+
+		if _, ok := propVal.(*goja.Symbol); ok {
+			return vm.ToValue(target.GetSymbol(propVal.(*goja.Symbol)) != nil)
+		}
+
+		// Check target properties
+		if val := target.Get(prop); val != nil && !goja.IsUndefined(val) {
+			return vm.ToValue(true)
+		}
+
+		// Check data attributes
+		attrName := "data-" + camelToKebab(prop)
+		return vm.ToValue(n.HasAttr(attrName))
+	})
+
+	handler.Set("ownKeys", func(call goja.FunctionCall) goja.Value {
+		var keys []goja.Value
+
+		// Add all data-* properties (as camelCase)
+		for _, prop := range getDataProps() {
+			keys = append(keys, vm.ToValue(prop))
+		}
+
+		return vm.ToValue(keys)
+	})
+
+	handler.Set("getOwnPropertyDescriptor", func(call goja.FunctionCall) goja.Value {
+		prop := call.Argument(1).String()
+
+		// Don't expose internal properties
+		if strings.HasPrefix(prop, "__") {
+			return goja.Undefined()
+		}
+
+		// Check if it's a data attribute
+		attrName := "data-" + camelToKebab(prop)
+		if n.HasAttr(attrName) {
+			desc := vm.NewObject()
+			desc.Set("value", vm.ToValue(n.Attr(attrName)))
+			desc.Set("writable", true)
+			desc.Set("enumerable", true)
+			desc.Set("configurable", true)
+			return desc
+		}
+
+		return goja.Undefined()
+	})
+
+	handler.Set("deleteProperty", func(call goja.FunctionCall) goja.Value {
+		prop := call.Argument(1).String()
+
+		// Convert camelCase to data-kebab-case
+		attrName := "data-" + camelToKebab(prop)
+		if n.HasAttr(attrName) {
+			n.RemoveAttribute(attrName)
+			return vm.ToValue(true)
+		}
+
+		return vm.ToValue(false)
 	})
 
 	p, _ := proxyCtor(nil, obj, handler)
@@ -1437,17 +1658,27 @@ func (js *JS) wrapNamedNodeMap(n *nodes.Node) goja.Value {
 	})
 
 	handler.Set("ownKeys", func(call goja.FunctionCall) goja.Value {
-		target := call.Argument(0).ToObject(vm)
+		seen := make(map[string]bool)
 		var keys []goja.Value
+
+		// Add indexed properties
 		for i := 0; i < len(n.DomSubtree.Attr); i++ {
-			keys = append(keys, vm.ToValue(strconv.Itoa(i)))
+			key := strconv.Itoa(i)
+			seen[key] = true
+			keys = append(keys, vm.ToValue(key))
 		}
+
+		// Add named properties (attribute names)
 		for _, a := range n.DomSubtree.Attr {
-			keys = append(keys, vm.ToValue(a.Key))
+			if !seen[a.Key] {
+				seen[a.Key] = true
+				keys = append(keys, vm.ToValue(a.Key))
+			}
 		}
-		for _, k := range target.Keys() {
-			keys = append(keys, vm.ToValue(k))
-		}
+
+		// Note: Do NOT include methods like length, item, getNamedItem, etc.
+		// Only indexed and named properties per WebIDL spec
+
 		return vm.ToValue(keys)
 	})
 
