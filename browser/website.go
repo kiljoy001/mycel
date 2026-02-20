@@ -114,8 +114,9 @@ func (w *Website) layout(f mycel.Fetcher, htm string, layouting int) {
 		scripts = js.Scripts(nt, downloads)
 		w.b.fs.Update(f.Origin().String(), htm, csss, scripts)
 		w.b.fs.SetDOM(nt)
-		log.Infof("JS pipeline start")
-		w.b.js.Stop()
+		if w.b.js != nil {
+			w.b.js.Stop()
+		}
 		w.b.js, jsProcessed, changed, err = processJS2(f, nt, scripts...)
 		if changed && err == nil {
 			htm = jsProcessed
@@ -154,18 +155,32 @@ func (w *Website) layout(f mycel.Fetcher, htm string, layouting int) {
 		scroller.Free()
 		scroller = nil
 	}
-	scroller = duitx.NewScroll(dui, NewFlexBox(w.b, nt))
-	numElements := 0
-	TraverseTree(scroller, func(ui duit.UI) {
-		numElements++
-	})
-	w.UI = scroller
-	log.Printf("Layouting done (%v elements created)", numElements)
-	if numElements < 10 {
-		log.Errorf("Less than 10 elements layouted, seems css processing failed. Will layout without css")
-		nt = nodes.NewNodeTree(body, style.Map{}, make(map[*html.Node]style.Map), nil)
-		scroller = duitx.NewScroll(dui, NewFlexBox(w.b, nt))
+
+	if !Headless {
+		// Check if root is a grid container and use appropriate layout
+		var rootUI duit.UI
+		if nt.Style().IsGrid() {
+			log.Printf("Using GridBox layout for grid container root")
+			rootUI = NewGridBox(w.b, nt)
+		} else {
+			rootUI = NewFlexBox(w.b, nt)
+		}
+		scroller = duitx.NewScroll(dui, rootUI)
+		numElements := 0
+		TraverseTree(scroller, func(ui duit.UI) {
+			numElements++
+		})
 		w.UI = scroller
+		log.Printf("Layouting done (%v elements created)", numElements)
+		if numElements < 10 {
+			log.Errorf("Less than 10 elements layouted, seems css processing failed. Will layout without css")
+			nt = nodes.NewNodeTree(body, style.Map{}, make(map[*html.Node]style.Map), nil)
+			// Fallback always uses FlexBox
+			scroller = duitx.NewScroll(dui, NewFlexBox(w.b, nt))
+			w.UI = scroller
+		}
+	} else {
+		log.Infof("Headless: UI creation skipped")
 	}
 
 	w.b.fs.Update(f.Origin().String(), htm, csss, scripts)
@@ -180,10 +195,28 @@ func cssSrcs(f mycel.Fetcher, doc *html.Node) (srcs []string) {
 		switch n.Data() {
 		case "style":
 			if t := strings.ToLower(n.Attr("type")); t == "" || t == "text/css" {
-				srcs = append(srcs, n.ContentString(true))
+				css := n.ContentString(true)
+				log.Printf("css: include style tag (%d bytes)", len(css))
+				srcs = append(srcs, css)
+			} else {
+				log.Printf("css: skip style tag type=%v", t)
 			}
 		case "link":
-			isStylesheet := n.Attr("rel") == "stylesheet"
+			relTokens := strings.Fields(strings.ToLower(n.Attr("rel")))
+			hasStylesheetRel := false
+			hasAlternateRel := false
+			for _, tok := range relTokens {
+				if tok == "stylesheet" {
+					hasStylesheetRel = true
+				} else if tok == "alternate" {
+					hasAlternateRel = true
+				}
+			}
+			isStylesheet := hasStylesheetRel && !hasAlternateRel
+			linkType := strings.ToLower(strings.TrimSpace(n.Attr("type")))
+			if linkType != "" && linkType != "text/css" {
+				isStylesheet = false
+			}
 			if m := n.Attr("media"); m != "" {
 				matches, errMatch := style.MatchQuery(m, style.MediaValues)
 				if errMatch != nil {
@@ -197,19 +230,25 @@ func cssSrcs(f mycel.Fetcher, doc *html.Node) (srcs []string) {
 			if isStylesheet {
 				url, err := f.LinkedUrl(href)
 				if err != nil {
-					log.Errorf("error parsing %v", href)
+					log.Errorf("css: error parsing %v: %v", href, err)
 					return
 				}
+				log.Printf("css: downloading %v", url)
 				buf, contentType, err := f.Get(url)
 				if err != nil {
-					log.Errorf("error downloading %v", url)
+					log.Errorf("css: error downloading %v: %v", url, err)
 					return
 				}
 				if contentType.IsCSS() {
 					srcs = append(srcs, string(buf))
+				} else if contentType.IsEmpty() && (strings.HasSuffix(strings.ToLower(url.Path), ".css") || strings.HasPrefix(strings.TrimSpace(string(buf)), "/*")) {
+					// Tolerate broken servers that omit Content-Type for stylesheet URLs.
+					srcs = append(srcs, string(buf))
 				} else {
-					log.Printf("css: unexpected %v", contentType)
+					log.Printf("css: unexpected content type %v for %v", contentType.MediaType, url)
 				}
+			} else {
+				log.Printf("css: skipped link rel=%v href=%v", n.Attr("rel"), href)
 			}
 		}
 	})
@@ -270,17 +309,21 @@ func escapeValues(ct mycel.ContentType, q url.Values) (qe url.Values) {
 	return
 }
 
-func (b *Browser) submit(form *html.Node, submitBtn *html.Node) {
+func (b *Browser) submit(form *nodes.Node, submitBtn *nodes.Node) {
 	var err error
 	var buf []byte
 	var contentType mycel.ContentType
 
+	if form == nil {
+		return
+	}
+
 	method := "GET" // TODO
-	if m := attr(*form, "method"); m != "" {
+	if m := form.Attr("method"); m != "" {
 		method = strings.ToUpper(m)
 	}
 	uri := b.URL()
-	if action := attr(*form, "action"); action != "" {
+	if action := form.Attr("action"); action != "" {
 		uri, err = b.LinkedUrl(action)
 		if err != nil {
 			log.Printf("error parsing %v", action)
@@ -288,15 +331,20 @@ func (b *Browser) submit(form *html.Node, submitBtn *html.Node) {
 		}
 	}
 
+	var submitBtnHtml *html.Node
+	if submitBtn != nil {
+		submitBtnHtml = submitBtn.DomSubtree
+	}
+
 	if method == "GET" {
 		q := uri.Query()
-		for k, vs := range formData(form, submitBtn) {
+		for k, vs := range formData(form.DomSubtree, submitBtnHtml) {
 			q.Set(k, vs[0]) // TODO: what is with the rest?
 		}
 		uri.RawQuery = escapeValues(b.Website.ContentType, q).Encode()
 		buf, contentType, err = b.get(uri, true)
 	} else {
-		buf, contentType, err = b.PostForm(uri, formData(form, submitBtn))
+		buf, contentType, err = b.PostForm(uri, formData(form.DomSubtree, submitBtnHtml))
 	}
 
 	if err != nil {

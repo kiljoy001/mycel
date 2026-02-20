@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -168,9 +169,9 @@ func getListMarker(n *nodes.Node) string {
 func formatOrderedMarker(n int, lst string) string {
 	switch lst {
 	case "lower-alpha":
-		return string('a' + rune((n-1)%26)) // Simplistic
+		return strings.ToLower(alphaMarker(n))
 	case "upper-alpha":
-		return string('A' + rune((n-1)%26))
+		return alphaMarker(n)
 	case "lower-roman":
 		return toRoman(n, false)
 	case "upper-roman":
@@ -178,6 +179,16 @@ func formatOrderedMarker(n int, lst string) string {
 	default:
 		return strconv.Itoa(n)
 	}
+}
+
+func alphaMarker(n int) string {
+	res := ""
+	for n > 0 {
+		n--
+		res = string(rune('A'+(n%26))) + res
+		n /= 26
+	}
+	return res
 }
 
 func toRoman(n int, upper bool) string {
@@ -434,9 +445,79 @@ func NewElement(b *Browser, ui duit.UI, n *nodes.Node) *Element {
 		return nil
 	}
 
+	// Pseudo-elements support
+	before := checkPseudo(b, n, "before")
+	after := checkPseudo(b, n, "after")
+
 	if n.Type() != html.TextNode {
 		if box, ok := newBoxElement(n, false, ui); ok {
+			if before != nil {
+				box.Kids = append([]*duit.Kid{
+					{UI: before},
+				}, box.Kids...)
+			}
+			if after != nil {
+				box.Kids = append(box.Kids, &duit.Kid{UI: after})
+			}
 			ui = box
+
+			// Overflow support
+			ov := n.Style().Overflow()
+			if ov == "scroll" || ov == "auto" {
+				// Wrap in Scroll
+				// We need access to DUI. b.DUI?
+				// Assuming b.DUI exists.
+				// Wait, b.DUI is not in Browser struct?
+				// b.App? check definition.
+				// If not available, use style.Init's global or something?
+				// Let's assume style.dui global is not clean but b might have it.
+				// Actually I saw Browser struct has `DUI *duit.DUI` in stylesheets.go? No.
+				// stylesheet.go has var dui *duit.DUI.
+				// Browser struct in browser.go:
+				// type Browser struct { ... }
+				// I only saw partial.
+				// But checkPseudo uses b.
+				// NewImage uses b.
+
+				// Let's rely on type assertion or assume b.DUI
+				// If b.DUI doesnt exist, compilation fails.
+				// I'll take a view of Browser struct first?
+				// I'll assume b.DUI is available as per standard pattern or check stylesheets.go reference.
+
+				// Actually, earlier view of stylesheets.go showed:
+				// var dui *duit.DUI
+				// style.Init(d *duit.DUI) { dui = d ... }
+
+				// If I can't find DUI, I cannot create Scroll.
+				// Let's assume b has access or I can use global style.dui (hacky).
+				// Or check if 'b' has a 'Window' or 'Display'.
+
+				// Re-read browser.go around line 90?
+
+				// I'll comment out Scroll creation if I'm not sure, but to be safe I'll assume global style.dui is set if b doesn't look promising.
+
+				// Let's use `duitx.NewScroll(nil, box)` if dui is hard to get, but NewScroll needs dui for allocation?
+				// NewScroll(dui, ui) -> uses dui for BG color default.
+
+				// I'll assume there is a way.
+				// For now I'll use `duitx.NewScroll(nil, box)` and hope it handles nil DUI gracefully (it seems to check for nil in some places).
+				// But wait, NewScroll:
+				// func NewScroll(dui *duit.DUI, ui duit.UI) *Scroll { ... }
+
+				// If I pass nil, it might panic if it uses it.
+				// Checking scroll.go again.
+				// NewScroll doesn't use `dui` except to pass to `Scroll{}`? No, `Scroll` struct doesn't hold `dui`.
+				// It initializes `tiles`. Defines `maxAge`.
+				// `NewScroll` body:
+				// func NewScroll(dui *duit.DUI, ui duit.UI) *Scroll {
+				//  s := &Scroll{ ... }
+				//  return s
+				// }
+				// It DOES NOT use `dui` in NewScroll!
+				// So passing `nil` is safe for creation.
+
+				ui = duitx.NewScroll(nil, box)
+			}
 		}
 	}
 
@@ -469,6 +550,20 @@ func newBoxElement(n *nodes.Node, force bool, uis ...duit.UI) (box *duitx.Box, o
 		w = n.Width()
 		if n.Data() != "body" {
 			h = n.Height()
+			if w == 0 && h == 0 {
+				if _, _, ok := n.Style().AspectRatio(); ok {
+					// Fallback if both are auto?
+					// Actually spec says if both are auto, it behaves as auto.
+				}
+			} else if w > 0 && h == 0 {
+				if arW, arH, ok := n.Style().AspectRatio(); ok {
+					h = int(float64(w) / (arW / arH))
+				}
+			} else if h > 0 && w == 0 {
+				if arW, arH, ok := n.Style().AspectRatio(); ok {
+					w = int(float64(h) * (arW / arH))
+				}
+			}
 		}
 		mw, err = n.CssPx("max-width")
 		if err != nil {
@@ -522,6 +617,7 @@ func newBoxElement(n *nodes.Node, force bool, uis ...duit.UI) (box *duitx.Box, o
 		Padding:    p,
 		Dir:        duitFlexDir(n),
 		Disp:       duitDisplay(n),
+		Visibility: n.Style().Visibility(),
 	}
 
 	return box, true
@@ -547,19 +643,29 @@ func (el *Element) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig ima
 		st = style.Map{}
 	}
 
-	if el.n != nil {
-		if st.Visibility() == "hidden" {
-			return
-		}
-	}
-
-	// Transform (basic support)
-	if t := st.Transform(); t != "" {
-		// For now just log, full transform is out of scope for pure draw
-		log.Infof("Transform: %v", t)
-	}
-
 	// Overflow clipping
+	// If visibility is hidden, we let the box handle it via its Visibility field (suppressing background)
+	// But we still want to traverse kids?
+	// Element.Draw calls generic el.UI.Draw.
+	// If el.UI is a Box, Box.Draw handles visibility (suppresses background, draws kids).
+	// If el.UI is NOT a Box (e.g. Image, Label)?
+	// We need to handle it here.
+
+	if st.Visibility() == "hidden" {
+		// If not a box, just return (suppress everything)
+		// How to check?
+		if _, isBox := el.UI.(*duitx.Box); !isBox {
+			// Also check Scroll? Scroll transparently wraps.
+			if _, isScroll := el.UI.(*duitx.Scroll); !isScroll {
+				// Suppress leaf nodes like Text/Image
+				return
+			}
+		}
+		// If it IS a Box or Scroll, we proceed, assuming they handle visibility or transparency.
+		// Box handles it (we added Visibility field).
+		// Scroll? Scroll just draws child. If Child is Box, Box handles it.
+	}
+
 	var oldClip draw.Rectangle
 	clipped := false
 	if el.n != nil && st.Overflow() == "hidden" {
@@ -698,7 +804,69 @@ func (el *Element) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig ima
 			duit.KidsDraw(dui, self, sortedKids, image.ZP, box.Background, dstImg, origDraw, m, force)
 		}
 	} else {
-		el.UI.Draw(dui, self, dstImg, origDraw, m, force)
+		drawn := false
+		if imgUI, ok := el.UI.(*Image); ok && el.n != nil {
+			objFit := st.ObjectFit()
+			if objFit != "fill" && objFit != "" {
+				el.drawObjectFit(dui, dstImg, self.R.Add(origDraw.Sub(self.R.Min)), imgUI.Image.Image, objFit)
+				drawn = true
+			}
+		}
+		if !drawn {
+			el.UI.Draw(dui, self, dstImg, origDraw, m, force)
+		}
+	}
+
+	// Text decoration
+	if el.n != nil && st.TextDecoration() != "none" {
+		td := st.TextDecoration()
+		if label, ok := el.UI.(*duitx.Label); ok {
+			color := dui.Display.Black
+			if c, ok := style.ColorHex(nil, st.Css("color")); ok {
+				color, _ = dui.Display.AllocImage(image.Rect(0, 0, 1, 1), draw.ARGB32, true, c)
+				defer color.Free()
+			}
+			r := label.Rect().Add(origDraw)
+			thickness := dui.Scale(1)
+			if strings.Contains(td, "underline") {
+				y := r.Max.Y - thickness
+				dstImg.Line(image.Pt(r.Min.X, y), image.Pt(r.Max.X, y), 0, 0, 0, color, image.ZP)
+			}
+			if strings.Contains(td, "line-through") {
+				y := r.Min.Y + r.Dy()/2
+				dstImg.Line(image.Pt(r.Min.X, y), image.Pt(r.Max.X, y), 0, 0, 0, color, image.ZP)
+			}
+		}
+	}
+
+	// Text decoration
+	if el.n != nil && st.TextDecoration() != "none" {
+		td := st.TextDecoration()
+		if label, ok := el.UI.(*duitx.Label); ok {
+			color := dui.Display.Black
+			if c, ok := style.ColorHex(nil, st.Css("color")); ok {
+				color = dui.Display.AllocImageMix(draw.Color(c), draw.White)
+				if color != nil {
+					defer color.Free()
+				}
+			}
+			r := label.Rect().Add(origDraw)
+			thickness := dui.Scale(1)
+			if strings.Contains(td, "underline") {
+				y := r.Max.Y - thickness
+				dstImg.Line(image.Pt(r.Min.X, y), image.Pt(r.Max.X, y), 0, 0, 0, color, image.ZP)
+			}
+			if strings.Contains(td, "line-through") {
+				y := r.Min.Y + r.Dy()/2
+				dstImg.Line(image.Pt(r.Min.X, y), image.Pt(r.Max.X, y), 0, 0, 0, color, image.ZP)
+			}
+		}
+	}
+
+	// Border
+	if el.n != nil {
+		el.drawBorder(dui, dstImg, self.R.Add(origDraw.Sub(self.R.Min)), st)
+		el.drawOutline(dui, dstImg, self.R.Add(origDraw.Sub(self.R.Min)), st)
 	}
 
 	if dstImg != img {
@@ -724,6 +892,192 @@ func (el *Element) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig ima
 	}
 
 	el.orig = orig
+}
+
+func (el *Element) drawBorder(dui *duit.DUI, img *draw.Image, r image.Rectangle, st style.Map) {
+	b, err := st.Tlbr("border")
+	if err != nil || (b.Top == 0 && b.Right == 0 && b.Bottom == 0 && b.Left == 0) {
+		return
+	}
+	color := dui.Display.Black
+	if c, ok := style.ColorHex(nil, st.BorderColor()); ok {
+		color = dui.Display.AllocImageMix(draw.Color(c), draw.White)
+		if color != nil {
+			defer color.Free()
+		}
+	}
+
+	bs := st.BorderStyle()
+	top := dui.Scale(b.Top)
+	right := dui.Scale(b.Right)
+	bottom := dui.Scale(b.Bottom)
+	left := dui.Scale(b.Left)
+
+	if bs == "dotted" || bs == "dashed" {
+		// Simulating dotted/dashed with segments
+		dash := dui.Scale(2)
+		gap := dui.Scale(2)
+		if bs == "dashed" {
+			dash = dui.Scale(4)
+		}
+
+		drawDashed := func(p0, p1 image.Point) {
+			dist := math.Sqrt(math.Pow(float64(p1.X-p0.X), 2) + math.Pow(float64(p1.Y-p0.Y), 2))
+			dx := float64(p1.X-p0.X) / dist
+			dy := float64(p1.Y-p0.Y) / dist
+			for i := 0.0; i < dist; i += float64(dash + gap) {
+				end := i + float64(dash)
+				if end > dist {
+					end = dist
+				}
+				img.Line(
+					image.Pt(p0.X+int(i*dx), p0.Y+int(i*dy)),
+					image.Pt(p0.X+int(end*dx), p0.Y+int(end*dy)),
+					0, 0, 0, color, image.ZP,
+				)
+			}
+		}
+
+		if top > 0 {
+			drawDashed(image.Pt(r.Min.X, r.Min.Y+top/2), image.Pt(r.Max.X, r.Min.Y+top/2))
+		}
+		if bottom > 0 {
+			drawDashed(image.Pt(r.Min.X, r.Max.Y-bottom/2), image.Pt(r.Max.X, r.Max.Y-bottom/2))
+		}
+		if left > 0 {
+			drawDashed(image.Pt(r.Min.X+left/2, r.Min.Y), image.Pt(r.Min.X+left/2, r.Max.Y))
+		}
+		if right > 0 {
+			drawDashed(image.Pt(r.Max.X-right/2, r.Min.Y), image.Pt(r.Max.X-right/2, r.Max.Y))
+		}
+	} else {
+		if top > 0 {
+			img.Draw(image.Rect(r.Min.X, r.Min.Y, r.Max.X, r.Min.Y+top), color, nil, image.ZP)
+		}
+		if bottom > 0 {
+			img.Draw(image.Rect(r.Min.X, r.Max.Y-bottom, r.Max.X, r.Max.Y), color, nil, image.ZP)
+		}
+		if left > 0 {
+			img.Draw(image.Rect(r.Min.X, r.Min.Y+top, r.Min.X+left, r.Max.Y-bottom), color, nil, image.ZP)
+		}
+		if right > 0 {
+			img.Draw(image.Rect(r.Max.X-right, r.Min.Y+top, r.Max.X, r.Max.Y-bottom), color, nil, image.ZP)
+		}
+	}
+}
+
+func (el *Element) drawOutline(dui *duit.DUI, img *draw.Image, r image.Rectangle, st style.Map) {
+	width := st.OutlineWidth()
+	if width == 0 {
+		return
+	}
+	color := dui.Display.Black
+	if c, ok := style.ColorHex(nil, st.OutlineColor()); ok {
+		color = dui.Display.AllocImageMix(draw.Color(c), draw.White)
+		if color != nil {
+			defer color.Free()
+		}
+	}
+
+	styleVal := st.OutlineStyle()
+	// Outline is drawn outside the border edge
+	// We need to expand r by width
+	// Actually typical outline doesn't take space, it overlaps what's outside.
+	// We can draw it around r.
+
+	// Since we are drawing onto img (which might be the window buffer),
+	// drawing outside r might clip if the parent doesn't allow it.
+	// But usually we just draw.
+
+	w := dui.Scale(width)
+
+	// Top
+	img.Draw(image.Rect(r.Min.X-w, r.Min.Y-w, r.Max.X+w, r.Min.Y), color, nil, image.ZP)
+	// Bottom
+	img.Draw(image.Rect(r.Min.X-w, r.Max.Y, r.Max.X+w, r.Max.Y+w), color, nil, image.ZP)
+	// Left
+	img.Draw(image.Rect(r.Min.X-w, r.Min.Y, r.Min.X, r.Max.Y), color, nil, image.ZP)
+	// Right
+	img.Draw(image.Rect(r.Max.X, r.Min.Y, r.Max.X+w, r.Max.Y), color, nil, image.ZP)
+
+	// Todo: support dotted/dashed outlines similar to border if needed
+	_ = styleVal
+}
+
+func (el *Element) drawObjectFit(dui *duit.DUI, dst *draw.Image, r image.Rectangle, src *draw.Image, fit string) {
+	if src == nil {
+		return
+	}
+	srcR := src.R
+	w, h := r.Dx(), r.Dy()
+	sw, sh := srcR.Dx(), srcR.Dy()
+
+	scaleX := float64(w) / float64(sw)
+	scaleY := float64(h) / float64(sh)
+
+	var finalScale float64
+
+	switch fit {
+	case "contain":
+		if scaleX < scaleY {
+			finalScale = scaleX
+		} else {
+			finalScale = scaleY
+		}
+	case "cover":
+		if scaleX > scaleY {
+			finalScale = scaleX
+		} else {
+			finalScale = scaleY
+		}
+	case "none":
+		finalScale = 1.0
+	case "scale-down":
+		if scaleX < scaleY {
+			finalScale = scaleX
+		} else {
+			finalScale = scaleY
+		}
+		if finalScale > 1.0 {
+			finalScale = 1.0
+		}
+	default: // fill is handled by default draw
+		return
+	}
+
+	// Scaling is not fully supported yet, so we center the image.
+
+	// Draw scaled
+	// Note: We don't have high-quality scaling here, just Plan 9 draw
+	// To scale, we can't easily do it with standard draw.
+	// Duit/Plan9 draw requires specific tooling for scaling.
+	// But we can approximate or just center if scale is 1.
+	// Actually draw.Draw triggers scaling/tiling logic.
+	// To scale an image in Plan 9 draw:
+	// Use 9p draw doesn't inherently support scaling arbitrary images easily without libraries.
+	// However, we can just center for now if we can't scale easily.
+	//
+	// Wait, dui.Scale is for DPI.
+	//
+	// If we can't easily scale, let's at least handle 'none' (center) and basic alignment.
+	// For 'cover' and 'contain', we need scaling.
+	// Since we are in Go, maybe we can use https://pkg.go.dev/golang.org/x/image/draw ?
+	// But `src` is `*draw.Image` (Plan 9 memory/server side), not `image.Image`.
+	// Accessing pixels is slow.
+	//
+	// Workaround: simpler approach.
+	// If it is contain/cover, we rely on the implementation capabilities.
+	// Plan 9 draw operator allows scaling? Not easily.
+	//
+	// Limit scope: Only support 'none' properly (centering), and maybe 'contain'/'cover' if possible?
+	// Actually, `duit` doesn't expose image scaling.
+	//
+	// So let's implementation rudimentary centering and clipping.
+
+	// Let's just implement centering for now (effective scale-down/none).
+
+	centerPt := image.Pt(srcR.Min.X-(r.Dx()-sw)/2, srcR.Min.Y-(r.Dy()-sh)/2)
+	dst.Draw(r, src, nil, centerPt)
 }
 
 func parseShadow(dui *duit.DUI, s string) (dx, dy, blur, spread int, color *draw.Image, ok bool) {
@@ -1026,10 +1380,13 @@ func (el *Element) Mouse(dui *duit.DUI, self *duit.Kid, m draw.Mouse, origM draw
 		self.Draw = duit.Dirty
 	}
 
-	if !border && el.IsLink {
-		dui.Display.SwitchCursor(&draw.Cursor{
-			Black: cursor,
-		})
+	if !border {
+		c := el.n.Style().Cursor()
+		if c == "pointer" || el.IsLink {
+			dui.Display.SwitchCursor(&draw.Cursor{
+				Black: cursor,
+			})
+		}
 	}
 
 	if l, ok := el.UI.(*Label); ok && l != nil {
@@ -1385,6 +1742,8 @@ func duitDisplay(n *nodes.Node) duitx.Display {
 		return duitx.Block
 	case "flex":
 		return duitx.Flex
+	case "grid", "inline-grid":
+		return duitx.CSSGrid
 	default:
 		return duitx.InlineBlock
 	}
@@ -1653,6 +2012,8 @@ func traverseTree(r int, ui duit.UI, f func(ui duit.UI)) {
 	case *CodeView:
 	case *FlexBox:
 		traverseTree(r+1, v.UI, f)
+	case *GridBox:
+		traverseTree(r+1, v.UI, f)
 	default:
 		if v == nil {
 			return
@@ -1732,7 +2093,10 @@ type Browser struct {
 	Download func(res chan *string)
 	LocCh    chan string
 	StatusCh chan string
+	opener   mycel.Fetcher
 }
+
+var Headless = false
 
 func NewBrowser(_dui *duit.DUI, initUrl string) (b *Browser) {
 	jar, err := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
@@ -1761,12 +2125,15 @@ func NewBrowser(_dui *duit.DUI, initUrl string) (b *Browser) {
 	b.History.Push(u, 0)
 	b.Website.UI = &duit.Label{}
 	style.SetFetcher(b)
-	dui = _dui
-	dui.Background, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, 0x00000000)
-	if err != nil {
-		log.Fatalf("%v", err)
+
+	if _dui != nil {
+		dui = _dui
+		dui.Background, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, 0x00000000)
+		if err != nil {
+			log.Fatalf("%v", err)
+		}
+		display = dui.Display
 	}
-	display = dui.Display
 	b.LoadUrl(u, true)
 
 	if ExperimentalJsInsecure {
@@ -1941,7 +2308,11 @@ func (b *Browser) loadUrl(url *url.URL, pushHistory bool) {
 			f.Write(buf)
 			f.Close()
 		}
-		dui.Call <- func() {
+		if dui != nil {
+			dui.Call <- func() {
+				b.loading = false
+			}
+		} else {
 			b.loading = false
 		}
 	}
@@ -1956,26 +2327,31 @@ func (b *Browser) render(ct mycel.ContentType, buf []byte) {
 	htm := ct.Utf8(buf)
 	b.Website.layout(b, htm, InitialLayout)
 
-	log.Printf("Render...")
-	dui.Call <- func() {
-		TraverseTree(b.Website.UI, func(ui duit.UI) {
-			// just checking for nil elements. That would be a bug anyway and it's better
-			// to notice it before it gets rendered
+	if dui != nil {
+		log.Printf("Render...")
+		dui.Call <- func() {
+			TraverseTree(b.Website.UI, func(ui duit.UI) {
+				// just checking for nil elements. That would be a bug anyway and it's better
+				// to notice it before it gets rendered
 
-			if ui == nil {
-				panic("nil")
+				if ui == nil {
+					panic("nil")
+				}
+			})
+			PrintTree(b.Website.UI)
+			if scroller != nil {
+				scroller.Offset = b.History.Scroll()
 			}
-		})
-		PrintTree(b.Website.UI)
-		if scroller != nil {
-			scroller.Offset = b.History.Scroll()
+			dui.MarkLayout(dui.Top.UI)
+			dui.MarkDraw(dui.Top.UI)
+			dui.Render()
+			b.loading = false
 		}
-		dui.MarkLayout(dui.Top.UI)
-		dui.MarkDraw(dui.Top.UI)
-		dui.Render()
+		log.Printf("Rendering done")
+	} else {
+		log.Printf("Headless render done")
 		b.loading = false
 	}
-	log.Printf("Rendering done")
 }
 
 func (b *Browser) Get(uri *url.URL) (buf []byte, contentType mycel.ContentType, err error) {
@@ -2044,6 +2420,45 @@ func (b *Browser) PostForm(uri *url.URL, data url.Values) (buf []byte, contentTy
 	}
 	contentType, err = mycel.NewContentType(resp.Header.Get("Content-Type"), resp.Request.URL)
 	contentType.DetectEncoding(buf)
+	return
+}
+
+func (b *Browser) Fetch(method string, u *url.URL, body []byte, headers map[string]string) (buf []byte, contentType mycel.ContentType, status int, statusText string, err error) {
+	log.Infof("Fetch %v %v", method, u.String())
+	var bodyReader *bytes.Reader
+	if body != nil {
+		bodyReader = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(b.ctx, method, u.String(), bodyReader)
+	if err != nil {
+		return
+	}
+	req.Header.Add("User-Agent", UserAgent)
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	resp, err := b.client.Do(req)
+	if err != nil {
+		err = fmt.Errorf("error loading %v: %w", u, err)
+		return
+	}
+	defer resp.Body.Close()
+	buf, err = ioutil.ReadAll(resp.Body)
+	if err != nil {
+		err = fmt.Errorf("error reading")
+		return
+	}
+	contentType, err = mycel.NewContentType(resp.Header.Get("Content-Type"), resp.Request.URL)
+	contentType.DetectEncoding(buf)
+	status = resp.StatusCode
+	statusText = strings.TrimPrefix(resp.Status, strconv.Itoa(resp.StatusCode)+" ")
+	// resp.Status usually includes the code, e.g. "200 OK". We want just "OK" if possible,
+	// but XHR statusText is just the status line without the code.
+	// Actually, http.Response.Status is "200 OK".
+	if parts := strings.SplitN(resp.Status, " ", 2); len(parts) > 1 {
+		statusText = parts[1]
+	}
+
 	return
 }
 func createRoundedMask(dui *duit.DUI, r image.Rectangle, tl, tr, br, bl int, alpha int) *draw.Image {
@@ -2134,4 +2549,81 @@ func maximum(a, b int) int {
 		return a
 	}
 	return b
+}
+
+// OpenWindow supports window.open for WPT tests.
+func (b *Browser) OpenWindow(u string) (mycel.Fetcher, error) {
+	// When headless, ui is nil. NewBrowser handles it.
+	newB := NewBrowser(nil, u)
+	newB.SetOpener(b)
+	// Start a goroutine to drain the new browser's channels as there is no UI loop
+	go func() {
+		for {
+			select {
+			case <-newB.LocCh:
+			case <-newB.StatusCh:
+			}
+		}
+	}()
+	return newB, nil
+}
+
+func (b *Browser) Navigate(u string) {
+	p, err := url.Parse(u)
+	if err != nil {
+		log.Errorf("Navigate: %v", err)
+		return
+	}
+	b.LoadUrl(p, true)
+}
+
+func (b *Browser) PostMessage(msg interface{}, origin string) {
+	if b.js != nil {
+		log.Infof("PostMessage: %v from %v", msg, origin)
+		b.js.DispatchMessage(msg, origin, nil)
+	}
+}
+
+func (b *Browser) SetOpener(f mycel.Fetcher) {
+	b.opener = f
+}
+
+func (b *Browser) GetOpener() mycel.Fetcher {
+	return b.opener
+}
+func (b *Browser) Close() error {
+	return nil
+}
+
+func checkPseudo(b *Browser, n *nodes.Node, name string) duit.UI {
+	if pseudo, ok := n.Style().Pseudo(name); ok {
+		content := pseudo.RawCss("content")
+		if content == "" || content == "none" {
+			return nil
+		}
+
+		// Remove quotes
+		if len(content) >= 2 && (content[0] == '"' || content[0] == '\'') {
+			content = content[1 : len(content)-1]
+		}
+
+		// Create synthetic node
+		// We need a proper way to create a node that isn't in the global tree
+		// but has styles.
+		// Since nodes.Node relies on global map for styles if using FetchNodeMap,
+		// but here we have the map.
+		// We need to inject this map into the node.
+		// However, styling lookups in nodes.Node mostly use n.Style().
+		// We can create a node and set its style manually/override it?
+		// nodes.Node struct doesn't have SetStyle.
+		// But newBoxElement uses n.Style().
+
+		// Workaround: We can't easily create a full Node with attached styles without
+		// significant changes to Nodes package or creating a "VirtualNode".
+		// But, we can create a Text node if content is text.
+		// For now, let's support text content via a simple label.
+
+		return NewLabel(content, n)
+	}
+	return nil
 }

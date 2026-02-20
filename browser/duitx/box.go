@@ -23,6 +23,8 @@ package duitx
 import (
 	"image"
 
+	"math"
+
 	"9fans.net/go/draw"
 	"github.com/mjl-/duit"
 )
@@ -52,6 +54,7 @@ const (
 	Block              // always start a new line
 	Inline             // flow inline but ignore margin, width and height
 	Flex
+	CSSGrid // CSS Grid layout
 )
 
 type Dir int
@@ -80,6 +83,11 @@ type Box struct {
 	Disp       Display
 	Dir        Dir
 	Background *draw.Image `json:"-"` // Background for this box, instead of default duit background.
+	RadiusTL   int         // Top-left radius in adjusted pixels
+	RadiusTR   int         // Top-right radius in adjusted pixels
+	RadiusBR   int         // Bottom-right radius in adjusted pixels
+	RadiusBL   int         // Bottom-left radius in adjusted pixels
+	Visibility string      // "hidden", "visible", "collapse"
 
 	size image.Point // of entire box, including padding but excluding margin
 }
@@ -224,7 +232,90 @@ func display(k *duit.Kid) (d Display) {
 func (ui *Box) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig image.Point, m draw.Mouse, force bool) {
 	margin := scaleSpace(dui, ui.Margin)
 	orig = orig.Add(margin.Topleft())
-	duit.KidsDraw(dui, self, ui.Kids, ui.size, ui.Background, img, orig, m, force)
+
+	bg := ui.Background
+	if ui.Visibility == "hidden" {
+		bg = nil
+	}
+	if ui.RadiusTL > 0 || ui.RadiusTR > 0 || ui.RadiusBR > 0 || ui.RadiusBL > 0 {
+		if bg != nil {
+			fillRoundedRect(img, rect(ui.size).Add(orig), ui.RadiusTL, ui.RadiusTR, ui.RadiusBR, ui.RadiusBL, bg, image.ZP)
+		}
+		bg = nil
+	}
+	duit.KidsDraw(dui, self, ui.Kids, ui.size, bg, img, orig, m, force)
+}
+
+func fillRoundedRect(dst *draw.Image, r image.Rectangle, tl, tr, br, bl int, src *draw.Image, sp image.Point) {
+	if tl == 0 && tr == 0 && br == 0 && bl == 0 {
+		dst.Draw(r, src, nil, sp)
+		return
+	}
+
+	scaleRadii(r.Dx(), r.Dy(), &tl, &tr, &br, &bl)
+
+	// Central horizontal strip
+	h := r.Min.Y + maximum(tl, tr)
+	h2 := r.Max.Y - maximum(bl, br)
+	if h < h2 {
+		dst.Draw(image.Rect(r.Min.X, h, r.Max.X, h2), src, nil, sp)
+	}
+
+	// Top middle strip
+	if r.Min.X+tl < r.Max.X-tr {
+		dst.Draw(image.Rect(r.Min.X+tl, r.Min.Y, r.Max.X-tr, h), src, nil, sp)
+	}
+
+	// Bottom middle strip
+	if r.Min.X+bl < r.Max.X-br {
+		dst.Draw(image.Rect(r.Min.X+bl, h2, r.Max.X-br, r.Max.Y), src, nil, sp)
+	}
+
+	// Vertical side strips (if the middle strip doesn't cover full width)
+	if tl > 0 || bl > 0 {
+		leftWidth := maximum(tl, bl)
+		dst.Draw(image.Rect(r.Min.X, r.Min.Y+tl, r.Min.X+leftWidth, r.Max.Y-bl), src, nil, sp)
+	}
+	if tr > 0 || br > 0 {
+		rightWidth := maximum(tr, br)
+		dst.Draw(image.Rect(r.Max.X-rightWidth, r.Min.Y+tr, r.Max.X, r.Max.Y-br), src, nil, sp)
+	}
+
+	// Corners
+	if tl > 0 {
+		dst.FillArc(r.Min.Add(image.Pt(tl, tl)), tl, tl, src, sp, 180, 90)
+	}
+	if tr > 0 {
+		dst.FillArc(image.Pt(r.Max.X-tr, r.Min.Y+tr), tr, tr, src, sp, 270, 90)
+	}
+	if br > 0 {
+		dst.FillArc(r.Max.Sub(image.Pt(br, br)), br, br, src, sp, 0, 90)
+	}
+	if bl > 0 {
+		dst.FillArc(image.Pt(r.Min.X+bl, r.Max.Y-bl), bl, bl, src, sp, 90, 90)
+	}
+}
+
+func scaleRadii(w, h int, tl, tr, br, bl *int) {
+	f := 1.0
+	if *tl+*tr > w {
+		f = math.Min(f, float64(w)/float64(*tl+*tr))
+	}
+	if *bl+*br > w {
+		f = math.Min(f, float64(w)/float64(*bl+*br))
+	}
+	if *tl+*bl > h {
+		f = math.Min(f, float64(h)/float64(*tl+*bl))
+	}
+	if *tr+*br > h {
+		f = math.Min(f, float64(h)/float64(*tr+*br))
+	}
+	if f < 1.0 {
+		*tl = int(float64(*tl) * f)
+		*tr = int(float64(*tr) * f)
+		*br = int(float64(*br) * f)
+		*bl = int(float64(*bl) * f)
+	}
 }
 
 func (ui *Box) Mouse(dui *duit.DUI, self *duit.Kid, m draw.Mouse, origM draw.Mouse, orig image.Point) (r duit.Result) {
