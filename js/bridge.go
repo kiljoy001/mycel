@@ -438,6 +438,19 @@ func (js *JS) setupBridge() {
 	window.Set("DOMParser", vm.Get("DOMParser"))
 	window.Set("XMLSerializer", vm.Get("XMLSerializer"))
 
+	// ES2020 collections - goja has these built-in, just need to expose them
+	window.Set("BigInt", vm.Get("BigInt"))
+	window.Set("Map", vm.Get("Map"))
+	window.Set("Set", vm.Get("Set"))
+	window.Set("WeakMap", vm.Get("WeakMap"))
+	window.Set("WeakSet", vm.Get("WeakSet"))
+	window.Set("Proxy", vm.Get("Proxy"))
+	window.Set("Reflect", vm.Get("Reflect"))
+	window.Set("Symbol", vm.Get("Symbol"))
+	window.Set("BigInt64Array", vm.Get("BigInt64Array"))
+	window.Set("BigUint64Array", vm.Get("BigUint64Array"))
+	window.Set("SIMD", vm.Get("SIMD"))
+
 	navigator := vm.NewObject()
 	navigator.Set("userAgent", "Mycel/1.0 (Plan 9; 9front)")
 	navigator.Set("language", "en-US")
