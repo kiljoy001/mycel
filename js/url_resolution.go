@@ -73,7 +73,11 @@ func (js *JS) firstBaseHrefElement(doc *nodes.Node) *nodes.Node {
 func (js *JS) resolveURLAgainst(base *url.URL, raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
-		return nil, err
+		if base == nil {
+			return nil, fmt.Errorf("relative URL without base")
+		}
+		u = &url.URL{Path: raw}
+		return base.ResolveReference(u), nil
 	}
 	if u.IsAbs() {
 		return u, nil

@@ -1648,6 +1648,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					return u
 				}
 				u, _ := url.Parse(raw)
+				if u == nil {
+					u = &url.URL{Path: raw}
+				}
 				return u
 			}, func(obj *goja.Object, u *url.URL) {
 				n := js.unwrapNode(obj)
