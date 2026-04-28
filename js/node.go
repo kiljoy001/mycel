@@ -237,7 +237,15 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 				if parent == nil {
 					return goja.Undefined()
 				}
-				val := call.Argument(0).String()
+				arg := call.Argument(0)
+				var val string
+				if goja.IsNull(arg) {
+					val = ""
+				} else if goja.IsUndefined(arg) {
+					val = "undefined"
+				} else {
+					val = arg.ToString().String()
+				}
 				nodes_list, err := html.ParseFragment(strings.NewReader(val), parent.DomSubtree)
 				if err != nil {
 					return goja.Undefined()
