@@ -1266,20 +1266,9 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) *goja.Object) {
 	vm := js.Runtime
 	charDataProto := createProto("CharacterData", js.protos["Node"])
+	js.addChildNodeMethods(charDataProto)
 	_ = createProto("Text", charDataProto)
 	_ = createProto("Comment", charDataProto)
-	js.addChildNodeMethods(charDataProto)
-	js.addNonDocumentTypeChildNodeMethods(charDataProto)
-
-	vm.Set("_create_Text", func(call goja.FunctionCall) goja.Value {
-		n := &nodes.Node{
-			DomSubtree: &html.Node{Type: html.TextNode},
-			Wrappable:  true,
-		}
-		res := js.wrapNode(n).ToObject(vm)
-		res.SetPrototype(js.protos["Text"])
-		return res
-	})
 	vm.Set("_create_Comment", func(call goja.FunctionCall) goja.Value {
 		n := &nodes.Node{
 			DomSubtree: &html.Node{Type: html.CommentNode},
@@ -1287,6 +1276,15 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 		}
 		res := js.wrapNode(n).ToObject(vm)
 		res.SetPrototype(js.protos["Comment"])
+		return res
+	})
+	vm.Set("_create_Text", func(call goja.FunctionCall) goja.Value {
+		n := &nodes.Node{
+			DomSubtree: &html.Node{Type: html.TextNode},
+			Wrappable:  true,
+		}
+		res := js.wrapNode(n).ToObject(vm)
+		res.SetPrototype(js.protos["Text"])
 		return res
 	})
 
