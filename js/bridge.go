@@ -424,6 +424,10 @@ func (js *JS) setupBridge() {
 			return goja.Undefined()
 		})
 
+		obj.Set("takeRecords", func(call goja.FunctionCall) goja.Value {
+			return vm.ToValue([]interface{}{})
+		})
+
 		if proto, ok := js.protos["MutationObserver"]; ok {
 			obj.SetPrototype(proto)
 		}

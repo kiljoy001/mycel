@@ -345,7 +345,15 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			if n == nil {
 				return goja.Undefined()
 			}
-			val := call.Argument(0).String()
+			arg := call.Argument(0)
+			var val string
+			if goja.IsNull(arg) {
+				val = ""
+			} else if goja.IsUndefined(arg) {
+				val = "undefined"
+			} else {
+				val = arg.ToString().String()
+			}
 			js.withScriptExecutionSuppressed(func() {
 				n.SetInnerHTML(val)
 			})
