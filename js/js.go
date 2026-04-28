@@ -368,7 +368,6 @@ func (js *JS) OnMutation(parent, child *nodes.Node, offset int, removal bool) {
 }
 
 func (js *JS) notifyMutation(obs *goja.Object, parent, child *nodes.Node, offset int, removal bool) {
-	// Simple MutationObserver notification
 	js.QueueJob(func() {
 		callback := obs.Get("__callback")
 		if callback == nil {
@@ -389,6 +388,40 @@ func (js *JS) notifyMutation(obs *goja.Object, parent, child *nodes.Node, offset
 			record.Set("addedNodes", js.wrapNodeList([]*nodes.Node{child}))
 			record.Set("removedNodes", js.wrapNodeList(nil))
 		}
+
+		_, err := call(goja.Undefined(), js.Runtime.ToValue([]any{record}), js.Runtime.ToValue(obs))
+		if err != nil {
+			log.Errorf("MutationObserver callback error: %v", err)
+		}
+	})
+}
+
+func (js *JS) OnCharacterDataModified(node *nodes.Node) {
+	js.mu.Lock()
+	observers := make([]*goja.Object, len(js.activeObservers))
+	copy(observers, js.activeObservers)
+	js.mu.Unlock()
+
+	for _, obs := range observers {
+		js.notifyCharacterDataMutation(obs, node)
+	}
+}
+
+func (js *JS) notifyCharacterDataMutation(obs *goja.Object, node *nodes.Node) {
+	js.QueueJob(func() {
+		callback := obs.Get("__callback")
+		if callback == nil {
+			return
+		}
+		call, ok := goja.AssertFunction(callback)
+		if !ok {
+			return
+		}
+
+		record := js.Runtime.NewObject()
+		record.Set("type", "characterData")
+		record.Set("target", js.wrapNode(node))
+		record.Set("oldValue", "")
 
 		_, err := call(goja.Undefined(), js.Runtime.ToValue([]any{record}), js.Runtime.ToValue(obs))
 		if err != nil {

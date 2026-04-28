@@ -14,6 +14,7 @@ import (
 
 type MutationListener interface {
 	OnMutation(parent, child *Node, offset int, removal bool)
+	OnCharacterDataModified(node *Node)
 }
 
 func (n *Node) Style() style.Map {
@@ -127,6 +128,9 @@ func (n *Node) SetData(d string) {
 		if n.Type() == html.TextNode {
 			n.Text = d
 		}
+	}
+	if n.OwnerDocument() != nil && n.OwnerDocument().Listener != nil {
+		n.OwnerDocument().Listener.OnCharacterDataModified(n)
 	}
 }
 
