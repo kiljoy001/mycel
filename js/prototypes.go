@@ -23,11 +23,13 @@ func (js *JS) initPrototypes() {
 		}
 
 		helperName := "_create_" + name
-		vm.Set(helperName, func(call goja.FunctionCall) goja.Value {
-			instance := vm.NewObject()
-			instance.SetPrototype(proto)
-			return instance
-		})
+		if existing := vm.Get(helperName); existing == nil || goja.IsUndefined(existing) {
+			vm.Set(helperName, func(call goja.FunctionCall) goja.Value {
+				instance := vm.NewObject()
+				instance.SetPrototype(proto)
+				return instance
+			})
+		}
 
 		vm.RunString(fmt.Sprintf("%s = function() { return %s(); };", name, helperName))
 		ctor := vm.Get(name).ToObject(vm)
@@ -61,6 +63,10 @@ func (js *JS) initPrototypes() {
 	js.initTraversalPrototypes(createProto)
 	js.initStoragePrototype(createProto)
 	js.initAbortPrototype(createProto)
+	js.initFetchPrototypes(createProto)
+	js.initWorker(createProto)
+	js.initFormData(createProto)
+	js.initDOMParsingPrototypes(createProto)
 }
 
 func (js *JS) DefineReadOnlyProperty(obj *goja.Object, name string, getter func(goja.FunctionCall) goja.Value) {

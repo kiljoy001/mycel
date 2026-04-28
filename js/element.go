@@ -44,6 +44,59 @@ func (js *JS) insertAdjacent(n *nodes.Node, position string, newNodes []*nodes.N
 	}
 }
 
+func (js *JS) isDisabledFocusableElement(n *nodes.Node) bool {
+	if n == nil || n.Type() != html.ElementNode {
+		return false
+	}
+	tag := strings.ToLower(n.Data())
+	switch tag {
+	case "button", "input", "select", "textarea", "option", "optgroup", "fieldset":
+		if n.HasAttr("disabled") {
+			return true
+		}
+		if tag == "option" {
+			for p := n.ParentNode(); p != nil && p.Type() == html.ElementNode; p = p.ParentNode() {
+				pt := strings.ToLower(p.Data())
+				if (pt == "optgroup" || pt == "select") && p.HasAttr("disabled") {
+					return true
+				}
+				if pt != "optgroup" {
+					break
+				}
+			}
+		}
+		if tag == "input" || tag == "button" || tag == "select" || tag == "textarea" {
+			for p := n.ParentNode(); p != nil; p = p.ParentNode() {
+				if p.Type() != html.ElementNode || strings.ToLower(p.Data()) != "fieldset" || !p.HasAttr("disabled") {
+					continue
+				}
+				// The first legend child of a disabled fieldset does not inherit disabledness.
+				firstLegend := (*nodes.Node)(nil)
+				for _, c := range p.Children {
+					if c.Type() == html.ElementNode && strings.ToLower(c.Data()) == "legend" {
+						firstLegend = c
+						break
+					}
+				}
+				if firstLegend != nil {
+					for cur := n; cur != nil; cur = cur.ParentNode() {
+						if cur == firstLegend {
+							return false
+						}
+						if cur == p {
+							break
+						}
+					}
+				}
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
 func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.Object) {
 	vm := js.Runtime
 	elementProto := createProto("Element", js.protos["Node"])
@@ -213,6 +266,10 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	elementProto.Set("focus", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if js.isDisabledFocusableElement(n) {
+			return goja.Undefined()
+		}
 		js.activeElement = call.This.ToObject(vm)
 		js.QueueJob(func() {
 			js.TriggerEvent(call.This.ToObject(vm), "focus")
@@ -338,7 +395,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if n == nil {
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
-		classes := strings.Fields(call.Argument(0).String())
+		classes := splitASCIISpaceSeparatedTokens(call.Argument(0).String())
 		return js.wrapLiveHTMLCollection(n, func(c *nodes.Node) bool {
 			if c.Type() != html.ElementNode {
 				return false
@@ -486,6 +543,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		attrObj := call.Argument(0).ToObject(vm)
 		name := attrObj.Get("name").String()
 		n.RemoveAttribute(name)
+		js.handleElementAttributeMutation(n, name)
 		return attrObj
 	})
 
@@ -551,7 +609,11 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if n == nil {
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
-		// Stub: create a basic ShadowRoot
+		if existing := call.This.ToObject(vm).Get("shadowRoot"); existing != nil && !goja.IsUndefined(existing) && !goja.IsNull(existing) {
+			return existing
+		}
+		// Minimal shadow-root model: keep detached from light DOM queries but track
+		// it for style recalculation and APIs that operate on shadowRoot itself.
 		sr := &nodes.Node{
 			DomSubtree: &html.Node{
 				Type: html.NodeType(11), // DocumentFragment used as ShadowRoot
@@ -562,6 +624,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		}
 		shadowObj := js.wrapNode(sr)
 		call.This.ToObject(vm).Set("shadowRoot", shadowObj)
+		js.registerShadowRoot(sr)
 		return shadowObj
 	})
 
@@ -809,7 +872,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			if n == nil {
 				return goja.Undefined()
 			}
-			s := js.wrapCSSStyleDeclaration(n)
+			s := js.wrapCSSStyleDeclaration(n, false)
 			this.Set("__style", s)
 			return s
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -827,6 +890,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			dtl := vm.NewObject()
 			dtl.SetPrototype(js.protos["DOMTokenList"])
 			dtl.Set("__node", js.wrapNode(n))
+			dtl.Set("__attr", "class")
 			// Wrap with Proxy for indexed access support
 			var result goja.Value = dtl
 			if js.domTokenListProxyWrapper != nil {
@@ -1484,7 +1548,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 	// Specific elements (HTMLLinkElement etc) setup can go here or in sub-function
 	htmlElements := []string{
 		"HTMLHtmlElement", "HTMLHeadElement", "HTMLTitleElement", "HTMLMetaElement",
-		"HTMLLinkElement", "HTMLStyleElement", "HTMLBodyElement", "HTMLHeadingElement",
+		"HTMLLinkElement", "HTMLStyleElement", "HTMLBaseElement", "HTMLBodyElement", "HTMLHeadingElement",
 		"HTMLParagraphElement", "HTMLHRElement", "HTMLPreElement", "HTMLQuoteElement",
 		"HTMLOListElement", "HTMLUListElement", "HTMLLIElement", "HTMLDListElement",
 		"HTMLDivElement", "HTMLAnchorElement", "HTMLDataElement", "HTMLTimeElement",
@@ -1551,11 +1615,8 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					if raw == "" {
 						return vm.ToValue("")
 					}
-					if js.Fetcher != nil {
-						u, err := js.Fetcher.LinkedUrl(raw)
-						if err == nil {
-							return vm.ToValue(u.String())
-						}
+					if u, err := js.resolveURLForNode(n, raw); err == nil {
+						return vm.ToValue(u.String())
 					}
 					return vm.ToValue(raw)
 				}),
@@ -1575,11 +1636,8 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					return nil
 				}
 				raw := js.stripURLChars(n.Attr("href"))
-				if js.Fetcher != nil {
-					u, err := js.Fetcher.LinkedUrl(raw)
-					if err == nil {
-						return u
-					}
+				if u, err := js.resolveURLForNode(n, raw); err == nil {
+					return u
 				}
 				u, _ := url.Parse(raw)
 				return u
@@ -1587,8 +1645,11 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 				n := js.unwrapNode(obj)
 				if n != nil {
 					n.SetAttr("href", u.String())
+					js.handleElementAttributeMutation(n, "href")
 				}
 			})
+
+			defineStringAttr("rel", "rel")
 
 			proto.DefineAccessorProperty("target",
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -1634,6 +1695,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					n := js.unwrapNode(call.This)
 					if n != nil {
 						n.SetAttr("rel", call.Argument(0).String())
+						js.handleElementAttributeMutation(n, "rel")
 					}
 					return goja.Undefined()
 				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -1666,11 +1728,8 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					u, _ := url.Parse("")
 					return u
 				}
-				if js.Fetcher != nil {
-					u, err := js.Fetcher.LinkedUrl(raw)
-					if err == nil {
-						return u
-					}
+				if u, err := js.resolveURLForNode(n, raw); err == nil {
+					return u
 				}
 				u, _ := url.Parse(raw)
 				return u
@@ -1696,15 +1755,82 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					}
 					return goja.Undefined()
 				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+			proto.DefineAccessorProperty("relList",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					this := call.This.ToObject(vm)
+					if cached := this.Get("__relList"); cached != nil && !goja.IsUndefined(cached) {
+						return cached
+					}
+					n := js.unwrapNode(call.This)
+					if n == nil {
+						return goja.Undefined()
+					}
+					dtl := vm.NewObject()
+					dtl.SetPrototype(js.protos["DOMTokenList"])
+					dtl.Set("__node", js.wrapNode(n))
+					dtl.Set("__attr", "rel")
+					var result goja.Value = dtl
+					if js.domTokenListProxyWrapper != nil {
+						result = js.domTokenListProxyWrapper(dtl)
+					}
+					this.Set("__relList", result)
+					return result
+				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+			defineStringAttr("media", "media")
+			defineStringAttr("type", "type")
+		}
+
+		if e == "HTMLStyleElement" {
+			defineStringAttr("media", "media")
+			defineStringAttr("type", "type")
+		}
+
+		if e == "HTMLBaseElement" {
+			proto.DefineAccessorProperty("href",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n == nil {
+						return vm.ToValue("")
+					}
+					return vm.ToValue(js.baseElementHrefValue(n))
+				}),
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n != nil {
+						n.SetAttr("href", call.Argument(0).String())
+						js.handleElementAttributeMutation(n, "href")
+					}
+					return goja.Undefined()
+				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+			defineStringAttr("target", "target")
 		}
 
 		if e == "HTMLScriptElement" {
 			defineResolvedURLAttr("src", "src")
 			defineBoolAttr("async", "async")
 			defineBoolAttr("defer", "defer")
+			defineStringAttr("type", "type")
+			proto.DefineAccessorProperty("text",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n == nil {
+						return vm.ToValue("")
+					}
+					return vm.ToValue(n.InnerText())
+				}),
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n != nil {
+						n.SetInnerText(call.Argument(0).String())
+					}
+					return goja.Undefined()
+				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 		}
 
 		if e == "HTMLIFrameElement" {
+			defineStringAttr("name", "name")
 			proto.DefineAccessorProperty("src",
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
 					n := js.unwrapNode(call.This)
@@ -1715,11 +1841,8 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					if raw == "" {
 						return vm.ToValue("")
 					}
-					if js.Fetcher != nil {
-						u, err := js.Fetcher.LinkedUrl(raw)
-						if err == nil {
-							return vm.ToValue(u.String())
-						}
+					if u, err := js.resolveURLForNode(n, raw); err == nil {
+						return vm.ToValue(u.String())
 					}
 					return vm.ToValue(raw)
 				}),
@@ -1757,11 +1880,8 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 							if raw == "" {
 								return vm.ToValue("about:blank")
 							}
-							if js.Fetcher != nil {
-								u, err := js.Fetcher.LinkedUrl(raw)
-								if err == nil {
-									return vm.ToValue(u.String())
-								}
+							if u, err := js.resolveURLForNode(n, raw); err == nil {
+								return vm.ToValue(u.String())
 							}
 							return vm.ToValue(raw)
 						}),
@@ -2921,16 +3041,28 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		}
 
 		if e == "HTMLImageElement" {
+			proto.DefineAccessorProperty("complete",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					return vm.ToValue(true)
+				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+			proto.DefineAccessorProperty("naturalWidth",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					return vm.ToValue(0)
+				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+			proto.DefineAccessorProperty("naturalHeight",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					return vm.ToValue(0)
+				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
 			proto.DefineAccessorProperty("src",
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
 					n := js.unwrapNode(call.This)
 					if n != nil {
-						raw := n.Attr("src")
-						if js.Fetcher != nil {
-							u, err := js.Fetcher.LinkedUrl(raw)
-							if err == nil {
-								return vm.ToValue(u.String())
-							}
+						raw := js.stripURLChars(n.Attr("src"))
+						if u, err := js.resolveURLForNode(n, raw); err == nil {
+							return vm.ToValue(u.String())
 						}
 						return vm.ToValue(raw)
 					}
@@ -3008,12 +3140,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
 					n := js.unwrapNode(call.This)
 					if n != nil {
-						raw := n.Attr("action")
-						if js.Fetcher != nil {
-							u, err := js.Fetcher.LinkedUrl(raw)
-							if err == nil {
-								return vm.ToValue(u.String())
-							}
+						raw := js.stripURLChars(n.Attr("action"))
+						if u, err := js.resolveURLForNode(n, raw); err == nil {
+							return vm.ToValue(u.String())
 						}
 						return vm.ToValue(raw)
 					}
@@ -3273,6 +3402,8 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		}
 
 		if e == "HTMLOptionElement" {
+			defineBoolAttr("disabled", "disabled")
+
 			proto.DefineAccessorProperty("value",
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
 					n := js.unwrapNode(call.This)
@@ -3347,6 +3478,22 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			}
 			return js.styleSheetForNode(n)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	styleProto.DefineAccessorProperty("media",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return vm.ToValue("")
+			}
+			return vm.ToValue(n.Attr("media"))
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n != nil {
+				n.SetAttr("media", call.Argument(0).String())
+				js.handleElementAttributeMutation(n, "media")
+			}
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	linkProto := js.protos["HTMLLinkElement"]
 	linkProto.DefineAccessorProperty("sheet",
@@ -3357,4 +3504,20 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			}
 			return js.styleSheetForNode(n)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	linkProto.DefineAccessorProperty("media",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return vm.ToValue("")
+			}
+			return vm.ToValue(n.Attr("media"))
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n != nil {
+				n.SetAttr("media", call.Argument(0).String())
+				js.handleElementAttributeMutation(n, "media")
+			}
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 }

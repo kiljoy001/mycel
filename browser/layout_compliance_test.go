@@ -20,6 +20,7 @@ type TestCase struct {
 	Name     string                 `json:"name"`
 	Html     string                 `json:"html"`
 	Css      string                 `json:"css"`
+	HoverId  string                 `json:"hoverId"`
 	Expected map[string]ExpectedDim `json:"expected"`
 }
 
@@ -66,6 +67,14 @@ func runComplianceTest(t *testing.T, tc TestCase) {
 		t.Fatalf("digestTestHtm: %v", err)
 	}
 
+	if tc.HoverId != "" {
+		nt.Traverse(func(r int, n *nodes.Node) {
+			if n.Attr("id") == tc.HoverId {
+				n.Hovered = true
+			}
+		})
+	}
+
 	// Run Flex Layout
 	flexRoot := Flexify(nt)
 
@@ -89,11 +98,11 @@ func runComplianceTest(t *testing.T, tc TestCase) {
 		if expected.Height > 0 && h != expected.Height {
 			t.Errorf("#%s Height: got %d, want %d", id, h, expected.Height)
 		}
-		
+
 		if expected.X != nil && x != *expected.X {
 			t.Errorf("#%s X: got %d, want %d", id, x, *expected.X)
 		}
-		
+
 		if expected.Y != nil && y != *expected.Y {
 			t.Errorf("#%s Y: got %d, want %d", id, y, *expected.Y)
 		}

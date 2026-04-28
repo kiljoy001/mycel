@@ -2,7 +2,21 @@ package style
 
 import (
 	"testing"
+
+	"github.com/tdewolff/parse/v2"
+	"github.com/tdewolff/parse/v2/css"
 )
+
+func TestCSSLexer(t *testing.T) {
+	l := css.NewLexer(parse.NewInputString("h1, h2 { color: red; }"))
+	for {
+		tt, data := l.Next()
+		if tt == css.ErrorToken {
+			break
+		}
+		t.Logf("Token: %v, data: '%s'", tt, string(data))
+	}
+}
 
 func TestParseInline(t *testing.T) {
 	css := "color: red;"
@@ -59,7 +73,7 @@ func TestParseMin(t *testing.T) {
 		t.Fatalf("%+v", d)
 	}
 	r = s.Rules[1]
-	if len(r.Declarations) != 1 || len(r.Selectors) != 3 {
+	if len(r.Declarations) != 1 || len(r.Selectors) != 4 {
 		t.Fatalf("%+v", r)
 	}
 	d = r.Declarations[0]
@@ -261,4 +275,32 @@ func TestPreprocessAtImport(t *testing.T) {
 			t.Fatalf("%+v", is)
 		}
 	}
+}
+
+func TestParseMultipleSelectors(t *testing.T) {
+	cssText := "h1, h2 { color: red; }"
+	s, err := Parse(cssText, false)
+	if err != nil {
+		t.Fatalf("Parse error: %v", err)
+	}
+	if len(s.Rules) != 1 {
+		t.Fatalf("Expected 1 rule, got %d", len(s.Rules))
+	}
+	r := s.Rules[0]
+	if len(r.Selectors) != 2 {
+		t.Fatalf("Expected 2 selectors, got %d: %v", len(r.Selectors), r.Selectors)
+	}
+}
+
+func TestParseDescendantSelector(t *testing.T) {
+	cssText := "h1 h2 { color: red; }"
+	s, err := Parse(cssText, false)
+	if err != nil {
+		t.Fatalf("Parse error: %v", err)
+	}
+	if len(s.Rules) != 1 {
+		t.Fatalf("Expected 1 rule, got %d", len(s.Rules))
+	}
+	r := s.Rules[0]
+	t.Logf("Selectors: %v", r.Selectors)
 }

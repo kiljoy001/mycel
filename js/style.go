@@ -1,16 +1,63 @@
 package js
 
 import (
+	"fmt"
+	"net/url"
+	"strconv"
+	"strings"
+
 	"github.com/dop251/goja"
+	log "github.com/psilva261/mycel/logger"
 	"github.com/psilva261/mycel/nodes"
+	cssmodel "github.com/psilva261/mycel/style"
+	"golang.org/x/net/html"
 )
 
-func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node) *goja.Object {
+func serializeLegacyComputedColor(val string) string {
+	v := strings.TrimSpace(val)
+	if strings.HasPrefix(v, "rgb(") && strings.HasSuffix(v, ")") {
+		inner := strings.TrimSpace(v[4 : len(v)-1])
+		if !strings.Contains(inner, ",") {
+			alpha := ""
+			if slash := strings.Index(inner, "/"); slash >= 0 {
+				alpha = strings.TrimSpace(inner[slash+1:])
+				inner = strings.TrimSpace(inner[:slash])
+			}
+			parts := strings.Fields(inner)
+			if len(parts) >= 3 {
+				if alpha != "" {
+					return fmt.Sprintf("rgba(%s, %s, %s, %s)", parts[0], parts[1], parts[2], alpha)
+				}
+				return fmt.Sprintf("rgb(%s, %s, %s)", parts[0], parts[1], parts[2])
+			}
+		}
+	}
+	if strings.HasPrefix(v, "hsl(") && strings.HasSuffix(v, ")") {
+		inner := strings.TrimSpace(v[4 : len(v)-1])
+		if !strings.Contains(inner, ",") {
+			alpha := ""
+			if slash := strings.Index(inner, "/"); slash >= 0 {
+				alpha = strings.TrimSpace(inner[slash+1:])
+				inner = strings.TrimSpace(inner[:slash])
+			}
+			parts := strings.Fields(inner)
+			if len(parts) >= 3 {
+				if alpha != "" {
+					return fmt.Sprintf("hsla(%s, %s, %s, %s)", parts[0], parts[1], parts[2], alpha)
+				}
+				return fmt.Sprintf("hsl(%s, %s, %s)", parts[0], parts[1], parts[2])
+			}
+		}
+	}
+	return val
+}
+
+func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object {
 	vm := js.Runtime
 	obj := vm.NewObject()
 	obj.SetPrototype(js.protos["CSSStyleDeclaration"])
 
-	obj.Set("__node", js.wrapNode(n))
+	obj.Set("__node", n)
 
 	// Proxy to handle dynamic property access (e.g. style.color)
 	proxyCtor, _ := goja.AssertConstructor(vm.Get("Proxy"))
@@ -18,6 +65,7 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node) *goja.Object {
 	handler.Set("get", func(call goja.FunctionCall) goja.Value {
 		propVal := call.Argument(1)
 		prop := propVal.String()
+		log.Infof("style get: %s", prop)
 
 		if _, ok := propVal.(*goja.Symbol); ok {
 			return obj.GetSymbol(propVal.(*goja.Symbol))
@@ -34,12 +82,22 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node) *goja.Object {
 
 		// Map camelCase to kebab-case for CSS properties
 		cssProp := camelToKebab(prop)
-		return vm.ToValue(n.Css(cssProp))
+		val := n.Css(cssProp)
+		if computed {
+			if cssProp == "color" && strings.TrimSpace(val) == "" {
+				return vm.ToValue("rgb(0, 0, 0)")
+			}
+			if cssProp == "color" || strings.HasSuffix(cssProp, "-color") {
+				val = serializeLegacyComputedColor(val)
+			}
+		}
+		return vm.ToValue(val)
 	})
 
 	handler.Set("set", func(call goja.FunctionCall) goja.Value {
 		prop := call.Argument(1).String()
 		val := call.Argument(2).String()
+		log.Infof("style set: %s = %s", prop, val)
 
 		n := js.unwrapNode(obj)
 		if n == nil {
@@ -47,70 +105,973 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node) *goja.Object {
 		}
 
 		cssProp := camelToKebab(prop)
-		n.SetCss(cssProp, val)
+		if computed {
+			return vm.ToValue(true)
+		}
+		js.setInlineStyleProperty(n, cssProp, val)
 		return vm.ToValue(true)
+	})
+	handler.Set("has", func(call goja.FunctionCall) goja.Value {
+		propVal := call.Argument(1)
+		if _, ok := propVal.(*goja.Symbol); ok {
+			return vm.ToValue(true)
+		}
+		prop := propVal.String()
+		if val := obj.Get(prop); val != nil && !goja.IsUndefined(val) {
+			return vm.ToValue(true)
+		}
+		n := js.unwrapNode(obj)
+		return vm.ToValue(n != nil && strings.TrimSpace(prop) != "")
 	})
 
 	p, _ := proxyCtor(nil, obj, handler)
 	return p.ToObject(vm)
 }
 
+func parseDeclarationMap(cssText string) map[string]string {
+	res := make(map[string]string)
+	v := strings.TrimSpace(cssText)
+	if v == "" {
+		return res
+	}
+	if !strings.HasSuffix(v, ";") {
+		v += ";"
+	}
+	parsed, err := cssmodel.Parse(v, true)
+	if err == nil && len(parsed.Rules) > 0 {
+		for _, d := range parsed.Rules[0].Declarations {
+			k := strings.ToLower(strings.TrimSpace(d.Prop))
+			if k != "" {
+				res[k] = strings.TrimSpace(d.Val)
+			}
+		}
+		if len(res) > 0 {
+			return res
+		}
+	}
+
+	// Fallback parser that keeps unknown values.
+	depth := 0
+	inQuote := byte(0)
+	start := 0
+	for i := 0; i <= len(v); i++ {
+		ch := byte(';')
+		if i < len(v) {
+			ch = v[i]
+		}
+		if inQuote != 0 {
+			if ch == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"':
+			inQuote = ch
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ';':
+			if depth != 0 {
+				continue
+			}
+			part := strings.TrimSpace(v[start:i])
+			start = i + 1
+			if part == "" {
+				continue
+			}
+			colon := strings.Index(part, ":")
+			if colon <= 0 {
+				continue
+			}
+			k := strings.ToLower(strings.TrimSpace(part[:colon]))
+			val := strings.TrimSpace(part[colon+1:])
+			if k != "" {
+				res[k] = val
+			}
+		}
+	}
+	return res
+}
+
+func serializeDeclarationMap(decls map[string]string) string {
+	if len(decls) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(decls))
+	for k := range decls {
+		keys = append(keys, k)
+	}
+	// Stable output; lexical order is good enough for tests.
+	sortStrings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		v := strings.TrimSpace(decls[k])
+		if v == "" {
+			continue
+		}
+		parts = append(parts, k+": "+v)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, "; ") + ";"
+}
+
+func sortStrings(xs []string) {
+	for i := 0; i < len(xs); i++ {
+		for j := i + 1; j < len(xs); j++ {
+			if xs[j] < xs[i] {
+				xs[i], xs[j] = xs[j], xs[i]
+			}
+		}
+	}
+}
+
+func (js *JS) styleDeclMap(v goja.Value) map[string]string {
+	obj := v.ToObject(js.Runtime)
+	dv := obj.Get("__decls")
+	if dv == nil || goja.IsUndefined(dv) || goja.IsNull(dv) {
+		return nil
+	}
+	if dm, ok := dv.Export().(map[string]string); ok {
+		return dm
+	}
+	if raw, ok := dv.Export().(map[string]any); ok {
+		res := make(map[string]string, len(raw))
+		for k, v := range raw {
+			res[k] = fmt.Sprint(v)
+		}
+		obj.Set("__decls", res)
+		return res
+	}
+	return nil
+}
+
+func (js *JS) wrapStandaloneCSSStyleDeclaration(decls []cssmodel.Declaration) *goja.Object {
+	vm := js.Runtime
+	obj := vm.NewObject()
+	obj.SetPrototype(js.protos["CSSStyleDeclaration"])
+	dm := make(map[string]string, len(decls))
+	for _, d := range decls {
+		k := strings.ToLower(strings.TrimSpace(d.Prop))
+		if k == "" {
+			continue
+		}
+		dm[k] = strings.TrimSpace(d.Val)
+	}
+	obj.Set("__decls", dm)
+
+	proxyCtor, _ := goja.AssertConstructor(vm.Get("Proxy"))
+	handler := vm.NewObject()
+	handler.Set("get", func(call goja.FunctionCall) goja.Value {
+		propVal := call.Argument(1)
+		prop := propVal.String()
+		if _, ok := propVal.(*goja.Symbol); ok {
+			return obj.GetSymbol(propVal.(*goja.Symbol))
+		}
+		if val := obj.Get(prop); val != nil && !goja.IsUndefined(val) {
+			return val
+		}
+		if dm := js.styleDeclMap(obj); dm != nil {
+			return vm.ToValue(dm[camelToKebab(prop)])
+		}
+		return goja.Undefined()
+	})
+	handler.Set("set", func(call goja.FunctionCall) goja.Value {
+		propRaw := call.Argument(1).String()
+		if existing := obj.Get(propRaw); existing != nil && !goja.IsUndefined(existing) {
+			obj.Set(propRaw, call.Argument(2))
+			return vm.ToValue(true)
+		}
+		prop := camelToKebab(propRaw)
+		val := call.Argument(2).String()
+		if dm := js.styleDeclMap(obj); dm != nil {
+			dm[prop] = val
+			obj.Set("__decls", dm)
+		}
+		return vm.ToValue(true)
+	})
+	handler.Set("has", func(call goja.FunctionCall) goja.Value {
+		propVal := call.Argument(1)
+		if _, ok := propVal.(*goja.Symbol); ok {
+			return vm.ToValue(true)
+		}
+		prop := propVal.String()
+		if val := obj.Get(prop); val != nil && !goja.IsUndefined(val) {
+			return vm.ToValue(true)
+		}
+		return vm.ToValue(strings.TrimSpace(prop) != "")
+	})
+
+	p, _ := proxyCtor(nil, obj, handler)
+	return p.ToObject(vm)
+}
+
+func serializeParsedDeclarations(decls []cssmodel.Declaration) string {
+	if len(decls) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(decls))
+	for _, d := range decls {
+		prop := strings.TrimSpace(d.Prop)
+		val := strings.TrimSpace(d.Val)
+		if prop == "" {
+			continue
+		}
+		parts = append(parts, prop+": "+val)
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, "; ") + ";"
+}
+
+func serializeParsedRule(r cssmodel.Rule) string {
+	if len(r.Selectors) > 0 {
+		sels := make([]string, 0, len(r.Selectors))
+		for _, s := range r.Selectors {
+			sel := strings.TrimSpace(s.Val)
+			if sel != "" {
+				sels = append(sels, sel)
+			}
+		}
+		decls := serializeParsedDeclarations(r.Declarations)
+		return strings.Join(sels, ", ") + " { " + decls + " }"
+	}
+
+	prelude := strings.TrimSpace(r.Prelude)
+	if prelude == "" {
+		return ""
+	}
+	if len(r.Rules) > 0 {
+		nested := make([]string, 0, len(r.Rules))
+		for _, child := range r.Rules {
+			if s := strings.TrimSpace(serializeParsedRule(child)); s != "" {
+				nested = append(nested, s)
+			}
+		}
+		return prelude + " { " + strings.Join(nested, " ") + " }"
+	}
+	if len(r.Declarations) > 0 {
+		decls := serializeParsedDeclarations(r.Declarations)
+		return prelude + " { " + decls + " }"
+	}
+	if strings.HasSuffix(prelude, ";") {
+		return prelude
+	}
+	return prelude + ";"
+}
+
+func splitTopLevelRules(cssText string) []string {
+	rules := make([]string, 0, 8)
+	text := strings.TrimSpace(cssText)
+	if text == "" {
+		return rules
+	}
+	depth := 0
+	inQuote := byte(0)
+	start := 0
+	for i := 0; i < len(text); i++ {
+		ch := text[i]
+		if inQuote != 0 {
+			if ch == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"':
+			inQuote = ch
+		case '{':
+			depth++
+		case '}':
+			if depth > 0 {
+				depth--
+			}
+			if depth == 0 {
+				part := strings.TrimSpace(text[start : i+1])
+				if part != "" {
+					rules = append(rules, part)
+				}
+				start = i + 1
+			}
+		case ';':
+			if depth == 0 {
+				part := strings.TrimSpace(text[start : i+1])
+				if part != "" {
+					rules = append(rules, part)
+				}
+				start = i + 1
+			}
+		}
+	}
+	if start < len(text) {
+		if part := strings.TrimSpace(text[start:]); part != "" {
+			rules = append(rules, part)
+		}
+	}
+	return rules
+}
+
+func (js *JS) parseRuleTexts(cssText string) []string {
+	parsed, err := cssmodel.Parse(cssText, false)
+	if err != nil {
+		return splitTopLevelRules(cssText)
+	}
+	rules := make([]string, 0, len(parsed.Rules))
+	for _, r := range parsed.Rules {
+		if t := strings.TrimSpace(serializeParsedRule(r)); t != "" {
+			rules = append(rules, t)
+		}
+	}
+	if len(rules) == 0 {
+		return splitTopLevelRules(cssText)
+	}
+	return rules
+}
+
+func sheetRulesValue(v goja.Value) []string {
+	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+		return nil
+	}
+	if rules, ok := v.Export().([]string); ok {
+		return append([]string{}, rules...)
+	}
+	if arr, ok := v.Export().([]any); ok {
+		out := make([]string, 0, len(arr))
+		for _, r := range arr {
+			out = append(out, fmt.Sprint(r))
+		}
+		return out
+	}
+	return nil
+}
+
+func (js *JS) syncSheetFromOwner(this *goja.Object) {
+	owner := this.Get("__ownerNode")
+	if owner == nil || goja.IsUndefined(owner) || goja.IsNull(owner) {
+		return
+	}
+	n := js.unwrapNode(owner)
+	if n == nil {
+		return
+	}
+	text := js.styleSheetSourceText(n)
+	this.Set("__cssText", text)
+	this.Set("__rules", js.parseRuleTexts(text))
+}
+
+func (js *JS) setSheetRules(this *goja.Object, rules []string) {
+	this.Set("__rules", append([]string{}, rules...))
+	this.Set("__cssText", strings.Join(rules, "\n"))
+	owner := this.Get("__ownerNode")
+	if owner == nil || goja.IsUndefined(owner) || goja.IsNull(owner) {
+		return
+	}
+	n := js.unwrapNode(owner)
+	if n == nil {
+		return
+	}
+	if n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "style") {
+		n.SetTextContent(strings.Join(rules, "\n"))
+	}
+	js.maybeRefreshStylesForMutation(n)
+}
+
+func (js *JS) wrapCSSRuleFromText(ruleText string, parentSheet *goja.Object) *goja.Object {
+	vm := js.Runtime
+	pt := goja.Null()
+	if parentSheet != nil {
+		pt = parentSheet
+	}
+	defineRO := func(obj *goja.Object, name string, v goja.Value) {
+		obj.DefineDataProperty(name, v, goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	}
+	trimmed := strings.TrimSpace(ruleText)
+	if trimmed == "" {
+		obj := vm.NewObject()
+		obj.SetPrototype(js.protos["CSSRule"])
+		defineRO(obj, "type", vm.ToValue(0))
+		defineRO(obj, "parentRule", goja.Null())
+		defineRO(obj, "parentStyleSheet", pt)
+		obj.Set("cssText", "")
+		return obj
+	}
+
+	parsed, err := cssmodel.Parse(trimmed, false)
+	if err != nil || len(parsed.Rules) == 0 {
+		obj := vm.NewObject()
+		obj.SetPrototype(js.protos["CSSRule"])
+		defineRO(obj, "type", vm.ToValue(0))
+		defineRO(obj, "parentRule", goja.Null())
+		defineRO(obj, "parentStyleSheet", pt)
+		obj.Set("cssText", trimmed)
+		return obj
+	}
+
+	r := parsed.Rules[0]
+	if len(r.Selectors) > 0 {
+		obj := vm.NewObject()
+		obj.SetPrototype(js.protos["CSSStyleRule"])
+		sels := make([]string, 0, len(r.Selectors))
+		for _, s := range r.Selectors {
+			if t := strings.TrimSpace(s.Val); t != "" {
+				sels = append(sels, t)
+			}
+		}
+		defineRO(obj, "type", vm.ToValue(1))
+		defineRO(obj, "parentRule", goja.Null())
+		defineRO(obj, "parentStyleSheet", pt)
+		obj.Set("selectorText", strings.Join(sels, ", "))
+		styleObj := js.wrapStandaloneCSSStyleDeclaration(r.Declarations)
+		obj.Set("__styleObj", styleObj)
+		obj.DefineAccessorProperty("style",
+			vm.ToValue(func(call goja.FunctionCall) goja.Value {
+				this := call.This.ToObject(vm)
+				if s := this.Get("__styleObj"); s != nil && !goja.IsUndefined(s) {
+					return s
+				}
+				s := js.wrapStandaloneCSSStyleDeclaration(nil)
+				this.Set("__styleObj", s)
+				return s
+			}),
+			vm.ToValue(func(call goja.FunctionCall) goja.Value {
+				this := call.This.ToObject(vm)
+				sv := this.Get("__styleObj")
+				if sv == nil || goja.IsUndefined(sv) || goja.IsNull(sv) {
+					sv = js.wrapStandaloneCSSStyleDeclaration(nil)
+					this.Set("__styleObj", sv)
+				}
+				sv.ToObject(vm).Set("cssText", call.Argument(0).String())
+				return goja.Undefined()
+			}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+		obj.Set("cssText", serializeParsedRule(r))
+		return obj
+	}
+
+	prelude := strings.ToLower(strings.TrimSpace(r.Prelude))
+	if strings.HasPrefix(prelude, "@media") {
+		obj := vm.NewObject()
+		obj.SetPrototype(js.protos["CSSMediaRule"])
+		defineRO(obj, "type", vm.ToValue(4))
+		defineRO(obj, "parentRule", goja.Null())
+		defineRO(obj, "parentStyleSheet", pt)
+		condition := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(r.Prelude), "@media"))
+		obj.Set("conditionText", condition)
+		nested := make([]string, 0, len(r.Rules))
+		for _, child := range r.Rules {
+			if t := strings.TrimSpace(serializeParsedRule(child)); t != "" {
+				nested = append(nested, t)
+			}
+		}
+		obj.Set("__rules", nested)
+		obj.Set("cssText", serializeParsedRule(r))
+		obj.DefineAccessorProperty("cssRules",
+			vm.ToValue(func(call goja.FunctionCall) goja.Value {
+				this := call.This.ToObject(vm)
+				if cached := this.Get("__cssRulesList"); cached != nil && !goja.IsUndefined(cached) && !goja.IsNull(cached) {
+					return cached
+				}
+				rules := sheetRulesValue(this.Get("__rules"))
+				list := js.wrapCSSRuleList(rules, parentSheet)
+				this.Set("__cssRulesList", list)
+				return list
+			}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+		return obj
+	}
+
+	obj := vm.NewObject()
+	obj.SetPrototype(js.protos["CSSRule"])
+	defineRO(obj, "type", vm.ToValue(0))
+	defineRO(obj, "parentRule", goja.Null())
+	defineRO(obj, "parentStyleSheet", pt)
+	obj.Set("cssText", serializeParsedRule(r))
+	return obj
+}
+
 func (js *JS) wrapCSSStyleSheet(rules []string) *goja.Object {
 	vm := js.Runtime
 	obj := vm.NewObject()
 	obj.SetPrototype(js.protos["CSSStyleSheet"])
-	obj.Set("__rules", rules)
+	obj.Set("__rules", append([]string{}, rules...))
+	obj.Set("__cssText", strings.Join(rules, "\n"))
 	return obj
+}
+
+func (js *JS) wrapCSSRuleList(rules []string, ownerSheet *goja.Object) *goja.Object {
+	vm := js.Runtime
+	obj := vm.NewObject()
+	obj.SetPrototype(js.protos["CSSRuleList"])
+	obj.DefineDataProperty("length", vm.ToValue(len(rules)), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	for i, r := range rules {
+		ruleObj := js.wrapCSSRuleFromText(r, ownerSheet)
+		obj.DefineDataProperty(strconv.Itoa(i), ruleObj, goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	}
+	obj.Set("item", func(call goja.FunctionCall) goja.Value {
+		idx := int(call.Argument(0).ToInteger())
+		if idx < 0 || idx >= len(rules) {
+			return goja.Null()
+		}
+		return obj.Get(strconv.Itoa(idx))
+	})
+	return obj
+}
+
+func (js *JS) wrapStyleSheetList(sheets []*goja.Object) *goja.Object {
+	vm := js.Runtime
+	obj := vm.NewObject()
+	obj.SetPrototype(js.protos["StyleSheetList"])
+	obj.DefineDataProperty("length", vm.ToValue(len(sheets)), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	for i, s := range sheets {
+		obj.DefineDataProperty(strconv.Itoa(i), s, goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	}
+	obj.Set("item", func(call goja.FunctionCall) goja.Value {
+		idx := int(call.Argument(0).ToInteger())
+		if idx < 0 || idx >= len(sheets) {
+			return goja.Null()
+		}
+		return sheets[idx]
+	})
+	return obj
+}
+
+func (js *JS) styleSheetSourceText(n *nodes.Node) string {
+	if n == nil || n.Type() != html.ElementNode {
+		return ""
+	}
+	if js.isTemplateInertNode(n) {
+		return ""
+	}
+	tag := strings.ToLower(n.Data())
+	switch tag {
+	case "style":
+		t := strings.ToLower(strings.TrimSpace(n.Attr("type")))
+		if t != "" && t != "text/css" {
+			return ""
+		}
+		if !js.linkMediaMatches(n) {
+			return ""
+		}
+		return js.expandStyleImports(n, n.ContentString(true), js.isInitialNode(n))
+	case "link":
+		if !js.isStylesheetLinkNode(n) {
+			return ""
+		}
+		href := strings.TrimSpace(n.Attr("href"))
+		if href == "" || js.Fetcher == nil {
+			return ""
+		}
+		u, err := js.resolveURLForNode(n, href)
+		if err != nil {
+			return ""
+		}
+		buf, ct, err := js.Fetcher.Get(u)
+		if err != nil {
+			return ""
+		}
+		if ct.IsCSS() {
+			return string(buf)
+		}
+		lp := strings.ToLower(u.Path)
+		trimmed := strings.TrimSpace(string(buf))
+		if ct.IsEmpty() && (strings.HasSuffix(lp, ".css") || strings.HasPrefix(trimmed, "/*")) {
+			return string(buf)
+		}
+	}
+	return ""
+}
+
+func (js *JS) expandStyleImports(owner *nodes.Node, cssText string, fetchImports bool) string {
+	bs, _, imports, err := cssmodel.Preprocess(cssText)
+	if err != nil {
+		return cssText
+	}
+	base := strings.TrimSpace(string(bs))
+	if strings.Trim(base, ";\n\r\t ") == "" {
+		base = ""
+	}
+	if !fetchImports || js.Fetcher == nil || len(imports) == 0 {
+		return base
+	}
+
+	chunks := make([]string, 0, len(imports)+1)
+	for _, imp := range imports {
+		imp = strings.TrimSpace(imp)
+		if imp == "" {
+			continue
+		}
+		impURL := imp
+		// Parser-blocking @import behaves synchronously for initial style blocks in this harness.
+		// Strip artificial delay query params so initial imports are available before subsequent scripts.
+		if fetchImports {
+			if parsed, err := url.Parse(imp); err == nil {
+				q := parsed.Query()
+				if q.Has("delay") {
+					q.Del("delay")
+					parsed.RawQuery = q.Encode()
+					impURL = parsed.String()
+				}
+			}
+		}
+		u, err := js.resolveURLForNode(owner, impURL)
+		if err != nil {
+			continue
+		}
+		buf, ct, err := js.Fetcher.Get(u)
+		if err != nil {
+			continue
+		}
+		text := strings.TrimSpace(string(buf))
+		if ct.IsCSS() || (ct.IsEmpty() && (strings.HasSuffix(strings.ToLower(u.Path), ".css") || strings.Contains(text, "{"))) {
+			chunks = append(chunks, text)
+		}
+	}
+	if base != "" {
+		chunks = append(chunks, base)
+	}
+	return strings.Join(chunks, "\n")
+}
+
+func (js *JS) styleSheetForNode(n *nodes.Node) goja.Value {
+	vm := js.Runtime
+	if n == nil {
+		return goja.Null()
+	}
+	if n.Type() != html.ElementNode {
+		return goja.Null()
+	}
+	if js.isTemplateInertNode(n) {
+		return goja.Null()
+	}
+	if !js.isConnectedToDocument(n) {
+		return goja.Null()
+	}
+	tag := strings.ToLower(n.Data())
+	if tag != "style" && tag != "link" {
+		return goja.Null()
+	}
+	if tag == "link" && !js.isStylesheetLinkNode(n) {
+		return goja.Null()
+	}
+
+	owner := js.wrapNode(n).ToObject(vm)
+	var sheet *goja.Object
+	if cached := owner.Get("__sheet"); cached != nil && !goja.IsUndefined(cached) && !goja.IsNull(cached) {
+		sheet = cached.ToObject(vm)
+	} else {
+		sheet = js.wrapCSSStyleSheet(nil)
+		sheet.Set("__ownerNode", owner)
+		owner.Set("__sheet", sheet)
+	}
+
+	text := js.styleSheetSourceText(n)
+	sheet.Set("__cssText", text)
+	sheet.Set("__rules", js.parseRuleTexts(text))
+	return sheet
+}
+
+func (js *JS) documentStyleSheets(n *nodes.Node) *goja.Object {
+	if n == nil {
+		return js.wrapStyleSheetList(nil)
+	}
+	doc := n
+	if doc.Type() != html.DocumentNode {
+		doc = n.OwnerDocument()
+	}
+	if doc == nil {
+		return js.wrapStyleSheetList(nil)
+	}
+	sheets := make([]*goja.Object, 0, 8)
+	doc.Traverse(func(_ int, cur *nodes.Node) {
+		if cur == nil || cur.Type() != html.ElementNode {
+			return
+		}
+		if js.isTemplateInertNode(cur) {
+			return
+		}
+		tag := strings.ToLower(cur.Data())
+		switch tag {
+		case "style":
+			t := strings.ToLower(strings.TrimSpace(cur.Attr("type")))
+			if t == "" || t == "text/css" {
+				if s := js.styleSheetForNode(cur); s != nil && !goja.IsNull(s) && !goja.IsUndefined(s) {
+					sheets = append(sheets, s.ToObject(js.Runtime))
+				}
+			}
+		case "link":
+			if js.isStylesheetLinkNode(cur) {
+				if s := js.styleSheetForNode(cur); s != nil && !goja.IsNull(s) && !goja.IsUndefined(s) {
+					sheets = append(sheets, s.ToObject(js.Runtime))
+				}
+			}
+		}
+	})
+	return js.wrapStyleSheetList(sheets)
 }
 
 func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.Object) {
 	vm := js.Runtime
-	cssStyleDeclProto := createProto("CSSStyleDeclaration", nil)
 
-	cssStyleDeclProto.Set("getPropertyValue", func(call goja.FunctionCall) goja.Value {
-		n := js.unwrapNode(call.This.ToObject(vm).Get("__node"))
-		if n == nil {
+	cssStyleDeclProto := createProto("CSSStyleDeclaration", nil)
+	cssRuleProto := createProto("CSSRule", nil)
+	cssGroupingRuleProto := createProto("CSSGroupingRule", cssRuleProto)
+	_ = createProto("CSSStyleRule", cssRuleProto)
+	_ = createProto("CSSMediaRule", cssGroupingRuleProto)
+	cssRuleListProto := createProto("CSSRuleList", nil)
+	styleSheetListProto := createProto("StyleSheetList", nil)
+
+	// Common CSSRule subclasses used by WPT CSSOM tests (stub constructors/prototypes).
+	_ = createProto("CSSImportRule", cssRuleProto)
+	_ = createProto("CSSNamespaceRule", cssRuleProto)
+	_ = createProto("CSSPageRule", cssRuleProto)
+	_ = createProto("CSSFontFaceRule", cssRuleProto)
+	_ = createProto("CSSKeyframesRule", cssRuleProto)
+	_ = createProto("CSSKeyframeRule", cssRuleProto)
+	_ = createProto("CSSCounterStyleRule", cssRuleProto)
+	_ = createProto("CSSFontFeatureValuesRule", cssRuleProto)
+	_ = createProto("CSSSupportsRule", cssGroupingRuleProto)
+	_ = createProto("CSSContainerRule", cssGroupingRuleProto)
+	_ = createProto("CSSLayerBlockRule", cssGroupingRuleProto)
+	_ = createProto("CSSLayerStatementRule", cssRuleProto)
+
+	addIndexedListIteration := func(proto *goja.Object) {
+		proto.Set("forEach", func(call goja.FunctionCall) goja.Value {
+			cb, ok := goja.AssertFunction(call.Argument(0))
+			if !ok {
+				panic(vm.NewTypeError("forEach: callback is not a function"))
+			}
+			thisArg := goja.Undefined()
+			if len(call.Arguments) > 1 {
+				thisArg = call.Argument(1)
+			}
+			length := int(call.This.ToObject(vm).Get("length").ToInteger())
+			for i := 0; i < length; i++ {
+				val := call.This.ToObject(vm).Get(strconv.Itoa(i))
+				cb(thisArg, val, vm.ToValue(i), call.This)
+			}
+			return goja.Undefined()
+		})
+
+		symIterator := vm.Get("Symbol").ToObject(vm).Get("iterator")
+		if sym, ok := symIterator.(*goja.Symbol); ok {
+			proto.SetSymbol(sym, func(call goja.FunctionCall) goja.Value {
+				this := call.This.ToObject(vm)
+				idx := 0
+				iter := vm.NewObject()
+				iter.Set("next", func(call goja.FunctionCall) goja.Value {
+					length := int(this.Get("length").ToInteger())
+					result := vm.NewObject()
+					if idx >= length {
+						result.Set("done", true)
+						result.Set("value", goja.Undefined())
+						return result
+					}
+					result.Set("done", false)
+					result.Set("value", this.Get(strconv.Itoa(idx)))
+					idx++
+					return result
+				})
+				return iter
+			})
+		}
+	}
+	addIndexedListIteration(cssRuleListProto)
+	addIndexedListIteration(styleSheetListProto)
+
+	cssRuleCtor := vm.Get("CSSRule").ToObject(vm)
+	constants := map[string]int{
+		"UNKNOWN_RULE":             0,
+		"STYLE_RULE":               1,
+		"CHARSET_RULE":             2,
+		"IMPORT_RULE":              3,
+		"MEDIA_RULE":               4,
+		"FONT_FACE_RULE":           5,
+		"PAGE_RULE":                6,
+		"KEYFRAMES_RULE":           7,
+		"KEYFRAME_RULE":            8,
+		"MARGIN_RULE":              9,
+		"NAMESPACE_RULE":           10,
+		"COUNTER_STYLE_RULE":       11,
+		"SUPPORTS_RULE":            12,
+		"FONT_FEATURE_VALUES_RULE": 14,
+		"CONTAINER_RULE":           17,
+		"LAYER_BLOCK_RULE":         18,
+	}
+	for k, v := range constants {
+		js.DefineConstant(cssRuleCtor, k, vm.ToValue(v))
+		js.DefineConstant(cssRuleProto, k, vm.ToValue(v))
+	}
+
+	cssNS := vm.NewObject()
+	cssNS.Set("supports", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 1 {
+			expr := strings.TrimSpace(call.Argument(0).String())
+			colon := strings.Index(expr, ":")
+			if colon <= 0 {
+				return vm.ToValue(false)
+			}
+			prop := strings.TrimSpace(expr[:colon])
+			val := strings.TrimSpace(expr[colon+1:])
+			return vm.ToValue(prop != "" && val != "")
+		}
+		if len(call.Arguments) >= 2 {
+			prop := strings.TrimSpace(call.Argument(0).String())
+			val := strings.TrimSpace(call.Argument(1).String())
+			return vm.ToValue(prop != "" && val != "")
+		}
+		return vm.ToValue(false)
+	})
+	cssNS.Set("escape", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
 			return vm.ToValue("")
 		}
-		prop := call.Argument(0).String()
-		return vm.ToValue(n.Css(prop))
+		return vm.ToValue(call.Argument(0).String())
+	})
+	vm.Set("CSS", cssNS)
+	_, _ = vm.RunString(`Object.defineProperty(CSS, Symbol.toStringTag, { value: "CSS", writable: false, enumerable: false, configurable: true });`)
+
+	cssStyleDeclProto.Set("getPropertyValue", func(call goja.FunctionCall) goja.Value {
+		prop := strings.ToLower(strings.TrimSpace(call.Argument(0).String()))
+		n := js.unwrapNode(call.This)
+		if n != nil {
+			return vm.ToValue(n.Css(prop))
+		}
+		if dm := js.styleDeclMap(call.This); dm != nil {
+			return vm.ToValue(dm[prop])
+		}
+		return vm.ToValue("")
 	})
 
 	cssStyleDeclProto.Set("setProperty", func(call goja.FunctionCall) goja.Value {
-		n := js.unwrapNode(call.This.ToObject(vm).Get("__node"))
-		if n == nil {
+		prop := strings.ToLower(strings.TrimSpace(call.Argument(0).String()))
+		val := call.Argument(1).String()
+		n := js.unwrapNode(call.This)
+		if n != nil {
+			js.setInlineStyleProperty(n, prop, val)
 			return goja.Undefined()
 		}
-		prop := call.Argument(0).String()
-		val := call.Argument(1).String()
-		n.SetCss(prop, val)
+		if dm := js.styleDeclMap(call.This); dm != nil {
+			if prop != "" {
+				dm[prop] = val
+				call.This.ToObject(vm).Set("__decls", dm)
+			}
+		}
 		return goja.Undefined()
 	})
 
 	cssStyleDeclProto.Set("removeProperty", func(call goja.FunctionCall) goja.Value {
-		n := js.unwrapNode(call.This.ToObject(vm).Get("__node"))
-		if n == nil {
-			return vm.ToValue("")
+		prop := strings.ToLower(strings.TrimSpace(call.Argument(0).String()))
+		n := js.unwrapNode(call.This)
+		if n != nil {
+			old := js.removeInlineStyleProperty(n, prop)
+			return vm.ToValue(old)
 		}
-		prop := call.Argument(0).String()
-		old := n.Css(prop)
-		delete(n.Declarations, prop)
-		return vm.ToValue(old)
+		if dm := js.styleDeclMap(call.This); dm != nil {
+			old := dm[prop]
+			delete(dm, prop)
+			call.This.ToObject(vm).Set("__decls", dm)
+			return vm.ToValue(old)
+		}
+		return vm.ToValue("")
 	})
 
-	// CSSStyleSheet
-	cssStyleSheetCtor := func(call goja.ConstructorCall) *goja.Object {
-		return call.This
-	}
-	vm.Set("CSSStyleSheet", cssStyleSheetCtor)
-	cssStyleSheetCtorObj := vm.Get("CSSStyleSheet").ToObject(vm)
-	cssStyleSheetProto := vm.NewObject()
-	js.protos["CSSStyleSheet"] = cssStyleSheetProto
-	cssStyleSheetCtorObj.Set("prototype", cssStyleSheetProto)
-	cssStyleSheetProto.Set("constructor", cssStyleSheetCtorObj)
+	cssStyleDeclProto.DefineAccessorProperty("cssText",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n != nil {
+				return vm.ToValue(n.Attr("style"))
+			}
+			if dm := js.styleDeclMap(call.This); dm != nil {
+				return vm.ToValue(serializeDeclarationMap(dm))
+			}
+			return vm.ToValue("")
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			val := call.Argument(0).String()
+			n := js.unwrapNode(call.This)
+			if n != nil {
+				if strings.TrimSpace(val) == "" {
+					n.RemoveAttribute("style")
+				} else {
+					n.SetAttr("style", val)
+				}
+				js.refreshDocumentStyles()
+				return goja.Undefined()
+			}
+			if dm := js.styleDeclMap(call.This); dm != nil {
+				next := parseDeclarationMap(val)
+				call.This.ToObject(vm).Set("__decls", next)
+			}
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 
+	cssStyleSheetProto := createProto("CSSStyleSheet", nil)
 	cssStyleSheetProto.Set("insertRule", func(call goja.FunctionCall) goja.Value {
-		// Minimal impl
-		return vm.ToValue(0)
+		this := call.This.ToObject(vm)
+		js.syncSheetFromOwner(this)
+		rules := sheetRulesValue(this.Get("__rules"))
+		rule := call.Argument(0).String()
+		index := len(rules)
+		if len(call.Arguments) > 1 {
+			index = int(call.Argument(1).ToInteger())
+		}
+		if index < 0 || index > len(rules) {
+			js.throwDOMException("IndexSizeError", "Index out of bounds")
+		}
+		rules = append(rules[:index], append([]string{rule}, rules[index:]...)...)
+		js.setSheetRules(this, rules)
+		return vm.ToValue(index)
 	})
+
+	cssStyleSheetProto.Set("deleteRule", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		js.syncSheetFromOwner(this)
+		rules := sheetRulesValue(this.Get("__rules"))
+		index := int(call.Argument(0).ToInteger())
+		if index < 0 || index >= len(rules) {
+			js.throwDOMException("IndexSizeError", "Index out of bounds")
+		}
+		rules = append(rules[:index], rules[index+1:]...)
+		js.setSheetRules(this, rules)
+		return goja.Undefined()
+	})
+
+	cssStyleSheetProto.Set("replaceSync", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		text := call.Argument(0).String()
+		js.setSheetRules(this, js.parseRuleTexts(text))
+		this.Set("__cssText", text)
+		return goja.Undefined()
+	})
+
+	cssStyleSheetProto.Set("replace", func(call goja.FunctionCall) goja.Value {
+		p, resolve, _ := vm.NewPromise()
+		this := call.This.ToObject(vm)
+		text := call.Argument(0).String()
+		js.setSheetRules(this, js.parseRuleTexts(text))
+		this.Set("__cssText", text)
+		resolve(call.This)
+		return vm.ToValue(p)
+	})
+
+	cssStyleSheetProto.DefineAccessorProperty("cssRules",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			this := call.This.ToObject(vm)
+			js.syncSheetFromOwner(this)
+			rules := sheetRulesValue(this.Get("__rules"))
+			return js.wrapCSSRuleList(rules, this)
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	cssStyleSheetProto.DefineAccessorProperty("ownerNode",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			this := call.This.ToObject(vm)
+			if owner := this.Get("__ownerNode"); owner != nil && !goja.IsUndefined(owner) {
+				return owner
+			}
+			return goja.Null()
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 }

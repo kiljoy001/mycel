@@ -9,11 +9,23 @@ import (
 	"golang.org/x/net/html"
 )
 
+type scriptDescriptor struct {
+	src        string
+	inlineCode string
+	isAsync    bool
+	isDefer    bool
+	isJS       bool
+}
+
 func Srcs(doc *nodes.Node) (srcs []string) {
 	srcs = make([]string, 0, 3)
 
-	iterateJsElements(doc, func(src, inlineCode string) {
-		if src = strings.TrimSpace(src); src != "" && !blocked(src) {
+	iterateJsElements(doc, func(sc scriptDescriptor) {
+		if !sc.isJS {
+			return
+		}
+		src := strings.TrimSpace(sc.src)
+		if src != "" && !blocked(src) {
 			srcs = append(srcs, src)
 		}
 	})
@@ -44,25 +56,47 @@ func blocked(src string) bool {
 }
 
 func Scripts(doc *nodes.Node, downloads map[string]string) (codes []string) {
-	codes = make([]string, 0, 3)
+	codes = make([]string, 0, 6)
+	syncCodes := make([]string, 0, 3)
+	deferCodes := make([]string, 0, 2)
+	asyncCodes := make([]string, 0, 1)
 
-	iterateJsElements(doc, func(src, inlineCode string) {
-		if strings.TrimSpace(inlineCode) != "" {
-			codes = append(codes, inlineCode)
-		} else if c, ok := downloads[src]; ok {
-			codes = append(codes, c)
+	iterateJsElements(doc, func(sc scriptDescriptor) {
+		if !sc.isJS {
+			return
+		}
+		var code string
+		if strings.TrimSpace(sc.inlineCode) != "" {
+			code = sc.inlineCode
+		} else if c, ok := downloads[sc.src]; ok {
+			code = c
+		}
+		if strings.TrimSpace(code) == "" {
+			return
+		}
+		if sc.isAsync {
+			asyncCodes = append(asyncCodes, code)
+		} else if sc.isDefer {
+			deferCodes = append(deferCodes, code)
+		} else {
+			syncCodes = append(syncCodes, code)
 		}
 	})
 
+	// Approximate browser scheduling: parser-blocking scripts first, then defer.
+	// Async execution order is network-dependent; keep deterministic ordering by
+	// running them after blocking/defer scripts in this pipeline.
+	codes = append(codes, syncCodes...)
+	codes = append(codes, deferCodes...)
+	codes = append(codes, asyncCodes...)
 	return
 }
 
-func iterateJsElements(doc *nodes.Node, fn func(src string, inlineCode string)) {
+func iterateJsElements(doc *nodes.Node, fn func(sc scriptDescriptor)) {
 	var f func(n *nodes.Node)
 	f = func(n *nodes.Node) {
 		if n.Type() == html.ElementNode && n.Data() == "script" {
-			isJS := true
-			src := ""
+			sc := scriptDescriptor{isJS: true}
 
 			for _, a := range n.DomSubtree.Attr {
 				switch strings.ToLower(a.Key) {
@@ -72,17 +106,22 @@ func iterateJsElements(doc *nodes.Node, fn func(src string, inlineCode string)) 
 						log.Printf("t: %v", err)
 					}
 					if a.Val == "" || t.IsJS() {
-						isJS = true
+						sc.isJS = true
 					} else {
-						isJS = false
+						sc.isJS = false
 					}
 				case "src":
-					src = a.Val
+					sc.src = a.Val
+				case "async":
+					sc.isAsync = true
+				case "defer":
+					sc.isDefer = true
 				}
 			}
 
-			if isJS {
-				fn(src, n.ContentString(true))
+			if sc.isJS {
+				sc.inlineCode = n.ContentString(true)
+				fn(sc)
 			}
 		}
 		for _, c := range n.Children {
@@ -97,9 +136,20 @@ func (js *JS) maybeExecuteScript(n *nodes.Node) {
 	if n.Type() != html.ElementNode || n.Data() != "script" {
 		return
 	}
+	if js.isScriptExecutionSuppressed() {
+		return
+	}
+	if !js.isConnectedToDocument(n) {
+		return
+	}
+	if js.scriptExecuted(n) {
+		return
+	}
 
 	isJS := true
 	src := ""
+	asyncAttr := false
+	deferAttr := false
 	for _, a := range n.DomSubtree.Attr {
 		switch strings.ToLower(a.Key) {
 		case "type":
@@ -109,6 +159,10 @@ func (js *JS) maybeExecuteScript(n *nodes.Node) {
 			}
 		case "src":
 			src = a.Val
+		case "async":
+			asyncAttr = true
+		case "defer":
+			deferAttr = true
 		}
 	}
 
@@ -117,8 +171,7 @@ func (js *JS) maybeExecuteScript(n *nodes.Node) {
 	}
 
 	code := n.ContentString(true)
-	if strings.TrimSpace(code) != "" {
-		log.Infof("Executing dynamically inserted script: %d bytes", len(code))
+	runScript := func(code string) {
 		es5, err := transpile(code)
 		if err != nil {
 			log.Errorf("transpile error: %v", err)
@@ -127,7 +180,124 @@ func (js *JS) maybeExecuteScript(n *nodes.Node) {
 		if _, err := js.Runtime.RunString(es5); err != nil {
 			log.Errorf("Script execution error: %v", err)
 		}
-	} else if src != "" {
-		log.Infof("External script detected (src=%s), not loading dynamically", src)
 	}
+
+	if strings.TrimSpace(code) != "" {
+		if !js.markScriptExecuted(n) {
+			return
+		}
+		log.Infof("Executing dynamically inserted script: %d bytes", len(code))
+		run := func() {
+			runScript(code)
+		}
+		if deferAttr {
+			js.mu.Lock()
+			loading := js.ReadyState == "loading"
+			if loading {
+				js.deferredScripts = append(js.deferredScripts, run)
+				js.mu.Unlock()
+				return
+			}
+			js.mu.Unlock()
+			js.enqueueOrRun(run, true)
+			return
+		}
+		js.enqueueOrRun(run, asyncAttr)
+	} else if src != "" {
+		src = strings.TrimSpace(src)
+		if src == "" || blocked(src) || js.Fetcher == nil {
+			return
+		}
+		u, err := js.resolveURLForNode(n, src)
+		if err != nil {
+			log.Errorf("Dynamic script URL parse failed (src=%s): %v", src, err)
+			js.dispatchScriptEvent(n, "error")
+			return
+		}
+		buf, ct, err := js.Fetcher.Get(u)
+		if err != nil {
+			log.Errorf("Dynamic script download failed (%s): %v", u, err)
+			js.dispatchScriptEvent(n, "error")
+			return
+		}
+		if !ct.IsEmpty() && !ct.IsJS() && !strings.HasSuffix(strings.ToLower(u.Path), ".js") && !strings.HasSuffix(strings.ToLower(u.Path), ".mjs") {
+			log.Infof("Skipping dynamic script due to non-JS content type (%s): %s", ct.MediaType, u)
+			js.dispatchScriptEvent(n, "error")
+			return
+		}
+		code = ct.Utf8(buf)
+		if !js.markScriptExecuted(n) {
+			return
+		}
+		log.Infof("Executing dynamically inserted external script: %s (%d bytes)", u, len(code))
+		run := func() {
+			runScript(code)
+			js.dispatchScriptEvent(n, "load")
+		}
+		if deferAttr {
+			js.mu.Lock()
+			loading := js.ReadyState == "loading"
+			if loading {
+				js.deferredScripts = append(js.deferredScripts, run)
+				js.mu.Unlock()
+				return
+			}
+			js.mu.Unlock()
+			js.enqueueOrRun(run, true)
+			return
+		}
+		js.enqueueOrRun(run, asyncAttr)
+	}
+}
+
+func (js *JS) dispatchScriptEvent(n *nodes.Node, eventType string) {
+	if n == nil {
+		return
+	}
+	run := func() {
+		js.TriggerEvent(js.wrapNode(n).ToObject(js.Runtime), eventType)
+	}
+	js.enqueueOrRun(run, true)
+}
+
+func (js *JS) scriptExecuted(n *nodes.Node) bool {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	return js.executedScripts[n]
+}
+
+func (js *JS) markScriptExecuted(n *nodes.Node) bool {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	if js.executedScripts[n] {
+		return false
+	}
+	js.executedScripts[n] = true
+	return true
+}
+
+func (js *JS) maybeExecuteInsertedNode(n *nodes.Node) {
+	if n == nil {
+		return
+	}
+	var walk func(*nodes.Node)
+	walk = func(cur *nodes.Node) {
+		if cur == nil {
+			return
+		}
+		js.maybeExecuteScript(cur)
+		for _, c := range cur.Children {
+			walk(c)
+		}
+	}
+	walk(n)
+}
+
+func (js *JS) isConnectedToDocument(n *nodes.Node) bool {
+	for c := n; c != nil; c = c.ParentNode() {
+		if c.Type() == html.DocumentNode {
+			return true
+		}
+	}
+	return false
 }

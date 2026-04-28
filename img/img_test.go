@@ -3,12 +3,13 @@ package img
 import (
 	"bytes"
 	"context"
-	"github.com/psilva261/mycel"
-	"github.com/psilva261/mycel/logger"
 	"image"
 	"image/png"
 	"net/url"
 	"testing"
+
+	"github.com/psilva261/mycel"
+	log "github.com/psilva261/mycel/logger"
 )
 
 func init() {
@@ -106,6 +107,21 @@ func (b *MockBrowser) LinkedUrl(string) (*url.URL, error) { return nil, nil }
 
 func (b *MockBrowser) Get(*url.URL) ([]byte, mycel.ContentType, error) {
 	return b.data, mycel.ContentType{}, nil
+}
+
+func (b *MockBrowser) Cookie() string   { return "" }
+func (b *MockBrowser) SetCookie(string) {}
+func (b *MockBrowser) Fetch(method string, u *url.URL, body []byte, headers map[string]string) (buf []byte, contentType mycel.ContentType, status int, statusText string, err error) {
+	return b.data, mycel.ContentType{}, 200, "OK", nil
+}
+
+func (b *MockBrowser) OpenWindow(url string) (mycel.Fetcher, error) { return nil, nil }
+func (b *MockBrowser) Navigate(url string)                          {}
+func (b *MockBrowser) PostMessage(msg interface{}, origin string)   {}
+func (b *MockBrowser) SetOpener(f mycel.Fetcher)                    {}
+func (b *MockBrowser) GetOpener() mycel.Fetcher                     { return nil }
+func (b *MockBrowser) Close() error {
+	return nil
 }
 
 func TestLoad(t *testing.T) {

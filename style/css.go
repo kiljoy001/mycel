@@ -21,11 +21,12 @@ type Sheet struct {
 }
 
 type Rule struct {
-	Prelude      string
-	Selectors    []Selector
-	Declarations []Declaration
-
-	Rules []Rule
+	Prelude       string
+	Selectors     []Selector
+	Declarations  []Declaration
+	Rules         []Rule
+	IsHover       bool
+	PseudoElement string
 }
 
 type Selector struct {
@@ -138,7 +139,7 @@ func Parse(str string, inline bool) (s Sheet, err error) {
 						d.Val += string(val.Data)
 					}
 				} else if gt == css.BeginRulesetGrammar {
-					if len(selectors) == 0 {
+					if i == 0 {
 						sel := Selector{
 							Val: string(val.Data),
 						}
@@ -172,9 +173,6 @@ func Parse(str string, inline bool) (s Sheet, err error) {
 
 			selectors = make([]Selector, 0, 1)
 		case css.CommentGrammar:
-		default:
-			log.Errorf("unknown token type %+v", gt)
 		}
 	}
-	return
 }

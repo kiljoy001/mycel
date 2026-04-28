@@ -195,34 +195,73 @@ func render() {
 }
 
 func Main() (err error) {
-	dui, err = duit.NewDUI("mycel", nil) // TODO: rm global var
-	if err != nil {
-		return fmt.Errorf("new dui: %w", err)
-	}
-	dui.Debug = dbg
-	resize()
+	log.Infof("Main started")
 
-	style.Init(dui)
-	v = NewNav()
-	render()
+	if !browser.Headless {
+		dui, err = duit.NewDUI("mycel", nil) // TODO: rm global var
+		if err != nil {
+			return fmt.Errorf("new dui: %w", err)
+		}
+		log.Infof("duit.NewDUI success")
+		dui.Debug = dbg
+		resize()
+		log.Infof("resize success")
+
+		style.Init(dui)
+		log.Infof("style.Init success")
+		v = NewNav()
+		render()
+		log.Infof("initial render success")
+	} else {
+		style.Init(nil)
+		log.Infof("style.Init(nil) success")
+	}
 
 	b = &browser.Browser{
 		LocCh: make(chan string, 10),
 	}
 	b = browser.NewBrowser(dui, loc)
+	log.Infof("NewBrowser success, url=%s", loc)
 	if controlPort > 0 {
 		b.StartControlServer(controlPort)
+		log.Infof("Control server started on %d", controlPort)
 	}
-	b.Download = func(res chan *string) {
-		v = &Confirm{
-			text:  fmt.Sprintf("Download %v", b.URL()),
-			value: "/download.file",
-			res:   res,
+
+	if !browser.Headless {
+		b.Download = func(res chan *string) {
+			v = &Confirm{
+				text:  fmt.Sprintf("Download %v", b.URL()),
+				value: "/download.file",
+				res:   res,
+			}
+			render()
 		}
+		v = NewNav()
 		render()
+	} else {
+		b.Download = func(res chan *string) {
+			log.Infof("Download requested (headless): %v", b.URL())
+			close(res)
+		}
 	}
-	v = NewNav()
-	render()
+
+	if browser.Headless {
+		log.Infof("Entering headless event loop")
+		for {
+			select {
+			case loc = <-b.LocCh:
+				log.Infof("Headless loc=%v", loc)
+				ue, err := url.QueryUnescape(loc)
+				if err == nil {
+					loc = ue
+				}
+			case msg := <-b.StatusCh:
+				if msg != "" {
+					// log.Infof("Status: %s", msg)
+				}
+			}
+		}
+	}
 
 	for {
 		select {
@@ -305,6 +344,9 @@ func main() {
 			cpuprofile, args = args[1], args[2:]
 		case "-mem":
 			memprofile, args = args[1], args[2:]
+		case "-headless":
+			browser.Headless = true
+			args = args[1:]
 		default:
 			if len(args) > 1 {
 				usage()
@@ -315,6 +357,17 @@ func main() {
 
 	if quiet {
 		log.SetQuiet()
+	} else {
+		// Direct write test
+		if f, err := os.OpenFile("/tmp/mycel_init.log", os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644); err == nil {
+			fmt.Fprintf(f, "INIT: quiet=%v, dbg=%v, args=%v\n", quiet, dbg, os.Args)
+			f.Sync()
+			f.Close()
+		}
+		// Tee log output to a file since devdraw may capture stderr
+		if err := log.SetLogFile("/tmp/mycel.log"); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: could not set log file: %v\n", err)
+		}
 	}
 
 	if cpuprofile != "" {

@@ -317,6 +317,7 @@ func (b *Browser) handleEval(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	b.js.DrainMicrotasks()
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
@@ -374,6 +375,7 @@ func (b *Browser) handleExecuteAsync(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	b.js.DrainMicrotasks()
 
 	select {
 	case res := <-done:

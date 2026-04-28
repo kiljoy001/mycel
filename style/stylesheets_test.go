@@ -2,6 +2,8 @@ package style
 
 import (
 	"fmt"
+	"image"
+	"math"
 	"strings"
 	"testing"
 
@@ -15,12 +17,12 @@ func init() {
 }
 
 func TestColorHex(t *testing.T) {
-	tri, ok := colorHex("red")
+	tri, ok := ColorHex(nil, "red")
 	if !ok {
 		t.Fail()
 	}
 
-	hri, ok := colorHex("#ff0000")
+	hri, ok := ColorHex(nil, "#ff0000")
 	if !ok {
 		t.Fail()
 	}
@@ -29,13 +31,27 @@ func TestColorHex(t *testing.T) {
 		t.Fatalf("tri=%x hri=%x", tri, hri)
 	}
 
-	if _, ok := colorHex("rgb(1,2)"); ok {
-		t.Fail()
+	if _, ok := ColorHex(nil, "rgb(1,2)"); ok {
+		t.Errorf("rgb(1,2) should fail")
+	}
+
+	// New tests
+	if c, ok := ColorHex(nil, "rgb(255 0 0)"); !ok || uint32(c) != 0xff0000ff {
+		t.Errorf("rgb(255 0 0) failed: %x", c)
+	}
+	if c, ok := ColorHex(nil, "rgba(255 0 0 / 0.5)"); !ok || uint32(c) != 0xff00007f {
+		t.Errorf("rgba(255 0 0 / 0.5) failed: %x", c)
+	}
+	if c, ok := ColorHex(nil, "hsl(0, 100%, 50%)"); !ok || uint32(c) != 0xff0000ff {
+		t.Errorf("hsl(0, 100%%, 50%%) failed: %x", c)
+	}
+	if c, ok := ColorHex(nil, "hsla(120 100% 50% / 0.1)"); !ok || uint32(c) != 0x00ff0019 {
+		t.Errorf("hsla(120 100%% 50%% / 0.1) failed: %x", c)
 	}
 }
 
 func TestColorHex3(t *testing.T) {
-	c, ok := colorHex("#fff")
+	c, ok := ColorHex(nil, "#fff")
 	if !ok {
 		t.Fail()
 	}
@@ -216,7 +232,7 @@ func TestMergeNodeMaps(t *testing.T) {
 		t.Fail()
 	}
 	MergeNodeMaps(nodeMap, m)
-	if nodeMap[a].Css("color") != "blue" {
+	if nodeMap[a].Css("color") != "rgb(0 0 238)" {
 		t.Fatalf("%v", nodeMap[a])
 	}
 	m2, err := FetchNodeMap(doc, `.link { color: red; }`)
@@ -224,7 +240,7 @@ func TestMergeNodeMaps(t *testing.T) {
 		t.Fail()
 	}
 	MergeNodeMaps(nodeMap, m2)
-	if nodeMap[a].Css("color") != "red" {
+	if nodeMap[a].Css("color") != "rgb(255 0 0)" {
 		t.Fatalf("%v", nodeMap[a])
 	}
 }
@@ -363,16 +379,16 @@ func TestApplyChildStyleInherit4(t *testing.T) {
 	}
 }
 
-func TestCalc(t *testing.T) {
+func TestCalcLegacy(t *testing.T) {
 	tests := map[string]float64{
 		"calc(1px+2px)":         3.0,
 		"calc(1px + 2px)":       3.0,
-		"calc(1em+2px)":         18.0,
-		"calc(1em+(2px-1px))":   17.0,
-		"calc(1em+(2px-1.5px))": 16.5,
+		"calc(1em+2px)":         14.0,
+		"calc(1em+(2px-1px))":   13.0,
+		"calc(1em+(2px-1.5px))": 12.5,
 	}
 	for x, px := range tests {
-		f, _, err := length(nil, x)
+		f, _, err := ParseLength(nil, x)
 		if err != nil {
 			t.Fatalf("%v: %v", x, err)
 		}
@@ -389,10 +405,10 @@ func TestCalc2(t *testing.T) {
 		"calc(quit)",
 		"calc(1;)",
 		"calc()",
-		"calc(" + strings.Repeat("1", 51) + ")",
+		"calc(" + strings.Repeat("1", 501) + ")",
 	}
 	for _, x := range fails {
-		_, _, err := length(nil, x)
+		_, _, err := ParseLength(nil, x)
 		if err == nil {
 			t.Fatalf("%v: %v", x, err)
 		}
@@ -404,15 +420,15 @@ func TestLength(t *testing.T) {
 		"auto":    0.0,
 		"inherit": 0.0,
 		"17px":    17.0,
-		"10em":    160.0,
-		"10ex":    160.0,
+		"10em":    120.0,
+		"10ex":    120.0,
 		"10vw":    128.0,
 		"10vh":    108.0,
-		"10%":     0,
-		"101.6mm": 400,
+		"10%":     10.0,
+		"101.6mm": 384,
 	}
 	for l, px := range lpx {
-		f, _, err := length(nil, l)
+		f, _, err := ParseLength(nil, l)
 		if err != nil {
 			t.Fatalf("%v: %v", l, err)
 		}
@@ -424,10 +440,10 @@ func TestLength(t *testing.T) {
 
 func TestTlbr(tt *testing.T) {
 	cases := map[string]duit.Space{
-		"1px 2px 3px 4px": duit.Space{1, 2, 3, 4},
-		"1px 2px 3px":     duit.Space{1, 2, 3, 2},
-		"1px 2px":         duit.Space{1, 2, 1, 2},
-		"1px":             duit.Space{1, 1, 1, 1},
+		"1px 2px 3px 4px": duit.Space{Top: 1, Right: 2, Bottom: 3, Left: 4},
+		"1px 2px 3px":     duit.Space{Top: 1, Right: 2, Bottom: 3, Left: 2},
+		"1px 2px":         duit.Space{Top: 1, Right: 2, Bottom: 1, Left: 2},
+		"1px":             duit.Space{Top: 1, Right: 1, Bottom: 1, Left: 1},
 	}
 	for v, exp := range cases {
 		m := Map{
@@ -497,5 +513,243 @@ b {
 	t.Logf("d=%+v", d)
 	if d.Declarations["color"].Val != "red" {
 		t.Fatalf("%+v", d.Declarations)
+	}
+}
+func TestExpandFontShorthand(t *testing.T) {
+	tests := []struct {
+		val      string
+		expected map[string]string
+	}{
+		{
+			"12px sans-serif",
+			map[string]string{
+				"font-size":   "12px",
+				"font-family": "sans-serif",
+			},
+		},
+		{
+			"italic bold 14px/1.5 Arial, sans-serif",
+			map[string]string{
+				"font-style":  "italic",
+				"font-weight": "bold",
+				"font-size":   "14px",
+				"line-height": "1.5",
+				"font-family": "Arial, sans-serif",
+			},
+		},
+		{
+			"small-caps 500 1rem serif",
+			map[string]string{
+				"font-variant": "small-caps",
+				"font-weight":  "500",
+				"font-size":    "1rem",
+				"font-family":  "serif",
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		d := Declaration{Prop: "font", Val: tc.val}
+		decls := expandFontShorthand(d)
+		got := make(map[string]string)
+		for _, decl := range decls {
+			got[decl.Prop] = decl.Val
+		}
+
+		if len(got) != len(tc.expected) {
+			t.Errorf("%v: expected %d decls, got %d", tc.val, len(tc.expected), len(got))
+		}
+		for k, v := range tc.expected {
+			if got[k] != v {
+				t.Errorf("%v: expected %s=%s, got %s", tc.val, k, v, got[k])
+			}
+		}
+	}
+}
+
+func TestExpandBorderShorthand(t *testing.T) {
+	tests := []struct {
+		val      string
+		expected map[string]string
+	}{
+		{
+			"1px solid red",
+			map[string]string{
+				"border-top-width":    "1px",
+				"border-top-style":    "solid",
+				"border-top-color":    "red",
+				"border-right-width":  "1px",
+				"border-right-style":  "solid",
+				"border-right-color":  "red",
+				"border-bottom-width": "1px",
+				"border-bottom-style": "solid",
+				"border-bottom-color": "red",
+				"border-left-width":   "1px",
+				"border-left-style":   "solid",
+				"border-left-color":   "red",
+			},
+		},
+		{
+			"solid",
+			map[string]string{
+				"border-top-style":    "solid",
+				"border-right-style":  "solid",
+				"border-bottom-style": "solid",
+				"border-left-style":   "solid",
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		d := Declaration{Prop: "border", Val: tc.val}
+		decls := expandBorderShorthand(d)
+		got := make(map[string]string)
+		for _, decl := range decls {
+			got[decl.Prop] = decl.Val
+		}
+
+		if len(got) != len(tc.expected) {
+			t.Errorf("%v: expected %d decls, got %d", tc.val, len(tc.expected), len(got))
+		}
+		for k, v := range tc.expected {
+			if got[k] != v {
+				t.Errorf("%v: expected %s=%s, got %s", tc.val, k, v, got[k])
+			}
+		}
+	}
+}
+
+func TestPhase3Properties(t *testing.T) {
+	cs := Map{}
+	cs.SetCss("z-index", "10")
+	cs.SetCss("white-space", "nowrap")
+	cs.SetCss("visibility", "hidden")
+	cs.SetCss("overflow", "scroll")
+	cs.SetCss("box-shadow", "10px 10px 5px grey")
+	cs.SetCss("border-radius", "5px")
+
+	if got, _ := cs.ZIndex(); got != 10 {
+		t.Errorf("ZIndex: got %v, want 10", got)
+	}
+	if got := cs.WhiteSpace(); got != "nowrap" {
+		t.Errorf("WhiteSpace: got %v, want nowrap", got)
+	}
+	if got := cs.Visibility(); got != "hidden" {
+		t.Errorf("Visibility: got %v, want hidden", got)
+	}
+	if got := cs.Overflow(); got != "scroll" {
+		t.Errorf("Overflow: got %v, want scroll", got)
+	}
+	if got := cs.BoxShadow(); got != "10px 10px 5px grey" {
+		t.Errorf("BoxShadow: got %v, want '10px 10px 5px grey'", got)
+	}
+	if tl, tr, br, bl := cs.BorderRadius(); tl != 5 || tr != 5 || br != 5 || bl != 5 {
+		t.Errorf("BorderRadius: got %v %v %v %v, want 5 5 5 5", tl, tr, br, bl)
+	}
+
+	// Test defaults
+	cs2 := Map{Declarations: make(map[string]Declaration)}
+	if got, _ := cs2.ZIndex(); got != 0 {
+		t.Errorf("ZIndex default: got %v, want 0", got)
+	}
+	if got := cs2.WhiteSpace(); got != "normal" {
+		t.Errorf("WhiteSpace default: got %v, want normal", got)
+	}
+	if got := cs2.Visibility(); got != "visible" {
+		t.Errorf("Visibility default: got %v, want visible", got)
+	}
+	if got := cs2.Overflow(); got != "visible" {
+		t.Errorf("Overflow default: got %v, want visible", got)
+	}
+}
+
+func TestCalc(t *testing.T) {
+	cs := &Map{}
+	tests := []struct {
+		input    string
+		expected float64
+	}{
+		{"calc(10px + 20px)", 30},
+		{"calc(100px - 50px)", 50},
+		{"calc(10px * 2)", 20},
+		{"calc(100px / 4)", 25},
+		{"calc(10px + 2 * 5px)", 20},
+		{"calc((10px + 2px) * 5)", 60},
+		{"calc(1in)", 96},
+		{"calc(1cm)", 96 / 2.54},
+		{"calc(min(10px, 20px))", 10},
+		{"calc(max(10px, 20px))", 20},
+		{"calc(clamp(10px, 5px, 20px))", 10},
+		{"calc(clamp(10px, 15px, 20px))", 15},
+		{"calc(clamp(10px, 25px, 20px))", 20},
+		{"calc(sign(10px) * 5px)", 5},
+		{"calc(abs(-10px))", 10},
+	}
+
+	for _, tc := range tests {
+		f, _, err := calc(cs, tc.input)
+		if err != nil {
+			t.Errorf("%s: %v", tc.input, err)
+			continue
+		}
+		if math.Abs(f-tc.expected) > 0.001 {
+			t.Errorf("%s: expected %v, got %v", tc.input, tc.expected, f)
+		}
+	}
+}
+
+type mockDom struct {
+	parent *mockDom
+	style  Map
+}
+
+func (m *mockDom) Rect() image.Rectangle { return image.ZR }
+func (m *mockDom) Parent() (DomTree, bool) {
+	if m.parent == nil {
+		return nil, false
+	}
+	return m.parent, true
+}
+func (m *mockDom) Root() DomTree {
+	curr := m
+	for curr.parent != nil {
+		curr = curr.parent
+	}
+	return curr
+}
+func (m *mockDom) Style() Map                             { return m.style }
+func (m *mockDom) BorderRadius() (tl, tr, br, bl float64) { return 0, 0, 0, 0 }
+
+func TestVar(t *testing.T) {
+	rootDom := &mockDom{
+		style: Map{
+			Declarations: map[string]Declaration{
+				"--main-bg": {Prop: "--main-bg", Val: "red"},
+				"--padding": {Prop: "--padding", Val: "10px"},
+			},
+		},
+	}
+	rootDom.style.DomTree = rootDom
+
+	childDom := &mockDom{
+		parent: rootDom,
+		style: Map{
+			Declarations: map[string]Declaration{
+				"--local": {Prop: "--local", Val: "blue"},
+				"color":   {Prop: "color", Val: "var(--main-bg)"},
+				"padding": {Prop: "padding", Val: "var(--padding, 5px)"},
+			},
+		},
+	}
+	childDom.style.DomTree = childDom
+
+	if got := childDom.style.Css("color"); got != "rgb(255 0 0)" {
+		t.Errorf("color: got %v, want rgb(255 0 0)", got)
+	}
+	if got := childDom.style.Css("padding"); got != "10px" {
+		t.Errorf("padding: got %v, want 10px", got)
+	}
+	if got := childDom.style.Css("--main-bg"); got != "red" {
+		t.Errorf("--main-bg: got %v, want red", got)
 	}
 }

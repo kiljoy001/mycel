@@ -8,6 +8,7 @@ import (
 	"github.com/kjk/flex"
 	"github.com/mjl-/duit"
 	"github.com/psilva261/mycel/nodes"
+	"github.com/psilva261/mycel/style"
 	"golang.org/x/net/html"
 )
 
@@ -17,11 +18,11 @@ func Flexify(root *nodes.Node) *flex.Node {
 	fRoot := createFlexNode(root)
 
 	// Default to window width if not set
-	w := float32(root.Map.Width())
+	w := float32(root.Style().Width())
 	if w == 0 {
 		w = 1280 // Default window width fallback
 	}
-	h := float32(root.Map.Height())
+	h := float32(root.Style().Height())
 	if h == 0 {
 		h = 1080
 	}
@@ -40,8 +41,9 @@ func createFlexNode(n *nodes.Node) *flex.Node {
 	if n.Type() == html.TextNode {
 		// Set Measure Function for Text
 		fn.SetMeasureFunc(func(node *flex.Node, width float32, widthMode flex.MeasureMode, height float32, heightMode flex.MeasureMode) flex.Size {
-			txt := n.ContentString(false)
-			if strings.TrimSpace(txt) == "" {
+			ws := n.Style().WhiteSpace()
+			txt := n.ContentString(ws == "pre")
+			if strings.TrimSpace(txt) == "" && ws != "pre" {
 				return flex.Size{Width: 0, Height: 0}
 			}
 
@@ -133,6 +135,8 @@ func applyStyles(n *nodes.Node, fn *flex.Node) {
 		if f, err := strconv.ParseFloat(val, 32); err == nil {
 			fn.StyleSetFlexShrink(float32(f))
 		}
+	} else if n.Style().WhiteSpace() == "nowrap" {
+		fn.StyleSetFlexShrink(0)
 	}
 
 	// Wrap
@@ -141,33 +145,38 @@ func applyStyles(n *nodes.Node, fn *flex.Node) {
 	}
 
 	// Alignments
-	if val := n.Css("justify-content"); val != "" {
-		fn.StyleSetJustifyContent(parseJustify(val))
-	}
-	if val := n.Css("align-items"); val != "" {
-		fn.StyleSetAlignItems(parseAlign(val))
-	}
-	if val := n.Css("align-self"); val != "" {
-		fn.StyleSetAlignSelf(parseAlign(val))
-	}
-	if val := n.Css("align-content"); val != "" {
-		fn.StyleSetAlignContent(parseAlign(val))
-	}
+	fn.StyleSetJustifyContent(parseJustify(n.Style().JustifyContent()))
+	fn.StyleSetAlignItems(parseAlign(n.Style().AlignItems()))
+	fn.StyleSetAlignSelf(parseAlign(n.Style().AlignSelf()))
+	fn.StyleSetAlignContent(parseAlign(n.Style().AlignContent()))
 
 	// Padding
-	if p, err := n.Tlbr("padding"); err == nil {
-		fn.StyleSetPadding(flex.EdgeTop, float32(p.Top))
-		fn.StyleSetPadding(flex.EdgeBottom, float32(p.Bottom))
-		fn.StyleSetPadding(flex.EdgeLeft, float32(p.Left))
-		fn.StyleSetPadding(flex.EdgeRight, float32(p.Right))
-	}
+	applyEdgeStyles(fn, n, "padding", fn.StyleSetPadding, fn.StyleSetPaddingPercent)
 
 	// Margin
-	if m, err := n.Tlbr("margin"); err == nil {
-		fn.StyleSetMargin(flex.EdgeTop, float32(m.Top))
-		fn.StyleSetMargin(flex.EdgeBottom, float32(m.Bottom))
-		fn.StyleSetMargin(flex.EdgeLeft, float32(m.Left))
-		fn.StyleSetMargin(flex.EdgeRight, float32(m.Right))
+	applyEdgeStyles(fn, n, "margin", fn.StyleSetMargin, fn.StyleSetMarginPercent)
+
+	// Gap simulation (overrides/augments margins if needed)
+	if p, ok := n.Parent(); ok && p.Style().IsFlex() {
+		rowGap, colGap, hasGap := p.Style().Gap()
+		if hasGap {
+			isFirst := true
+			for s := n.PrevSibling(); s != nil; s = s.PrevSibling() {
+				if !s.IsDisplayNone() && (s.Type() == html.ElementNode || s.Type() == html.TextNode) {
+					isFirst = false
+					break
+				}
+			}
+			if !isFirst {
+				if p.Style().IsFlexDirectionRow() {
+					m, _, _ := n.Style().Length("margin-left")
+					fn.StyleSetMargin(flex.EdgeLeft, float32(m+colGap))
+				} else {
+					m, _, _ := n.Style().Length("margin-top")
+					fn.StyleSetMargin(flex.EdgeTop, float32(m+rowGap))
+				}
+			}
+		}
 	}
 
 	// Border
@@ -178,6 +187,86 @@ func applyStyles(n *nodes.Node, fn *flex.Node) {
 		fn.StyleSetBorder(flex.EdgeBottom, float32(b.Bottom))
 		fn.StyleSetBorder(flex.EdgeLeft, float32(b.Left))
 		fn.StyleSetBorder(flex.EdgeRight, float32(b.Right))
+	}
+}
+
+func applyEdgeStyles(fn *flex.Node, n *nodes.Node, propBase string, setFunc func(flex.Edge, float32), setPercentFunc func(flex.Edge, float32)) {
+	edges := []flex.Edge{flex.EdgeTop, flex.EdgeRight, flex.EdgeBottom, flex.EdgeLeft}
+
+	// Individual properties take precedence in CSS, but let's handle shorthand first
+	if all := n.Css(propBase); all != "" {
+		parts := strings.Fields(all)
+		vals := make([]float32, 4)
+		percents := make([]bool, 4)
+
+		for i := 0; i < len(parts) && i < 4; i++ {
+			f, unit, err := style.ParseLength(nil, parts[i])
+			if err == nil {
+				vals[i] = float32(f)
+				percents[i] = (unit == "%")
+			}
+		}
+
+		// Expand shorthand (1-4 values)
+		var top, right, bottom, left float32
+		var topP, rightP, bottomP, leftP bool
+
+		switch len(parts) {
+		case 1:
+			top, right, bottom, left = vals[0], vals[0], vals[0], vals[0]
+			topP, rightP, bottomP, leftP = percents[0], percents[0], percents[0], percents[0]
+		case 2:
+			top, bottom = vals[0], vals[0]
+			right, left = vals[1], vals[1]
+			topP, bottomP = percents[0], percents[0]
+			rightP, leftP = percents[1], percents[1]
+		case 3:
+			top = vals[0]
+			right, left = vals[1], vals[1]
+			bottom = vals[2]
+			topP = percents[0]
+			rightP, leftP = percents[1], percents[1]
+			bottomP = percents[2]
+		case 4:
+			top, right, bottom, left = vals[0], vals[1], vals[2], vals[3]
+			topP, rightP, bottomP, leftP = percents[0], percents[1], percents[2], percents[3]
+		}
+
+		if topP {
+			setPercentFunc(flex.EdgeTop, top)
+		} else {
+			setFunc(flex.EdgeTop, top)
+		}
+		if rightP {
+			setPercentFunc(flex.EdgeRight, right)
+		} else {
+			setFunc(flex.EdgeRight, right)
+		}
+		if bottomP {
+			setPercentFunc(flex.EdgeBottom, bottom)
+		} else {
+			setFunc(flex.EdgeBottom, bottom)
+		}
+		if leftP {
+			setPercentFunc(flex.EdgeLeft, left)
+		} else {
+			setFunc(flex.EdgeLeft, left)
+		}
+	}
+
+	// Individual properties override shorthand
+	suffixes := []string{"-top", "-right", "-bottom", "-left"}
+	for i, suffix := range suffixes {
+		if val := n.Css(propBase + suffix); val != "" {
+			f, unit, err := n.Style().Length(propBase + suffix)
+			if err == nil {
+				if unit == "%" {
+					setPercentFunc(edges[i], float32(f))
+				} else {
+					setFunc(edges[i], float32(f))
+				}
+			}
+		}
 	}
 }
 

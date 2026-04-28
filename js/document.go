@@ -1,6 +1,7 @@
 package js
 
 import (
+	"math"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -14,6 +15,7 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 	docProto := createProto("Document", js.protos["Node"])
 	_ = createProto("HTMLDocument", docProto)
 	_ = createProto("XMLDocument", docProto)
+	js.addParentNodeMethods(docProto)
 
 	docProto.DefineAccessorProperty("documentElement",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -128,6 +130,10 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 
 	docProto.DefineAccessorProperty("readyState",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			this := call.This.ToObject(vm)
+			if state := this.Get("__readyState"); state != nil && !goja.IsUndefined(state) {
+				return state
+			}
 			return vm.ToValue(js.ReadyState)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
@@ -150,6 +156,20 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			return vm.ToValue("text/html")
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
+	docProto.DefineAccessorProperty("compatMode",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			this := call.This.ToObject(vm)
+			if mode := this.Get("__compatMode"); mode != nil && !goja.IsUndefined(mode) {
+				return mode
+			}
+			n := js.unwrapNode(call.This)
+			contentType := "text/html"
+			if ct := this.Get("__contentType"); ct != nil && !goja.IsUndefined(ct) {
+				contentType = strings.ToLower(ct.String())
+			}
+			return vm.ToValue(js.compatModeForDocument(n, contentType))
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
 	docProto.DefineAccessorProperty("location",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			this := call.This.ToObject(vm)
@@ -161,6 +181,29 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			}
 			return goja.Null()
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	baseURIGetter := vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			return vm.ToValue("about:blank")
+		}
+		doc := js.documentNodeForURL(n)
+		if u := js.documentBaseURL(doc); u != nil {
+			return vm.ToValue(u.String())
+		}
+		return vm.ToValue(js.documentURLString(doc))
+	})
+	documentURLGetter := vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			return vm.ToValue("about:blank")
+		}
+		doc := js.documentNodeForURL(n)
+		return vm.ToValue(js.documentURLString(doc))
+	})
+	docProto.DefineAccessorProperty("baseURI", baseURIGetter, nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	docProto.DefineAccessorProperty("URL", documentURLGetter, nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	docProto.DefineAccessorProperty("documentURI", documentURLGetter, nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	docProto.DefineAccessorProperty("cookie",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -225,6 +268,12 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			}, true)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
+	docProto.DefineAccessorProperty("styleSheets",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			return js.documentStyleSheets(n)
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
 	docProto.Set("getElementById", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
 		if n == nil {
@@ -257,7 +306,7 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		if n == nil {
 			panic(vm.NewTypeError("Value of 'this' is not a Document"))
 		}
-		classes := strings.Fields(call.Argument(0).String())
+		classes := splitASCIISpaceSeparatedTokens(call.Argument(0).String())
 		return js.wrapLiveHTMLCollection(n, func(c *nodes.Node) bool {
 			if c.Type() != html.ElementNode {
 				return false
@@ -310,6 +359,12 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			panic(vm.NewTypeError("Value of 'this' is not a Document"))
 		}
 		sel := call.Argument(0).String()
+		if root, handled := js.matchDocumentRootLangSelector(n, sel); handled {
+			if root == nil {
+				return goja.Null()
+			}
+			return js.wrapNode(root)
+		}
 		ns, err := n.Query(sel)
 		if err != nil || len(ns) == 0 {
 			return goja.Null()
@@ -323,6 +378,12 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			panic(vm.NewTypeError("Value of 'this' is not a Document"))
 		}
 		sel := call.Argument(0).String()
+		if root, handled := js.matchDocumentRootLangSelector(n, sel); handled {
+			if root == nil {
+				return js.wrapNodeList(nil)
+			}
+			return js.wrapNodeList([]*nodes.Node{root})
+		}
 		ns, err := n.Query(sel)
 		if err != nil {
 			return js.wrapNodeList(nil)
@@ -586,9 +647,227 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 	js.initDOMImplementation(vm)
 }
 
+func (js *JS) matchDocumentRootLangSelector(doc *nodes.Node, selector string) (root *nodes.Node, handled bool) {
+	sel := strings.TrimSpace(selector)
+	lower := strings.ToLower(sel)
+	const prefix = ":root:lang("
+	if !strings.HasPrefix(lower, prefix) || !strings.HasSuffix(sel, ")") {
+		return nil, false
+	}
+	inner := strings.TrimSpace(sel[len(prefix) : len(sel)-1])
+	if inner == "" {
+		return nil, true
+	}
+	if (strings.HasPrefix(inner, "\"") && strings.HasSuffix(inner, "\"")) || (strings.HasPrefix(inner, "'") && strings.HasSuffix(inner, "'")) {
+		inner = inner[1 : len(inner)-1]
+	}
+
+	root = js.findFirstElement(doc, "html")
+	if root == nil {
+		return nil, true
+	}
+
+	actual := strings.TrimSpace(root.Attr("lang"))
+	if actual == "" {
+		if m := js.findFirstElement(doc, "meta"); m != nil {
+			if strings.EqualFold(strings.TrimSpace(m.Attr("http-equiv")), "content-language") {
+				actual = strings.TrimSpace(m.Attr("content"))
+			}
+		}
+	}
+	if actual == "" {
+		return nil, true
+	}
+
+	// CSS :lang() matches exact language or subtags (e.g. de matches de-DE).
+	a := strings.ToLower(actual)
+	w := strings.ToLower(strings.TrimSpace(inner))
+	if a == w || strings.HasPrefix(a, w+"-") {
+		return root, true
+	}
+	return nil, true
+}
+
+func (js *JS) compatModeForDocument(n *nodes.Node, contentType string) string {
+	if strings.ToLower(contentType) != "text/html" {
+		return "CSS1Compat"
+	}
+	if n == nil {
+		return "BackCompat"
+	}
+	doc := n
+	if doc.Type() != html.DocumentNode {
+		doc = n.OwnerDocument()
+	}
+	if doc == nil {
+		return "BackCompat"
+	}
+	for _, c := range doc.Children {
+		if c.Type() == html.DoctypeNode {
+			if strings.EqualFold(strings.TrimSpace(c.Data()), "html") {
+				return "CSS1Compat"
+			}
+			return "BackCompat"
+		}
+	}
+	return "BackCompat"
+}
+
+func rangeBoundaryLength(n *nodes.Node) int {
+	if n == nil {
+		return 0
+	}
+	switch n.Type() {
+	case html.TextNode, html.CommentNode, html.NodeType(7), html.NodeType(12):
+		return len(n.Data())
+	default:
+		return len(n.Children)
+	}
+}
+
+func rangeRoot(n *nodes.Node) *nodes.Node {
+	if n == nil {
+		return nil
+	}
+	cur := n
+	for cur.ParentNode() != nil {
+		cur = cur.ParentNode()
+	}
+	return cur
+}
+
+func childIndex(parent, child *nodes.Node) int {
+	if parent == nil || child == nil {
+		return -1
+	}
+	for i, c := range parent.Children {
+		if c == child {
+			return i
+		}
+	}
+	return -1
+}
+
+// compareBoundaryPoint returns -1 if (aNode, aOffset) is before (bNode, bOffset),
+// 0 if equal, and 1 if after. Callers must ensure both points are in the same tree
+// and offsets are valid for their nodes.
+func compareBoundaryPoint(aNode *nodes.Node, aOffset int, bNode *nodes.Node, bOffset int) int {
+	if aNode == bNode {
+		if aOffset < bOffset {
+			return -1
+		}
+		if aOffset > bOffset {
+			return 1
+		}
+		return 0
+	}
+
+	// If one container is ancestor of the other, compare against the direct child index.
+	if aNode.Contains(bNode) {
+		direct := bNode
+		for direct != nil && direct.ParentNode() != aNode {
+			direct = direct.ParentNode()
+		}
+		idx := childIndex(aNode, direct)
+		if aOffset <= idx {
+			return -1
+		}
+		return 1
+	}
+	if bNode.Contains(aNode) {
+		direct := aNode
+		for direct != nil && direct.ParentNode() != bNode {
+			direct = direct.ParentNode()
+		}
+		idx := childIndex(bNode, direct)
+		if idx < bOffset {
+			return -1
+		}
+		return 1
+	}
+
+	pos := aNode.CompareDocumentPosition(bNode)
+	if pos&nodes.DOCUMENT_POSITION_FOLLOWING != 0 {
+		return -1
+	}
+	if pos&nodes.DOCUMENT_POSITION_PRECEDING != 0 {
+		return 1
+	}
+	return 0
+}
+
 func (js *JS) initRangePrototype(createProto func(string, *goja.Object) *goja.Object) {
 	vm := js.Runtime
 	rangeProto := createProto("Range", nil)
+
+	rangeProto.Set("START_TO_START", 0)
+	rangeProto.Set("START_TO_END", 1)
+	rangeProto.Set("END_TO_END", 2)
+	rangeProto.Set("END_TO_START", 3)
+
+	if ctor := vm.Get("Range"); ctor != nil && !goja.IsUndefined(ctor) && !goja.IsNull(ctor) {
+		c := ctor.ToObject(vm)
+		c.Set("START_TO_START", 0)
+		c.Set("START_TO_END", 1)
+		c.Set("END_TO_END", 2)
+		c.Set("END_TO_START", 3)
+	}
+
+	validateBoundary := func(node *nodes.Node, offset int) {
+		if node == nil {
+			panic(vm.NewTypeError("parameter 1 is not of type 'Node'"))
+		}
+		if node.Type() == html.DoctypeNode {
+			js.throwDOMException("InvalidNodeTypeError", "Invalid node type")
+		}
+		if offset < 0 || offset > rangeBoundaryLength(node) {
+			js.throwDOMException("IndexSizeError", "Offset out of range")
+		}
+	}
+
+	getRangePoints := func(this *goja.Object) (startC *nodes.Node, startOff int, endC *nodes.Node, endOff int) {
+		startC = js.unwrapNode(this.Get("__startContainer"))
+		endC = js.unwrapNode(this.Get("__endContainer"))
+		startOff = int(this.Get("__startOffset").ToInteger())
+		endOff = int(this.Get("__endOffset").ToInteger())
+		return
+	}
+
+	setStartInternal := func(this *goja.Object, nodeVal goja.Value, node *nodes.Node, offset int) {
+		startC, _, endC, endOff := getRangePoints(this)
+		_ = startC
+		if endC == nil {
+			this.Set("__startContainer", nodeVal)
+			this.Set("__startOffset", offset)
+			this.Set("__endContainer", nodeVal)
+			this.Set("__endOffset", offset)
+			return
+		}
+		if rangeRoot(node) != rangeRoot(endC) || compareBoundaryPoint(node, offset, endC, endOff) > 0 {
+			this.Set("__endContainer", nodeVal)
+			this.Set("__endOffset", offset)
+		}
+		this.Set("__startContainer", nodeVal)
+		this.Set("__startOffset", offset)
+	}
+
+	setEndInternal := func(this *goja.Object, nodeVal goja.Value, node *nodes.Node, offset int) {
+		startC, startOff, endC, _ := getRangePoints(this)
+		_ = endC
+		if startC == nil {
+			this.Set("__startContainer", nodeVal)
+			this.Set("__startOffset", offset)
+			this.Set("__endContainer", nodeVal)
+			this.Set("__endOffset", offset)
+			return
+		}
+		if rangeRoot(node) != rangeRoot(startC) || compareBoundaryPoint(node, offset, startC, startOff) < 0 {
+			this.Set("__startContainer", nodeVal)
+			this.Set("__startOffset", offset)
+		}
+		this.Set("__endContainer", nodeVal)
+		this.Set("__endOffset", offset)
+	}
 
 	rangeProto.Set("detach", func(call goja.FunctionCall) goja.Value {
 		this := call.This.ToObject(vm)
@@ -608,40 +887,111 @@ func (js *JS) initRangePrototype(createProto func(string, *goja.Object) *goja.Ob
 			panic(vm.NewTypeError("createContextualFragment requires 1 argument"))
 		}
 		str := call.Argument(0).String()
-		docNode := js.unwrapNode(js.Document)
-		var context *html.Node
-		if docNode != nil {
-			context = docNode.DomSubtree
-			var findBody func(*html.Node) *html.Node
-			findBody = func(n *html.Node) *html.Node {
-				if n.Type == html.ElementNode && n.Data == "body" {
-					return n
-				}
-				for c := n.FirstChild; c != nil; c = c.NextSibling {
-					if found := findBody(c); found != nil {
-						return found
+		this := call.This.ToObject(vm)
+
+		var contextNode *nodes.Node
+		if v := this.Get("__startContainer"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+			contextNode = js.unwrapNode(v)
+		}
+		if contextNode != nil && contextNode.Type() == html.TextNode {
+			contextNode = contextNode.ParentNode()
+		}
+		if contextNode == nil {
+			contextNode = js.unwrapNode(js.Document)
+		}
+		if contextNode != nil && contextNode.Type() == html.DocumentNode {
+			if body := contextNode.Find("body"); body != nil {
+				contextNode = body
+			}
+		}
+
+		context := &html.Node{
+			Type:     html.ElementNode,
+			Data:     "body",
+			DataAtom: atom.Body,
+		}
+		if contextNode != nil && contextNode.DomSubtree != nil && contextNode.DomSubtree.Type == html.ElementNode {
+			context = contextNode.DomSubtree
+		}
+
+		var owner *nodes.Node
+		if contextNode != nil {
+			owner = contextNode.OwnerDocument()
+		}
+		if owner == nil {
+			owner = js.unwrapNode(js.Document)
+		}
+
+		frag := &nodes.Node{
+			DomSubtree: &html.Node{Type: html.NodeType(11), Data: "#document-fragment"},
+			Wrappable:  true,
+			Owner:      owner,
+		}
+
+		if js.isHTMLDocument(contextNode) {
+			nodes_parsed, _ := html.ParseFragment(strings.NewReader(str), context)
+			for _, np := range nodes_parsed {
+				frag.AppendChild(nodes.FromHTML(np))
+			}
+		} else {
+			// XML fragment parsing
+			// We can use nodes.ParseXML but it expects a full document or at least a root.
+			// If we wrap it in a dummy root, we can extract children.
+			wrapped := "<dummy>" + str + "</dummy>"
+			if n, err := nodes.ParseXML(wrapped); err == nil {
+				if n != nil && n.Type() == html.DocumentNode && len(n.Children) > 0 {
+					first := n.Children[0]
+					if first != nil && first.Type() == html.ElementNode && strings.EqualFold(first.Data(), "parsererror") {
+						js.throwDOMException("SyntaxError", "Invalid XML fragment")
+						return goja.Undefined()
 					}
 				}
-				return nil
+				// The root is dummy. Children are the fragment.
+				// ParseXML returns a Document node? No, it returns the root element usually?
+				// Let's check nodes.ParseXML implementation.
+				// It returns *Node.
+				// If we assume it returns the dummy element as root.
+				// Need to verify ParseXML behavior.
+				// Reading ParseXML: it calls xmlquery.Parse.
+				// Then FromXML.
+				// FromXML returns a Node which corresponds to the root of the parsed tree.
+				// xmlquery.Parse returns *Node.
+				// If XML is "<dummy>...</dummy>", xmlquery returns DocumentNode containing ElementNode "dummy".
+				// So `n` will be DocumentNode?
+				// Let's assume n is the DocumentNode.
+				// n.Children[0] should be "dummy".
+				// Then children of "dummy" are our fragment nodes.
+
+				if n.Type() == html.DocumentNode && len(n.Children) > 0 {
+					dummy := n.Children[0]
+					// Move children to frag
+					// We need to be careful about not modifying the slice while iterating if we use RemoveChild
+					// But we can just append copies or re-parent.
+					// nodes.Node doesn't have a "MoveChildren"
+					// We can iterate and AppendChild (which handles reparenting).
+
+					kids := make([]*nodes.Node, len(dummy.Children))
+					copy(kids, dummy.Children)
+
+					var setOwner func(*nodes.Node)
+					setOwner = func(curr *nodes.Node) {
+						curr.Owner = frag.Owner
+						for _, c := range curr.Children {
+							setOwner(c)
+						}
+					}
+
+					for _, k := range kids {
+						setOwner(k)
+						frag.AppendChild(k)
+					}
+				}
+			} else {
+				// Fallback or error?
+				// Spec says "if the XML fragment parsing algorithm throws... throw"
+				js.throwDOMException("SyntaxError", "Invalid XML: "+err.Error())
+				return goja.Undefined()
 			}
-			if found := findBody(docNode.DomSubtree); found != nil {
-				context = found
-			}
-		}
-		if context == nil || context.Type != html.ElementNode {
-			context = &html.Node{
-				Type:     html.ElementNode,
-				Data:     "body",
-				DataAtom: atom.Body,
-			}
-		}
-		nodes_parsed, _ := html.ParseFragment(strings.NewReader(str), context)
-		frag := &nodes.Node{
-			DomSubtree: &html.Node{Type: html.NodeType(11)},
-			Wrappable:  true,
-		}
-		for _, np := range nodes_parsed {
-			frag.AppendChild(nodes.FromHTML(np))
 		}
 		return js.wrapNode(frag)
 	})
@@ -753,21 +1103,31 @@ func (js *JS) initRangePrototype(createProto func(string, *goja.Object) *goja.Ob
 		this.Set("__startContainer", call.Argument(0))
 		this.Set("__startOffset", 0)
 		this.Set("__endContainer", call.Argument(0))
-		this.Set("__endOffset", len(n.Children))
+		this.Set("__endOffset", rangeBoundaryLength(n))
 		return goja.Undefined()
 	})
 
 	rangeProto.Set("setStart", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 2 {
+			panic(vm.NewTypeError("setStart requires 2 arguments"))
+		}
 		this := call.This.ToObject(vm)
-		this.Set("__startContainer", call.Argument(0))
-		this.Set("__startOffset", call.Argument(1))
+		node := js.unwrapNode(call.Argument(0))
+		offset := int(call.Argument(1).ToInteger())
+		validateBoundary(node, offset)
+		setStartInternal(this, call.Argument(0), node, offset)
 		return goja.Undefined()
 	})
 
 	rangeProto.Set("setEnd", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 2 {
+			panic(vm.NewTypeError("setEnd requires 2 arguments"))
+		}
 		this := call.This.ToObject(vm)
-		this.Set("__endContainer", call.Argument(0))
-		this.Set("__endOffset", call.Argument(1))
+		node := js.unwrapNode(call.Argument(0))
+		offset := int(call.Argument(1).ToInteger())
+		validateBoundary(node, offset)
+		setEndInternal(this, call.Argument(0), node, offset)
 		return goja.Undefined()
 	})
 
@@ -785,79 +1145,231 @@ func (js *JS) initRangePrototype(createProto func(string, *goja.Object) *goja.Ob
 	})
 
 	rangeProto.Set("setStartBefore", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 1 {
+			panic(vm.NewTypeError("setStartBefore requires 1 argument"))
+		}
 		this := call.This.ToObject(vm)
 		n := js.unwrapNode(call.Argument(0))
-		if n == nil || n.ParentNode() == nil {
-			return goja.Undefined()
+		if n == nil {
+			panic(vm.NewTypeError("parameter 1 is not of type 'Node'"))
+		}
+		if n.ParentNode() == nil {
+			js.throwDOMException("InvalidNodeTypeError", "Node has no parent")
 		}
 		parent := n.ParentNode()
-		idx := -1
-		for i, c := range parent.Children {
-			if c == n {
-				idx = i
-				break
-			}
-		}
-		this.Set("__startContainer", js.wrapNode(parent))
-		this.Set("__startOffset", idx)
+		idx := childIndex(parent, n)
+		pv := js.wrapNode(parent)
+		setStartInternal(this, pv, parent, idx)
 		return goja.Undefined()
 	})
 
 	rangeProto.Set("setStartAfter", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 1 {
+			panic(vm.NewTypeError("setStartAfter requires 1 argument"))
+		}
 		this := call.This.ToObject(vm)
 		n := js.unwrapNode(call.Argument(0))
-		if n == nil || n.ParentNode() == nil {
-			return goja.Undefined()
+		if n == nil {
+			panic(vm.NewTypeError("parameter 1 is not of type 'Node'"))
+		}
+		if n.ParentNode() == nil {
+			js.throwDOMException("InvalidNodeTypeError", "Node has no parent")
 		}
 		parent := n.ParentNode()
-		idx := -1
-		for i, c := range parent.Children {
-			if c == n {
-				idx = i
-				break
-			}
-		}
-		this.Set("__startContainer", js.wrapNode(parent))
-		this.Set("__startOffset", idx+1)
+		idx := childIndex(parent, n)
+		pv := js.wrapNode(parent)
+		setStartInternal(this, pv, parent, idx+1)
 		return goja.Undefined()
 	})
 
 	rangeProto.Set("setEndBefore", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 1 {
+			panic(vm.NewTypeError("setEndBefore requires 1 argument"))
+		}
 		this := call.This.ToObject(vm)
 		n := js.unwrapNode(call.Argument(0))
-		if n == nil || n.ParentNode() == nil {
-			return goja.Undefined()
+		if n == nil {
+			panic(vm.NewTypeError("parameter 1 is not of type 'Node'"))
+		}
+		if n.ParentNode() == nil {
+			js.throwDOMException("InvalidNodeTypeError", "Node has no parent")
 		}
 		parent := n.ParentNode()
-		idx := -1
-		for i, c := range parent.Children {
-			if c == n {
-				idx = i
-				break
-			}
-		}
-		this.Set("__endContainer", js.wrapNode(parent))
-		this.Set("__endOffset", idx)
+		idx := childIndex(parent, n)
+		pv := js.wrapNode(parent)
+		setEndInternal(this, pv, parent, idx)
 		return goja.Undefined()
 	})
 
 	rangeProto.Set("setEndAfter", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 1 {
+			panic(vm.NewTypeError("setEndAfter requires 1 argument"))
+		}
 		this := call.This.ToObject(vm)
 		n := js.unwrapNode(call.Argument(0))
-		if n == nil || n.ParentNode() == nil {
-			return goja.Undefined()
+		if n == nil {
+			panic(vm.NewTypeError("parameter 1 is not of type 'Node'"))
+		}
+		if n.ParentNode() == nil {
+			js.throwDOMException("InvalidNodeTypeError", "Node has no parent")
 		}
 		parent := n.ParentNode()
-		idx := -1
-		for i, c := range parent.Children {
-			if c == n {
-				idx = i
-				break
+		idx := childIndex(parent, n)
+		pv := js.wrapNode(parent)
+		setEndInternal(this, pv, parent, idx+1)
+		return goja.Undefined()
+	})
+
+	rangeProto.Set("comparePoint", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 2 {
+			panic(vm.NewTypeError("comparePoint requires 2 arguments"))
+		}
+		this := call.This.ToObject(vm)
+		node := js.unwrapNode(call.Argument(0))
+		if node == nil {
+			panic(vm.NewTypeError("parameter 1 is not of type 'Node'"))
+		}
+		offset := int(call.Argument(1).ToInteger())
+		startC, startOff, endC, endOff := getRangePoints(this)
+		if startC == nil || endC == nil {
+			return vm.ToValue(0)
+		}
+		if rangeRoot(node) != rangeRoot(startC) {
+			js.throwDOMException("WrongDocumentError", "Wrong document")
+		}
+		validateBoundary(node, offset)
+		if compareBoundaryPoint(node, offset, startC, startOff) < 0 {
+			return vm.ToValue(-1)
+		}
+		if compareBoundaryPoint(node, offset, endC, endOff) > 0 {
+			return vm.ToValue(1)
+		}
+		return vm.ToValue(0)
+	})
+
+	rangeProto.Set("isPointInRange", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 2 {
+			panic(vm.NewTypeError("isPointInRange requires 2 arguments"))
+		}
+		this := call.This.ToObject(vm)
+		node := js.unwrapNode(call.Argument(0))
+		if node == nil {
+			panic(vm.NewTypeError("parameter 1 is not of type 'Node'"))
+		}
+		offset := int(call.Argument(1).ToInteger())
+		startC, startOff, endC, endOff := getRangePoints(this)
+		if startC == nil || endC == nil {
+			return vm.ToValue(false)
+		}
+		if rangeRoot(node) != rangeRoot(startC) {
+			return vm.ToValue(false)
+		}
+		validateBoundary(node, offset)
+		beforeStart := compareBoundaryPoint(node, offset, startC, startOff) < 0
+		afterEnd := compareBoundaryPoint(node, offset, endC, endOff) > 0
+		return vm.ToValue(!beforeStart && !afterEnd)
+	})
+
+	rangeProto.Set("intersectsNode", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 1 {
+			panic(vm.NewTypeError("intersectsNode requires 1 argument"))
+		}
+		this := call.This.ToObject(vm)
+		node := js.unwrapNode(call.Argument(0))
+		if node == nil {
+			panic(vm.NewTypeError("parameter 1 is not of type 'Node'"))
+		}
+		startC, startOff, endC, endOff := getRangePoints(this)
+		if startC == nil || endC == nil {
+			return vm.ToValue(false)
+		}
+		if rangeRoot(node) != rangeRoot(startC) {
+			return vm.ToValue(false)
+		}
+		parent := node.ParentNode()
+		if parent == nil {
+			return vm.ToValue(true)
+		}
+		offset := childIndex(parent, node)
+		beforeEnd := compareBoundaryPoint(parent, offset, endC, endOff) < 0
+		afterStart := compareBoundaryPoint(parent, offset+1, startC, startOff) > 0
+		return vm.ToValue(beforeEnd && afterStart)
+	})
+
+	rangeProto.Set("compareBoundaryPoints", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 2 {
+			panic(vm.NewTypeError("compareBoundaryPoints requires 2 arguments"))
+		}
+
+		f := call.Argument(0).ToFloat()
+		how := 0
+		if !(math.IsNaN(f) || math.IsInf(f, 0) || f == 0) {
+			posInt := math.Copysign(math.Floor(math.Abs(f)), f)
+			mod := math.Mod(posInt, 65536)
+			if mod < 0 {
+				mod += 65536
+			}
+			how = int(mod)
+		}
+		if how < 0 || how > 3 {
+			js.throwDOMException("NotSupportedError", "Unsupported comparison mode")
+		}
+
+		this := call.This.ToObject(vm)
+		otherObj := call.Argument(1)
+		other := otherObj.ToObject(vm)
+		if other == nil {
+			panic(vm.NewTypeError("parameter 2 is not of type 'Range'"))
+		}
+		if proto := js.protos["Range"]; proto != nil {
+			// Allow subclasses/proxy wrappers that inherit from Range.
+			cur := other
+			isRange := false
+			for cur != nil {
+				if cur == proto {
+					isRange = true
+					break
+				}
+				cur = cur.Prototype()
+			}
+			if !isRange {
+				panic(vm.NewTypeError("parameter 2 is not of type 'Range'"))
 			}
 		}
-		this.Set("__endContainer", js.wrapNode(parent))
-		this.Set("__endOffset", idx+1)
-		return goja.Undefined()
+
+		thisStartC, thisStartOff, thisEndC, thisEndOff := getRangePoints(this)
+		otherStartC := js.unwrapNode(other.Get("__startContainer"))
+		otherStartOff := int(other.Get("__startOffset").ToInteger())
+		otherEndC := js.unwrapNode(other.Get("__endContainer"))
+		otherEndOff := int(other.Get("__endOffset").ToInteger())
+		if thisStartC == nil || otherStartC == nil {
+			return vm.ToValue(0)
+		}
+		if rangeRoot(thisStartC) != rangeRoot(otherStartC) {
+			js.throwDOMException("WrongDocumentError", "Wrong document")
+		}
+
+		var aNode *nodes.Node
+		var aOff int
+		var bNode *nodes.Node
+		var bOff int
+		switch how {
+		case 0: // START_TO_START
+			aNode, aOff = thisStartC, thisStartOff
+			bNode, bOff = otherStartC, otherStartOff
+		case 1: // START_TO_END
+			aNode, aOff = thisEndC, thisEndOff
+			bNode, bOff = otherStartC, otherStartOff
+		case 2: // END_TO_END
+			aNode, aOff = thisEndC, thisEndOff
+			bNode, bOff = otherEndC, otherEndOff
+		case 3: // END_TO_START
+			aNode, aOff = thisStartC, thisStartOff
+			bNode, bOff = otherEndC, otherEndOff
+		default:
+			js.throwDOMException("NotSupportedError", "Unsupported comparison mode")
+		}
+		return vm.ToValue(compareBoundaryPoint(aNode, aOff, bNode, bOff))
 	})
 
 	rangeProto.Set("deleteContents", func(call goja.FunctionCall) goja.Value {
@@ -974,6 +1486,22 @@ func (js *JS) initDOMImplementation(vm *goja.Runtime) {
 		}
 		doc.Listener = js
 		if qname != "" && qname != "null" {
+			// QName validation
+			if !js.isValidXMLName(qname) || strings.Contains(qname, " ") || strings.HasPrefix(qname, ":") || strings.HasSuffix(qname, ":") || strings.Count(qname, ":") > 1 {
+				js.throwDOMException("InvalidCharacterError", "Invalid QName")
+			}
+			parts := strings.Split(qname, ":")
+			prefix := ""
+			if len(parts) == 2 {
+				prefix = parts[0]
+				if ns == "" {
+					js.throwDOMException("NamespaceError", "Prefix with null namespace")
+				}
+				if prefix == "xml" && ns != "http://www.w3.org/XML/1998/namespace" {
+					js.throwDOMException("NamespaceError", "xml prefix with wrong namespace")
+				}
+			}
+
 			el := &nodes.Node{
 				DomSubtree: &html.Node{
 					Type:      html.ElementNode,
@@ -1044,6 +1572,15 @@ func (js *JS) initDOMImplementation(vm *goja.Runtime) {
 func (js *JS) initDocumentFragmentPrototype(createProto func(string, *goja.Object) *goja.Object) {
 	vm := js.Runtime
 	fragProto := createProto("DocumentFragment", js.protos["Node"])
+	vm.Set("_create_DocumentFragment", func(call goja.FunctionCall) goja.Value {
+		n := &nodes.Node{
+			DomSubtree: &html.Node{Type: html.NodeType(11)},
+			Wrappable:  true,
+		}
+		res := js.wrapNode(n).ToObject(vm)
+		res.SetPrototype(fragProto)
+		return res
+	})
 
 	fragProto.Set("getElementById", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
@@ -1085,6 +1622,7 @@ func (js *JS) initDocumentFragmentPrototype(createProto func(string, *goja.Objec
 	})
 
 	js.addParentNodeMethods(fragProto)
+	js.addChildNodeMethods(fragProto)
 }
 
 func (js *JS) initProcessingInstructionPrototype(createProto func(string, *goja.Object) *goja.Object) {

@@ -2,6 +2,7 @@ package browser
 
 import (
 	"image"
+	"strings"
 
 	"9fans.net/go/draw"
 	"github.com/mjl-/duit"
@@ -13,7 +14,10 @@ import (
 func EnableHeadlessMode() func() {
 	original := NewLabelFunc
 	NewLabelFunc = func(t string, n *nodes.Node) duit.UI {
-		return &MockLabel{Text: t}
+		return &MockLabel{
+			Text:       t,
+			WhiteSpace: n.Style().WhiteSpace(),
+		}
 	}
 	return func() {
 		NewLabelFunc = original
@@ -23,7 +27,8 @@ func EnableHeadlessMode() func() {
 // MockLabel is a text label that does NOT require a window system.
 // It calculates size based on simple character count.
 type MockLabel struct {
-	Text string
+	Text       string
+	WhiteSpace string
 }
 
 func (m *MockLabel) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig image.Point, mouse draw.Mouse, force bool) {
@@ -32,8 +37,53 @@ func (m *MockLabel) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig im
 
 func (m *MockLabel) Layout(dui *duit.DUI, self *duit.Kid, sizeAvail image.Point, force bool) {
 	// Mock metric: 10px width per char, 20px height
-	w := len(m.Text) * 10
-	h := 20
+	w := 0
+	h := 0
+	if m.WhiteSpace == "pre" {
+		lines := strings.Split(m.Text, "\n")
+		h = len(lines) * 20
+		for _, l := range lines {
+			lw := len(l) * 10
+			if lw > w {
+				w = lw
+			}
+		}
+	} else if m.WhiteSpace == "nowrap" {
+		w = len(m.Text) * 10
+		h = 20
+	} else {
+		// Simple simulated wrap
+		words := strings.Fields(m.Text)
+		if len(words) == 0 {
+			w = 0
+			h = 20
+		} else {
+			limit := sizeAvail.X / 10
+			if limit <= 0 {
+				limit = 1
+			}
+			curLineW := 0
+			lines := 1
+			maxW := 0
+			for _, word := range words {
+				ww := len(word)
+				if curLineW+ww+1 > limit && curLineW > 0 {
+					lines++
+					curLineW = ww
+				} else {
+					if curLineW > 0 {
+						curLineW++
+					}
+					curLineW += ww
+				}
+				if curLineW*10 > maxW {
+					maxW = curLineW * 10
+				}
+			}
+			w = maxW
+			h = lines * 20
+		}
+	}
 	self.R = image.Rect(0, 0, w, h)
 }
 

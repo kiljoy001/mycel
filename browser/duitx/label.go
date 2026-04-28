@@ -42,10 +42,11 @@ var (
 //	cmd-c, copy text
 //	\n, like button1 click, calls the Click function
 type Label struct {
-	Text     string                // Text to draw, wrapped at glyph boundary.
-	Font     *draw.Font            `json:"-"` // For drawing text.
-	Click    func() (e duit.Event) `json:"-"` // Called on button1 click.
-	Selected bool
+	Text       string                // Text to draw
+	Font       *draw.Font            `json:"-"` // For drawing text.
+	Click      func() (e duit.Event) `json:"-"` // Called on button1 click.
+	Selected   bool
+	WhiteSpace string // "normal", "pre", "nowrap"
 
 	orig  image.Point
 	size  image.Point
@@ -71,33 +72,40 @@ func (ui *Label) Layout(dui *duit.DUI, self *duit.Kid, sizeAvail image.Point, fo
 	// Reset lines
 	ui.lines = nil
 
-	// Simple word wrap
 	width := sizeAvail.X
 	if width <= 0 {
 		width = 10000 // Unlimited if unknown
 	}
 
-	words := strings.Fields(ui.Text)
-	if len(words) == 0 {
+	if ui.WhiteSpace == "pre" {
+		ui.lines = strings.Split(ui.Text, "\n")
+		log.Infof("Label.Layout.pre: lines=%d, txt='%s'", len(ui.lines), ui.Text)
+	} else if ui.WhiteSpace == "nowrap" {
 		ui.lines = []string{ui.Text}
 	} else {
-		var currentLine string
-		for _, w := range words {
-			if currentLine == "" {
-				currentLine = w
-			} else {
-				// Check if adding word exceeds width
-				testLine := currentLine + " " + w
-				if font.StringWidth(testLine) <= width {
-					currentLine = testLine
-				} else {
-					ui.lines = append(ui.lines, currentLine)
+		// Simple word wrap
+		words := strings.Fields(ui.Text)
+		if len(words) == 0 {
+			ui.lines = []string{ui.Text}
+		} else {
+			var currentLine string
+			for _, w := range words {
+				if currentLine == "" {
 					currentLine = w
+				} else {
+					// Check if adding word exceeds width
+					testLine := currentLine + " " + w
+					if font.StringWidth(testLine) <= width {
+						currentLine = testLine
+					} else {
+						ui.lines = append(ui.lines, currentLine)
+						currentLine = w
+					}
 				}
 			}
-		}
-		if currentLine != "" {
-			ui.lines = append(ui.lines, currentLine)
+			if currentLine != "" {
+				ui.lines = append(ui.lines, currentLine)
+			}
 		}
 	}
 

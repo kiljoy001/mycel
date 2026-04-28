@@ -2148,7 +2148,7 @@ func calc(cs *Map, l string) (f float64, unit string, err error) {
 
 	// Pre-process units: replace absolute units with their pixel values
 	// and relative units with their computed values based on the context.
-	units := []string{"rem", "em", "vw", "vh", "cm", "mm", "in", "pt", "pc", "px", "deg", "rad", "grad", "turn", "%"}
+	units := []string{"cqmin", "cqmax", "cqw", "cqh", "cqi", "cqb", "rem", "em", "vw", "vh", "cm", "mm", "in", "pt", "pc", "px", "deg", "rad", "grad", "turn", "%"}
 	// Sort by length descending to avoid partial matches (e.g. 'em' before 'rem')
 	for i := 0; i < len(units); i++ {
 		for j := i + 1; j < len(units); j++ {
@@ -2187,7 +2187,7 @@ func calc(cs *Map, l string) (f float64, unit string, err error) {
 				val = val * math.Pi / 200.0
 			case "turn":
 				val = val * 2 * math.Pi
-			case "rem", "em", "vw", "vh", "%":
+			case "rem", "em", "vw", "vh", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax", "%":
 				// These need context from cs
 				v, _, err := ParseLength(cs, numStr+u)
 				if err == nil {
@@ -2473,7 +2473,7 @@ func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 		return calc(cs, l)
 	}
 
-	for _, suffix := range []string{"px", "%", "rem", "em", "ex", "vw", "vh", "cm", "mm", "in", "pt", "pc", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax"} {
+	for _, suffix := range []string{"cqmin", "cqmax", "cqw", "cqh", "cqi", "cqb", "rem", "em", "ex", "vw", "vh", "cm", "mm", "in", "pt", "pc", "px", "%"} {
 		if strings.HasSuffix(l, suffix) {
 			if s = strings.TrimSuffix(l, suffix); s != "" {
 				f, err = strconv.ParseFloat(s, 64)

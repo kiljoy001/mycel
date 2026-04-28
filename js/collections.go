@@ -9,6 +9,14 @@ import (
 	"github.com/psilva261/mycel/nodes"
 )
 
+const htmlNamespace = "http://www.w3.org/1999/xhtml"
+
+func (js *JS) wrapHTMLOptionsCollection(parent *nodes.Node) goja.Value {
+	return js.wrapLiveHTMLCollection(parent, func(n *nodes.Node) bool {
+		return n.Data() == "option"
+	}, true)
+}
+
 func (js *JS) wrapHTMLCollection(ns []*nodes.Node) *goja.Object {
 	vm := js.Runtime
 	obj := vm.NewObject()
@@ -16,6 +24,8 @@ func (js *JS) wrapHTMLCollection(ns []*nodes.Node) *goja.Object {
 
 	// Store underlying list
 	obj.Set("__collection", ns)
+	// Mark as valid HTMLCollection for prototype chain check
+	obj.Set("__isHTMLCollection", true)
 
 	// Set indexed properties
 	for i, n := range ns {
@@ -32,6 +42,8 @@ func (js *JS) wrapLiveHTMLCollection(parent *nodes.Node, filter func(*nodes.Node
 	obj.Set("__parent", js.wrapNode(parent))
 	obj.Set("__filter", filter)
 	obj.Set("__recursive", recursive)
+	// Mark as valid HTMLCollection for prototype chain check
+	obj.Set("__isHTMLCollection", true)
 
 	return js.wrapCollectionWithProxy(obj)
 }
@@ -40,50 +52,257 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 	vm := js.Runtime
 	proxyCtor, _ := goja.AssertConstructor(vm.Get("Proxy"))
 
+	// Helper to check if a property is an indexed property (0 to 2^32-2)
+	// Per WebIDL spec, array index is in range [0, 2^32-2]
+	isIndex := func(prop string) (int, bool) {
+		if len(prop) == 0 {
+			return 0, false
+		}
+		// Must be a non-negative integer <= 2^32 - 2
+		i, err := strconv.ParseInt(prop, 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		// Array indices are in range [0, 2^32-2]
+		// 2^32-1 (4294967295) is NOT a valid index, it's a named property
+		if i < 0 || i > 4294967294 { // 2^32 - 2
+			return 0, false
+		}
+		// Must not have leading zeros (except "0" itself)
+		if len(prop) > 1 && prop[0] == '0' {
+			return 0, false
+		}
+		return int(i), true
+	}
+
+	// Helper to get collection items
+	getCollectionItems := func(target *goja.Object) []*nodes.Node {
+		// Check for live collection
+		if parentVal := target.Get("__parent"); parentVal != nil && !goja.IsUndefined(parentVal) {
+			parent := js.unwrapNode(parentVal)
+			if parent != nil {
+				var filter func(*nodes.Node) bool
+				if val := target.Get("__filter"); val != nil {
+					filter, _ = val.Export().(func(*nodes.Node) bool)
+				}
+				var res []*nodes.Node
+				recursive := false
+				if val := target.Get("__recursive"); val != nil {
+					if b, ok := val.Export().(bool); ok && b {
+						recursive = true
+					}
+				}
+				if recursive {
+					var walk func(*nodes.Node)
+					walk = func(n *nodes.Node) {
+						for _, c := range n.Children {
+							if filter == nil || filter(c) {
+								res = append(res, c)
+							}
+							walk(c)
+						}
+					}
+					walk(parent)
+				} else {
+					for _, c := range parent.Children {
+						if filter == nil || filter(c) {
+							res = append(res, c)
+						}
+					}
+				}
+				return res
+			}
+		}
+		// Static collection
+		if raw := target.Get("__collection"); raw != nil && !goja.IsUndefined(raw) {
+			if nodesList, ok := raw.Export().([]*nodes.Node); ok {
+				return nodesList
+			}
+		}
+		return nil
+	}
+
+	// Helper to get named items (id and name attributes)
+	// Only HTML namespace elements contribute named properties
+	getNamedItemKeys := func(target *goja.Object) []string {
+		items := getCollectionItems(target)
+		seen := make(map[string]bool)
+		var names []string
+		for _, n := range items {
+			// Only elements in HTML namespace contribute named properties
+			ns := n.DomSubtree.Namespace
+			if ns != "" && ns != htmlNamespace {
+				continue
+			}
+			if id := n.Attr("id"); id != "" && !seen[id] {
+				seen[id] = true
+				names = append(names, id)
+			}
+			if name := n.Attr("name"); name != "" && !seen[name] {
+				// Only include name for elements that support it (a, applet, button, embed, form, etc.)
+				// For simplicity, include all name attributes for now
+				seen[name] = true
+				names = append(names, name)
+			}
+		}
+		return names
+	}
+
 	handler := vm.NewObject()
+
+	// Variable to store the proxy reference for validity checking
+	var proxyRef goja.Value
+
 	handler.Set("get", func(call goja.FunctionCall) goja.Value {
 		target := call.Argument(0).ToObject(vm)
 		propVal := call.Argument(1)
 		prop := propVal.String()
+		receiver := call.Argument(2)
 
 		// 1. Check for Symbol access
 		if _, ok := propVal.(*goja.Symbol); ok {
 			return target.GetSymbol(propVal.(*goja.Symbol))
 		}
 
-		// 2. Existing property on target (length, item, namedItem, __node, etc)
-		if val := target.Get(prop); val != nil && !goja.IsUndefined(val) {
-			return val
-		}
-
-		// 3. Numeric index
-		if i, err := strconv.Atoi(prop); err == nil && i >= 0 {
-			itemFn, ok := goja.AssertFunction(target.Get("item"))
-			if ok {
-				val, _ := itemFn(target, vm.ToValue(i))
-				return val
-			}
-		}
-
-		// 4. Named item
-		if prop != "" {
-			namedItemVal := target.Get("namedItem")
-			if namedItemVal != nil && !goja.IsUndefined(namedItemVal) {
-				namedItemFn, ok := goja.AssertFunction(namedItemVal)
-				if ok {
-					item, err := namedItemFn(target, vm.ToValue(prop))
-					if err == nil && item != nil && !goja.IsNull(item) {
-						return item
+		// 2. For legacy platform object properties, check if receiver is the actual HTMLCollection
+		// Per WebIDL spec, these methods require a valid this value
+		if prop == "length" || prop == "item" || prop == "namedItem" {
+			// The receiver must be either:
+			// 1. The proxy itself (proxyRef)
+			// 2. The target object (for direct access)
+			// 3. An object that has __isHTMLCollection as its own property
+			if receiver != nil && !goja.IsUndefined(receiver) && !goja.IsNull(receiver) {
+				receiverObj := receiver.ToObject(vm)
+				// Check if receiver is the proxy we created
+				if proxyRef != nil && receiverObj.SameAs(proxyRef.ToObject(vm)) {
+					// Receiver is the proxy - valid
+				} else if receiverObj.SameAs(target) {
+					// Receiver is the target - valid
+				} else {
+					// Check if receiver has __isHTMLCollection as an OWN property
+					// This handles the case where __isHTMLCollection was explicitly set
+					marker := receiverObj.Get("__isHTMLCollection")
+					if marker == nil || goja.IsUndefined(marker) || !marker.ToBoolean() {
+						// The receiver does not have __isHTMLCollection - not a valid HTMLCollection
+						panic(vm.NewTypeError("Illegal invocation"))
+					}
+					// Check if it's an own property
+					keys := receiverObj.Keys()
+					hasOwnMarker := false
+					for _, k := range keys {
+						if k == "__isHTMLCollection" {
+							hasOwnMarker = true
+							break
+						}
+					}
+					if !hasOwnMarker {
+						// Marker is inherited from prototype - not a valid HTMLCollection
+						panic(vm.NewTypeError("Illegal invocation"))
 					}
 				}
 			}
 		}
 
+		// 3. Numeric index (only for indices <= 2^32-2) - CHECK BEFORE PROTOTYPE LOOKUP
+		// This ensures indexed properties take precedence over prototype properties
+		if idx, ok := isIndex(prop); ok {
+			itemFn, ok := goja.AssertFunction(target.Get("item"))
+			if ok {
+				val, _ := itemFn(target, vm.ToValue(idx))
+				// Per spec, indexed access returns undefined for out-of-bounds, not null
+				if goja.IsNull(val) {
+					return goja.Undefined()
+				}
+				if val != nil && !goja.IsUndefined(val) {
+					return val
+				}
+			}
+		}
+
+		// 4. Check for expando properties (user-set properties) - BEFORE NAMED PROPERTIES
+		// Expandos shadow named properties for property access
+		expandoKey := "__expando_" + prop
+		if expandoVal := target.Get(expandoKey); expandoVal != nil && !goja.IsUndefined(expandoVal) {
+			return expandoVal
+		}
+
+		// 5. Named item (for non-empty strings) - CHECK BEFORE PROTOTYPE LOOKUP
+		// This ensures named properties take precedence over prototype properties
+		if prop != "" {
+			// Get named item with HTML namespace check
+			items := getCollectionItems(target)
+			for _, n := range items {
+				ns := n.DomSubtree.Namespace
+				if ns != "" && ns != htmlNamespace {
+					continue // Skip non-HTML namespace elements
+				}
+				if n.Attr("id") == prop || n.Attr("name") == prop {
+					return js.wrapNode(n)
+				}
+			}
+		}
+
+		// 6. Existing property on target (length, item, namedItem, etc)
+		if val := target.Get(prop); val != nil && !goja.IsUndefined(val) {
+			return val
+		}
+
 		return goja.Undefined()
+	})
+
+	handler.Set("has", func(call goja.FunctionCall) goja.Value {
+		target := call.Argument(0).ToObject(vm)
+		propVal := call.Argument(1)
+		prop := propVal.String()
+
+		// Check for Symbol
+		if _, ok := propVal.(*goja.Symbol); ok {
+			return vm.ToValue(target.GetSymbol(propVal.(*goja.Symbol)) != nil)
+		}
+
+		// Check expando FIRST - expandos shadow everything
+		expandoKey := "__expando_" + prop
+		if expandoVal := target.Get(expandoKey); expandoVal != nil && !goja.IsUndefined(expandoVal) {
+			return vm.ToValue(true)
+		}
+
+		// Check index (only for indices <= 2^32-2)
+		if idx, ok := isIndex(prop); ok {
+			itemFn, ok := goja.AssertFunction(target.Get("item"))
+			if ok {
+				val, _ := itemFn(target, vm.ToValue(idx))
+				if val != nil && !goja.IsNull(val) && !goja.IsUndefined(val) {
+					return vm.ToValue(true)
+				}
+			}
+			return vm.ToValue(false)
+		}
+
+		// Check named item - only HTML namespace elements
+		if prop != "" {
+			items := getCollectionItems(target)
+			for _, n := range items {
+				ns := n.DomSubtree.Namespace
+				if ns != "" && ns != htmlNamespace {
+					continue // Skip non-HTML namespace elements
+				}
+				if n.Attr("id") == prop || n.Attr("name") == prop {
+					return vm.ToValue(true)
+				}
+			}
+		}
+
+		// Check target's own properties
+		if val := target.Get(prop); val != nil && !goja.IsUndefined(val) {
+			return vm.ToValue(true)
+		}
+
+		return vm.ToValue(false)
 	})
 
 	handler.Set("ownKeys", func(call goja.FunctionCall) goja.Value {
 		target := call.Argument(0).ToObject(vm)
+		seen := make(map[string]bool)
 		var keys []goja.Value
 
 		// 1. Numeric indices
@@ -91,13 +310,38 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 		if lengthVal != nil {
 			length := lengthVal.ToInteger()
 			for i := int64(0); i < length; i++ {
-				keys = append(keys, vm.ToValue(strconv.FormatInt(i, 10)))
+				key := strconv.FormatInt(i, 10)
+				seen[key] = true
+				keys = append(keys, vm.ToValue(key))
 			}
 		}
 
-		// 2. Target's own properties (length, item, etc)
+		// 2. Named properties (id/name attributes)
+		names := getNamedItemKeys(target)
+		for _, name := range names {
+			if !seen[name] {
+				seen[name] = true
+				keys = append(keys, vm.ToValue(name))
+			}
+		}
+
+		// 3. Expando properties
 		for _, k := range target.Keys() {
-			keys = append(keys, vm.ToValue(k))
+			if strings.HasPrefix(k, "__expando_") {
+				name := strings.TrimPrefix(k, "__expando_")
+				if !seen[name] {
+					seen[name] = true
+					keys = append(keys, vm.ToValue(name))
+				}
+			}
+		}
+
+		// 4. Target's own properties (length, item, etc), filtering internal ones
+		for _, k := range target.Keys() {
+			if !strings.HasPrefix(k, "__") && !seen[k] {
+				keys = append(keys, vm.ToValue(k))
+				seen[k] = true
+			}
 		}
 
 		return vm.ToValue(keys)
@@ -107,11 +351,26 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 		target := call.Argument(0).ToObject(vm)
 		prop := call.Argument(1).String()
 
-		// If it's a numeric index or named item, return a descriptor
-		if i, err := strconv.Atoi(prop); err == nil && i >= 0 {
+		if strings.HasPrefix(prop, "__") {
+			return goja.Undefined()
+		}
+
+		// Check expando FIRST
+		expandoKey := "__expando_" + prop
+		if expandoVal := target.Get(expandoKey); expandoVal != nil && !goja.IsUndefined(expandoVal) {
+			desc := vm.NewObject()
+			desc.Set("value", expandoVal)
+			desc.Set("writable", true)
+			desc.Set("enumerable", true)
+			desc.Set("configurable", true)
+			return desc
+		}
+
+		// Check indexed property
+		if idx, ok := isIndex(prop); ok {
 			itemFn, ok := goja.AssertFunction(target.Get("item"))
 			if ok {
-				val, _ := itemFn(target, vm.ToValue(i))
+				val, _ := itemFn(target, vm.ToValue(idx))
 				if val != nil && !goja.IsNull(val) && !goja.IsUndefined(val) {
 					desc := vm.NewObject()
 					desc.Set("value", val)
@@ -121,23 +380,24 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 					return desc
 				}
 			}
+			return goja.Undefined()
 		}
 
-		// Check named items
+		// Check named items - only HTML namespace elements
 		if prop != "" {
-			namedItemVal := target.Get("namedItem")
-			if namedItemVal != nil && !goja.IsUndefined(namedItemVal) {
-				namedItemFn, ok := goja.AssertFunction(namedItemVal)
-				if ok {
-					item, err := namedItemFn(target, vm.ToValue(prop))
-					if err == nil && item != nil && !goja.IsNull(item) {
-						desc := vm.NewObject()
-						desc.Set("value", item)
-						desc.Set("writable", false)
-						desc.Set("enumerable", false)
-						desc.Set("configurable", true)
-						return desc
-					}
+			items := getCollectionItems(target)
+			for _, n := range items {
+				ns := n.DomSubtree.Namespace
+				if ns != "" && ns != htmlNamespace {
+					continue // Skip non-HTML namespace elements
+				}
+				if n.Attr("id") == prop || n.Attr("name") == prop {
+					desc := vm.NewObject()
+					desc.Set("value", js.wrapNode(n))
+					desc.Set("writable", false)
+					desc.Set("enumerable", false)
+					desc.Set("configurable", true)
+					return desc
 				}
 			}
 		}
@@ -149,11 +409,149 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 		return desc
 	})
 
+	// Helper to check if a named property exists (HTML namespace only)
+	getNamedItem := func(target *goja.Object, name string) *nodes.Node {
+		items := getCollectionItems(target)
+		for _, n := range items {
+			ns := n.DomSubtree.Namespace
+			if ns != "" && ns != htmlNamespace {
+				continue // Skip non-HTML namespace elements
+			}
+			if n.Attr("id") == name || n.Attr("name") == name {
+				return n
+			}
+		}
+		return nil
+	}
+
 	handler.Set("set", func(call goja.FunctionCall) goja.Value {
-		// Numeric indices are read-only
-		prop := call.Argument(1).String()
-		if _, err := strconv.Atoi(prop); err == nil {
+		target := call.Argument(0).ToObject(vm)
+		propVal := call.Argument(1)
+		prop := propVal.String()
+		value := call.Argument(2)
+		receiver := call.Argument(3)
+
+		// Check if receiver is different from target (Object.create case)
+		receiverIsDifferent := false
+		if receiver != nil && !goja.IsUndefined(receiver) && !goja.IsNull(receiver) {
+			receiverObj := receiver.ToObject(vm)
+			if receiverObj != nil && !receiverObj.SameAs(target) {
+				receiverIsDifferent = true
+			}
+		}
+
+		// Check if it's an indexed property (always read-only for existing indices)
+		if idx, ok := isIndex(prop); ok {
+			// Check if this index exists or is at/after length
+			lengthVal := target.Get("length")
+			if lengthVal != nil {
+				length := lengthVal.ToInteger()
+				// For indices within length, setting is not allowed (read-only)
+				// Return false to trigger TypeError in strict mode
+				if int64(idx) < length {
+					return vm.ToValue(false)
+				}
+			}
+			// For indices past length, also not allowed per spec
+			return vm.ToValue(false)
+		}
+
+		// Check if an expando already exists - expandos can always be updated
+		expandoKey := "__expando_" + prop
+		if expandoVal := target.Get(expandoKey); expandoVal != nil && !goja.IsUndefined(expandoVal) {
+			// Update existing expando
+			target.Set(expandoKey, value)
 			return vm.ToValue(true)
+		}
+
+		// Check if it's a named property that exists (HTML namespace only)
+		// Named properties are read-only - expandos cannot override them at the same name
+		// But only prevent overwriting if receiver is the collection itself
+		if !receiverIsDifferent && prop != "" && getNamedItem(target, prop) != nil {
+			// Named property exists on the collection itself, can't overwrite
+			// Return false to trigger TypeError in strict mode
+			return vm.ToValue(false)
+		}
+
+		// If receiver is different, store expando on receiver directly
+		if receiverIsDifferent {
+			receiverObj := receiver.ToObject(vm)
+			// Use DefineDataProperty to avoid triggering the proxy again
+			receiverObj.DefineDataProperty(prop, value, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE)
+			return vm.ToValue(true)
+		}
+
+		// Store as expando on target
+		target.Set(expandoKey, value)
+		return vm.ToValue(true)
+	})
+
+	handler.Set("deleteProperty", func(call goja.FunctionCall) goja.Value {
+		target := call.Argument(0).ToObject(vm)
+		propVal := call.Argument(1)
+		prop := propVal.String()
+
+		// Check expando first
+		expandoKey := "__expando_" + prop
+		if expandoVal := target.Get(expandoKey); expandoVal != nil && !goja.IsUndefined(expandoVal) {
+			target.Delete(expandoKey)
+			return vm.ToValue(true)
+		}
+
+		// Handle indexed properties (only for valid indices 0 to 2^32-2)
+		if idx, ok := isIndex(prop); ok {
+			// Check if the index is within range
+			itemFn, ok := goja.AssertFunction(target.Get("item"))
+			if ok {
+				val, _ := itemFn(target, vm.ToValue(idx))
+				if val != nil && !goja.IsNull(val) && !goja.IsUndefined(val) {
+					// Index within range - can't delete indexed properties
+					return vm.ToValue(false)
+				}
+			}
+			// Index out of range - no indexed property, return true
+			return vm.ToValue(true)
+		}
+
+		// Check if it's a named property that exists (HTML namespace only)
+		if prop != "" && getNamedItem(target, prop) != nil {
+			// Named property exists, can't delete
+			return vm.ToValue(false)
+		}
+
+		// Property doesn't exist, return true
+		return vm.ToValue(true)
+	})
+
+	handler.Set("defineProperty", func(call goja.FunctionCall) goja.Value {
+		target := call.Argument(0).ToObject(vm)
+		prop := call.Argument(1).String()
+		desc := call.Argument(2).ToObject(vm)
+
+		// Check expando first - expandos shadow everything
+		expandoKey := "__expando_" + prop
+		if expandoVal := target.Get(expandoKey); expandoVal != nil && !goja.IsUndefined(expandoVal) {
+			// Expando exists, can redefine it
+			if val := desc.Get("value"); val != nil && !goja.IsUndefined(val) {
+				target.Set(expandoKey, val)
+			}
+			return vm.ToValue(true)
+		}
+
+		// Can't define indexed or existing named properties
+		if _, ok := isIndex(prop); ok {
+			// Would throw in strict mode
+			return vm.ToValue(false)
+		}
+
+		// Check if it's a named property that exists (HTML namespace only)
+		if prop != "" && getNamedItem(target, prop) != nil {
+			return vm.ToValue(false)
+		}
+
+		// Define as expando
+		if val := desc.Get("value"); val != nil && !goja.IsUndefined(val) {
+			target.Set(expandoKey, val)
 		}
 		return vm.ToValue(true)
 	})
@@ -163,11 +561,68 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 		log.Errorf("Failed to create Proxy: %v", err)
 		return obj
 	}
+	// Store the proxy reference for validity checking in the get handler
+	proxyRef = p
 	return p
 }
 
 func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *goja.Object) {
 	vm := js.Runtime
+
+	normalizeToken := func(attr, token string) string {
+		token = trimASCIIWhitespace(token)
+		if strings.EqualFold(attr, "rel") {
+			token = strings.ToLower(token)
+		}
+		return token
+	}
+
+	// Helper to get unique tokens from a token-list attribute (per spec)
+	getUniqueTokens := func(attrName, attrVal string) []string {
+		// Split by ASCII whitespace and deduplicate while preserving order
+		seen := make(map[string]bool)
+		var result []string
+		for _, part := range splitASCIISpaceSeparatedTokens(attrVal) {
+			part = normalizeToken(attrName, part)
+			if part == "" {
+				continue
+			}
+			if !seen[part] {
+				seen[part] = true
+				result = append(result, part)
+			}
+		}
+		return result
+	}
+
+	tokenAttrName := func(this *goja.Object) string {
+		if attr := this.Get("__attr"); attr != nil && !goja.IsUndefined(attr) && !goja.IsNull(attr) {
+			s := strings.TrimSpace(attr.String())
+			if s != "" {
+				return s
+			}
+		}
+		return "class"
+	}
+
+	getTokensFor := func(this *goja.Object, n *nodes.Node) []string {
+		attrName := tokenAttrName(this)
+		return getUniqueTokens(attrName, n.Attr(attrName))
+	}
+
+	// Helper to update token-list attribute with tokens
+	setTokensFor := func(this *goja.Object, n *nodes.Node, tokens []string) {
+		attrName := tokenAttrName(this)
+		normalized := make([]string, 0, len(tokens))
+		for _, tok := range tokens {
+			tok = normalizeToken(attrName, tok)
+			if tok != "" {
+				normalized = append(normalized, tok)
+			}
+		}
+		n.SetAttr(attrName, strings.Join(normalized, " "))
+		js.handleElementAttributeMutation(n, attrName)
+	}
 
 	domTokenListProto := createProto("DOMTokenList", nil)
 	domTokenListProto.Set("add", func(call goja.FunctionCall) goja.Value {
@@ -176,22 +631,22 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 		if n == nil {
 			return goja.Undefined()
 		}
-		curr := n.Attr("class")
-		parts := strings.Fields(curr)
+		attrName := tokenAttrName(this)
+		tokens := getTokensFor(this, n)
 		for _, arg := range call.Arguments {
+			s := normalizeToken(attrName, arg.String())
 			found := false
-			s := arg.String()
-			for _, p := range parts {
-				if p == s {
+			for _, t := range tokens {
+				if t == s {
 					found = true
 					break
 				}
 			}
 			if !found {
-				parts = append(parts, s)
+				tokens = append(tokens, s)
 			}
 		}
-		n.SetAttr("class", strings.Join(parts, " "))
+		setTokensFor(this, n, tokens)
 		return goja.Undefined()
 	})
 
@@ -201,19 +656,19 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 		if n == nil {
 			return goja.Undefined()
 		}
-		curr := n.Attr("class")
-		parts := strings.Fields(curr)
+		attrName := tokenAttrName(this)
+		tokens := getTokensFor(this, n)
 		for _, arg := range call.Arguments {
-			s := arg.String()
+			s := normalizeToken(attrName, arg.String())
 			var next []string
-			for _, p := range parts {
-				if p != s {
-					next = append(next, p)
+			for _, t := range tokens {
+				if t != s {
+					next = append(next, t)
 				}
 			}
-			parts = next
+			tokens = next
 		}
-		n.SetAttr("class", strings.Join(parts, " "))
+		setTokensFor(this, n, tokens)
 		return goja.Undefined()
 	})
 
@@ -223,15 +678,30 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 		if n == nil {
 			return vm.ToValue(false)
 		}
-		curr := n.Attr("class")
-		parts := strings.Fields(curr)
-		s := call.Argument(0).String()
-		for _, p := range parts {
-			if p == s {
+		attrName := tokenAttrName(this)
+		tokens := getTokensFor(this, n)
+		s := normalizeToken(attrName, call.Argument(0).String())
+		for _, t := range tokens {
+			if t == s {
 				return vm.ToValue(true)
 			}
 		}
 		return vm.ToValue(false)
+	})
+
+	domTokenListProto.Set("supports", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		attrName := tokenAttrName(this)
+		if !strings.EqualFold(attrName, "rel") {
+			panic(vm.NewTypeError("supports is only defined for relList"))
+		}
+		token := strings.ToLower(trimASCIIWhitespace(call.Argument(0).String()))
+		switch token {
+		case "stylesheet", "alternate", "preload", "modulepreload", "icon", "author", "help", "license", "next", "prev", "dns-prefetch", "preconnect", "prefetch", "prerender":
+			return vm.ToValue(true)
+		default:
+			return vm.ToValue(false)
+		}
 	})
 
 	domTokenListProto.Set("toggle", func(call goja.FunctionCall) goja.Value {
@@ -240,12 +710,12 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 		if n == nil {
 			return vm.ToValue(false)
 		}
-		curr := n.Attr("class")
-		parts := strings.Fields(curr)
-		s := call.Argument(0).String()
+		attrName := tokenAttrName(this)
+		tokens := getTokensFor(this, n)
+		s := normalizeToken(attrName, call.Argument(0).String())
 		foundIdx := -1
-		for i, p := range parts {
-			if p == s {
+		for i, t := range tokens {
+			if t == s {
 				foundIdx = i
 				break
 			}
@@ -263,19 +733,177 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 				return vm.ToValue(true)
 			}
 			// Remove
-			parts = append(parts[:foundIdx], parts[foundIdx+1:]...)
-			n.SetAttr("class", strings.Join(parts, " "))
+			tokens = append(tokens[:foundIdx], tokens[foundIdx+1:]...)
+			setTokensFor(this, n, tokens)
 			return vm.ToValue(false)
 		} else {
 			if hasForce && !force {
 				return vm.ToValue(false)
 			}
 			// Add
-			parts = append(parts, s)
-			n.SetAttr("class", strings.Join(parts, " "))
+			tokens = append(tokens, s)
+			setTokensFor(this, n, tokens)
 			return vm.ToValue(true)
 		}
 	})
+
+	domTokenListProto.Set("replace", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		n := js.unwrapNode(this.Get("__node"))
+		if n == nil {
+			return vm.ToValue(false)
+		}
+		attrName := tokenAttrName(this)
+		oldToken := normalizeToken(attrName, call.Argument(0).String())
+		newToken := normalizeToken(attrName, call.Argument(1).String())
+		tokens := getTokensFor(this, n)
+		found := false
+		for i, t := range tokens {
+			if t == oldToken {
+				tokens[i] = newToken
+				found = true
+				break
+			}
+		}
+		if found {
+			setTokensFor(this, n, tokens)
+		}
+		return vm.ToValue(found)
+	})
+
+	domTokenListProto.Set("item", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		n := js.unwrapNode(this.Get("__node"))
+		if n == nil {
+			return goja.Null()
+		}
+		idx := int(call.Argument(0).ToInteger())
+		tokens := getTokensFor(this, n)
+		if idx >= 0 && idx < len(tokens) {
+			return vm.ToValue(tokens[idx])
+		}
+		return goja.Null()
+	})
+
+	domTokenListProto.DefineAccessorProperty("length",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			this := call.This.ToObject(vm)
+			n := js.unwrapNode(this.Get("__node"))
+			if n == nil {
+				return vm.ToValue(0)
+			}
+			return vm.ToValue(len(getTokensFor(this, n)))
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	domTokenListProto.DefineAccessorProperty("value",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			this := call.This.ToObject(vm)
+			n := js.unwrapNode(this.Get("__node"))
+			if n == nil {
+				return vm.ToValue("")
+			}
+			return vm.ToValue(n.Attr(tokenAttrName(this)))
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			this := call.This.ToObject(vm)
+			n := js.unwrapNode(this.Get("__node"))
+			if n != nil {
+				attrName := tokenAttrName(this)
+				n.SetAttr(attrName, call.Argument(0).String())
+				js.handleElementAttributeMutation(n, attrName)
+			}
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	domTokenListProto.Set("toString", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		n := js.unwrapNode(this.Get("__node"))
+		if n == nil {
+			return vm.ToValue("")
+		}
+		return vm.ToValue(n.Attr(tokenAttrName(this)))
+	})
+
+	// Support for indexed access via Proxy
+	domTokenListProto.Set("__getIndexedItem", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		n := js.unwrapNode(this.Get("__node"))
+		if n == nil {
+			return goja.Null()
+		}
+		idx := int(call.Argument(0).ToInteger())
+		tokens := getTokensFor(this, n)
+		if idx >= 0 && idx < len(tokens) {
+			return vm.ToValue(tokens[idx])
+		}
+		return goja.Undefined()
+	})
+
+	// Create a Proxy wrapper for DOMTokenList to support indexed access
+	wrapDOMTokenListWithProxy := func(dtl *goja.Object) goja.Value {
+		proxyCtor, _ := goja.AssertConstructor(vm.Get("Proxy"))
+
+		handler := vm.NewObject()
+		handler.Set("get", func(call goja.FunctionCall) goja.Value {
+			target := call.Argument(0).ToObject(vm)
+			propVal := call.Argument(1)
+			prop := propVal.String()
+
+			// Check for Symbol access
+			if _, ok := propVal.(*goja.Symbol); ok {
+				return target.GetSymbol(propVal.(*goja.Symbol))
+			}
+
+			// Check for numeric index
+			if i, err := strconv.Atoi(prop); err == nil && i >= 0 {
+				itemFn, ok := goja.AssertFunction(target.Get("item"))
+				if ok {
+					val, _ := itemFn(target, vm.ToValue(i))
+					return val
+				}
+			}
+
+			// Fall back to property on target
+			if val := target.Get(prop); val != nil && !goja.IsUndefined(val) {
+				return val
+			}
+
+			return goja.Undefined()
+		})
+
+		handler.Set("has", func(call goja.FunctionCall) goja.Value {
+			target := call.Argument(0).ToObject(vm)
+			prop := call.Argument(1).String()
+
+			// Check for numeric index
+			if i, err := strconv.Atoi(prop); err == nil && i >= 0 {
+				itemFn, ok := goja.AssertFunction(target.Get("item"))
+				if ok {
+					val, _ := itemFn(target, vm.ToValue(i))
+					if val != nil && !goja.IsNull(val) && !goja.IsUndefined(val) {
+						return vm.ToValue(true)
+					}
+				}
+			}
+
+			// Check own properties
+			if val := target.Get(prop); val != nil && !goja.IsUndefined(val) {
+				return vm.ToValue(true)
+			}
+
+			return vm.ToValue(false)
+		})
+
+		p, err := proxyCtor(nil, dtl, handler)
+		if err != nil {
+			log.Errorf("Failed to create Proxy for DOMTokenList: %v", err)
+			return dtl
+		}
+		return p
+	}
+
+	// Store the wrapper function for use in element.go
+	js.domTokenListProxyWrapper = wrapDOMTokenListWithProxy
 
 	nodeListProto := createProto("NodeList", nil)
 	js.initCollection(nodeListProto, true)
@@ -387,39 +1015,93 @@ func (js *JS) initCollection(proto *goja.Object, isNodeList bool) {
 	// Dynamic length accessor
 	proto.DefineAccessorProperty("length", vm.ToValue(func(call goja.FunctionCall) goja.Value {
 		this := call.This.ToObject(vm)
-		itemFn, ok := goja.AssertFunction(this.Get("item"))
-		if !ok {
-			return vm.ToValue(0)
-		}
-		// If it's a fixed list, use it
-		if raw := this.Get("__list"); raw != nil && !goja.IsUndefined(raw) {
-			if nodesList, ok := raw.Export().([]*nodes.Node); ok {
-				return vm.ToValue(len(nodesList))
+
+		// Helper to check validity and get nodes
+		getNodes := func() ([]*nodes.Node, bool) {
+			if parentVal := this.Get("__parent"); parentVal != nil && !goja.IsUndefined(parentVal) {
+				if parent := js.unwrapNode(parentVal); parent != nil {
+					var filter func(*nodes.Node) bool
+					if val := this.Get("__filter"); val != nil {
+						filter, _ = val.Export().(func(*nodes.Node) bool)
+					}
+					var res []*nodes.Node
+					isChildNodes := false
+					if val := this.Get("__isChildNodes"); val != nil {
+						if b, ok := val.Export().(bool); ok && b {
+							isChildNodes = true
+						}
+					}
+
+					if isChildNodes {
+						return parent.Children, true
+					}
+
+					// Recursive or non-recursive filter
+					recursive := false
+					if val := this.Get("__recursive"); val != nil {
+						if b, ok := val.Export().(bool); ok && b {
+							recursive = true
+						}
+					}
+
+					if recursive {
+						// Implement recursive filtering (e.g. getElementsByTagName)
+						var walk func(*nodes.Node)
+						walk = func(n *nodes.Node) {
+							for _, c := range n.Children {
+								if filter == nil || filter(c) {
+									res = append(res, c)
+								}
+								walk(c)
+							}
+						}
+						walk(parent)
+					} else {
+						for _, c := range parent.Children {
+							if filter == nil || filter(c) {
+								res = append(res, c)
+							}
+						}
+					}
+					return res, true
+				}
 			}
-		}
-		if raw := this.Get("__collection"); raw != nil && !goja.IsUndefined(raw) {
-			if nodesList, ok := raw.Export().([]*nodes.Node); ok {
-				return vm.ToValue(len(nodesList))
+			if raw := this.Get("__list"); raw != nil && !goja.IsUndefined(raw) {
+				if nodesList, ok := raw.Export().([]*nodes.Node); ok {
+					return nodesList, true
+				}
 			}
+			if raw := this.Get("__collection"); raw != nil && !goja.IsUndefined(raw) {
+				if nodesList, ok := raw.Export().([]*nodes.Node); ok {
+					return nodesList, true
+				}
+			}
+			return nil, false
 		}
 
-		// For live collections, we might need a more efficient way than counting one by one.
-		// For now, let's just count.
-		count := 0
-		for {
-			val, _ := itemFn(this, vm.ToValue(count))
-			if val == nil || goja.IsNull(val) {
-				break
+		nodesList, ok := getNodes()
+		if !ok {
+			// Check if this has the __isHTMLCollection marker for validity
+			// If not, it's an invalid object created via Object.create(prototype)
+			marker := this.Get("__isHTMLCollection")
+			if marker == nil || goja.IsUndefined(marker) || !marker.ToBoolean() {
+				panic(vm.NewTypeError("Illegal invocation"))
 			}
-			count++
+			// Valid collection but no data yet, return 0
+			return vm.ToValue(0)
 		}
-		return vm.ToValue(count)
+
+		return vm.ToValue(len(nodesList))
 	}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	if !isNodeList {
 		proto.Set("namedItem", func(call goja.FunctionCall) goja.Value {
 			this := call.This.ToObject(vm)
 			name := call.Argument(0).String()
+			// Per spec, empty string should return null
+			if name == "" {
+				return goja.Null()
+			}
 			itemFn, _ := goja.AssertFunction(this.Get("item"))
 
 			count := 0
@@ -430,6 +1112,12 @@ func (js *JS) initCollection(proto *goja.Object, isNodeList bool) {
 				}
 				nodeObj := val.ToObject(vm)
 				if node := js.unwrapNode(nodeObj); node != nil {
+					// Only HTML namespace elements contribute named properties
+					ns := node.DomSubtree.Namespace
+					if ns != "" && ns != htmlNamespace {
+						count++
+						continue
+					}
 					if id := node.Attr("id"); id == name {
 						return val
 					}

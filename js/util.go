@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/dop251/goja"
 	"github.com/evanw/esbuild/pkg/api"
@@ -61,9 +62,14 @@ func camelToKebab(s string) string {
 func kebabToCamel(s string) string {
 	var sb strings.Builder
 	nextUpper := false
-	for _, r := range s {
+	for i, r := range s {
 		if r == '-' {
-			nextUpper = true
+			// If this is a trailing hyphen, preserve it
+			if i == len(s)-1 {
+				sb.WriteRune('-')
+			} else {
+				nextUpper = true
+			}
 			continue
 		}
 		if nextUpper {
@@ -74,6 +80,101 @@ func kebabToCamel(s string) string {
 		}
 	}
 	return sb.String()
+}
+
+func isASCIIWhitespace(c byte) bool {
+	return c == '\t' || c == '\n' || c == '\f' || c == '\r' || c == ' '
+}
+
+func trimASCIIWhitespace(s string) string {
+	start := 0
+	for start < len(s) && isASCIIWhitespace(s[start]) {
+		start++
+	}
+	end := len(s)
+	for end > start && isASCIIWhitespace(s[end-1]) {
+		end--
+	}
+	return s[start:end]
+}
+
+func splitASCIISpaceSeparatedTokens(s string) []string {
+	tokens := make([]string, 0, 4)
+	start := -1
+	for i := 0; i < len(s); i++ {
+		if isASCIIWhitespace(s[i]) {
+			if start >= 0 {
+				tokens = append(tokens, s[start:i])
+				start = -1
+			}
+			continue
+		}
+		if start < 0 {
+			start = i
+		}
+	}
+	if start >= 0 {
+		tokens = append(tokens, s[start:])
+	}
+	return tokens
+}
+
+// parseHTMLInteger parses a string as a signed integer per HTML spec rules.
+// Returns the parsed integer and true if successful, or 0 and false if parsing fails.
+// The HTML spec says:
+// 1. Skip leading ASCII whitespace
+// 2. Optionally parse a sign (+ or -)
+// 3. Parse one or more ASCII digits
+// 4. Stop at first non-digit
+// Returns false if no digits found after optional sign.
+func (js *JS) parseHTMLInteger(s string) (int, bool) {
+	// Step 1: Skip leading ASCII whitespace
+	// ASCII whitespace: tab, newline, form feed, carriage return, space
+	i := 0
+	for i < len(s) {
+		c := s[i]
+		if c == '\t' || c == '\n' || c == '\f' || c == '\r' || c == ' ' {
+			i++
+		} else {
+			break
+		}
+	}
+	if i >= len(s) {
+		return 0, false
+	}
+
+	// Step 2: Optional sign
+	sign := 1
+	if s[i] == '-' {
+		sign = -1
+		i++
+	} else if s[i] == '+' {
+		i++
+	}
+
+	if i >= len(s) {
+		return 0, false
+	}
+
+	// Step 3: Parse digits
+	value := 0
+	foundDigit := false
+	for i < len(s) {
+		c := s[i]
+		if c >= '0' && c <= '9' {
+			foundDigit = true
+			value = value*10 + int(c-'0')
+			i++
+		} else {
+			break
+		}
+	}
+
+	if !foundDigit {
+		return 0, false
+	}
+
+	return sign * value, true
 }
 
 func (js *JS) unwrapNode(v goja.Value) *nodes.Node {
@@ -266,6 +367,96 @@ func (js *JS) ToUint32(v goja.Value) uint32 {
 	return uint32(v.ToInteger())
 }
 
+func (js *JS) goStrToUtf16(s string) []uint16 {
+	res := make([]uint16, 0, len(s))
+	b := []byte(s)
+	for i := 0; i < len(b); {
+		if i+2 < len(b) && b[i] == 0xED && b[i+1] >= 0xA0 && b[i+1] <= 0xBF {
+			// CESU-8 surrogate
+			u := uint16(b[i]&0x0f) << 12
+			u |= uint16(b[i+1]&0x3f) << 6
+			u |= uint16(b[i+2] & 0x3f)
+			res = append(res, u)
+			i += 3
+			continue
+		}
+		r, size := utf8.DecodeRune(b[i:])
+		if r > 0xFFFF {
+			r1, r2 := utf16.EncodeRune(r)
+			res = append(res, uint16(r1), uint16(r2))
+		} else {
+			res = append(res, uint16(r))
+		}
+		i += size
+	}
+	return res
+}
+
+func (js *JS) utf16ToGoStr(u16 []uint16) string {
+	var sb strings.Builder
+	for i := 0; i < len(u16); i++ {
+		u := u16[i]
+		if utf16.IsSurrogate(rune(u)) {
+			// Encode as 3-byte sequence (CESU-8 style) to preserve it in Go string
+			sb.WriteByte(0xe0 | byte(u>>12))
+			sb.WriteByte(0x80 | byte((u>>6)&0x3f))
+			sb.WriteByte(0x80 | byte(u&0x3f))
+		} else {
+			sb.WriteRune(rune(u))
+		}
+	}
+	return sb.String()
+}
+
+func (js *JS) valueToUtf16(v goja.Value) []uint16 {
+	if v == nil {
+		return nil
+	}
+	if goja.IsUndefined(v) || goja.IsNull(v) {
+		return js.goStrToUtf16(v.String())
+	}
+	vm := js.Runtime
+	obj := v.ToObject(vm)
+	lenVal := obj.Get("length")
+	if lenVal == nil || goja.IsUndefined(lenVal) {
+		return js.goStrToUtf16(v.String())
+	}
+	length := int(js.ToUint32(lenVal))
+	u16 := make([]uint16, length)
+	charCodeAt, ok := goja.AssertFunction(obj.Get("charCodeAt"))
+	if !ok {
+		return js.goStrToUtf16(v.String())
+	}
+	for i := 0; i < length; i++ {
+		code, err := charCodeAt(obj, vm.ToValue(i))
+		if err != nil {
+			continue
+		}
+		u16[i] = uint16(code.ToInteger())
+	}
+	return u16
+}
+
+func (js *JS) isValidXMLName(name string) bool {
+	if name == "" {
+		return false
+	}
+	// Simplified XML Name validation:
+	// - Must start with a letter, underscore, or colon
+	// - Subsequent characters can be letters, digits, hyphens, underscores, dots, or colons
+	// Note: colons are handled specially by QName validation usually.
+	first := rune(name[0])
+	if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_' || first == ':') {
+		return false
+	}
+	for _, r := range name[1:] {
+		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' || r == ':') {
+			return false
+		}
+	}
+	return true
+}
+
 func (js *JS) UnwrapAs(v goja.Value, protoName string) *goja.Object {
 	if v == nil || goja.IsNull(v) || goja.IsUndefined(v) {
 		return nil
@@ -285,4 +476,46 @@ func (js *JS) UnwrapAs(v goja.Value, protoName string) *goja.Object {
 		curr = curr.ToObject(js.Runtime).Prototype()
 	}
 	return nil
+}
+func (js *JS) utf16ToValue(u16 []uint16) goja.Value {
+	if len(u16) == 0 {
+		return js.Runtime.ToValue("")
+	}
+	// Use String.fromCharCode to avoid UTF-8 mangling of unpaired surrogates
+	v := js.Runtime.GlobalObject().Get("String")
+	if v == nil || goja.IsUndefined(v) {
+		return js.Runtime.ToValue(string(utf16.Decode(u16)))
+	}
+	sObj := v.ToObject(js.Runtime)
+	fromCharCode, ok := goja.AssertFunction(sObj.Get("fromCharCode"))
+	if !ok {
+		return js.Runtime.ToValue(string(utf16.Decode(u16)))
+	}
+
+	// Chunk calls if u16 is very large to avoid stack limits
+	const maxChunk = 10000
+	if len(u16) <= maxChunk {
+		args := make([]goja.Value, len(u16))
+		for i, u := range u16 {
+			args[i] = js.Runtime.ToValue(u)
+		}
+		res, _ := fromCharCode(goja.Undefined(), args...)
+		return res
+	}
+
+	var resStr string
+	for i := 0; i < len(u16); i += maxChunk {
+		end := i + maxChunk
+		if end > len(u16) {
+			end = len(u16)
+		}
+		chunk := u16[i:end]
+		args := make([]goja.Value, len(chunk))
+		for j, u := range chunk {
+			args[j] = js.Runtime.ToValue(u)
+		}
+		partial, _ := fromCharCode(goja.Undefined(), args...)
+		resStr += partial.String()
+	}
+	return js.Runtime.ToValue(resStr)
 }

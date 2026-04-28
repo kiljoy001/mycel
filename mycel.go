@@ -23,6 +23,16 @@ type Fetcher interface {
 	LinkedUrl(string) (*url.URL, error)
 
 	Get(*url.URL) ([]byte, ContentType, error)
+	Fetch(method string, u *url.URL, body []byte, headers map[string]string) (buf []byte, contentType ContentType, status int, statusText string, err error)
+	Cookie() string
+	SetCookie(string)
+
+	OpenWindow(url string) (Fetcher, error)
+	Navigate(url string)
+	PostMessage(msg interface{}, origin string)
+	SetOpener(Fetcher)
+	GetOpener() Fetcher
+	Close() error
 }
 
 type ContentType struct {
@@ -34,7 +44,7 @@ type ContentType struct {
 func NewContentType(s string, u *url.URL) (c ContentType, err error) {
 	if s == "" && u != nil && strings.Contains(u.String(), ".") {
 		l := strings.Split(u.String(), ".")
-		ext := l[len(l)-1]
+		ext := strings.ToLower(l[len(l)-1])
 		switch ext {
 		case "jpg":
 			return NewContentType("image/jpeg", u)
@@ -42,6 +52,14 @@ func NewContentType(s string, u *url.URL) (c ContentType, err error) {
 			return NewContentType("image/png", u)
 		case "gif":
 			return NewContentType("image/gif", u)
+		case "svg":
+			return NewContentType("image/svg+xml", u)
+		case "html", "htm":
+			return NewContentType("text/html", u)
+		case "css":
+			return NewContentType("text/css", u)
+		case "js", "mjs":
+			return NewContentType("application/javascript", u)
 		default:
 			return ContentType{}, nil
 		}
@@ -70,11 +88,19 @@ func (c ContentType) IsHTML() bool {
 }
 
 func (c ContentType) IsCSS() bool {
-	return c.MediaType != "text/html"
+	mt := strings.ToLower(c.MediaType)
+	return mt == "text/css"
 }
 
 func (c ContentType) IsJS() bool {
-	for _, t := range []string{"application/javascript", "application/ecmascript", "text/javascript", "text/ecmascript"} {
+	for _, t := range []string{
+		"application/javascript",
+		"application/ecmascript",
+		"text/javascript",
+		"text/ecmascript",
+		"application/x-javascript",
+		"text/x-javascript",
+	} {
 		if t == c.MediaType {
 			return true
 		}

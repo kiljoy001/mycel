@@ -162,32 +162,29 @@ func (js *JS) initTraversalPrototypes(createProto func(string, *goja.Object) *go
 			return goja.Null()
 		}
 
-		for limit := 0; limit < 10000; limit++ {
-			for node != root {
-				sibling := node.PrevSibling()
-				for sibling != nil {
-					node = sibling
-					result := js.traversalFilter(this, node)
-					for result != 2 && len(node.Children) > 0 {
-						node = node.Children[len(node.Children)-1]
-						result = js.traversalFilter(this, node)
-					}
-					if result == 1 {
-						this.Set("_currentNode", js.wrapNode(node))
-						return js.wrapNode(node)
-					}
-					sibling = node.PrevSibling()
+		for node != root {
+			sibling := node.PrevSibling()
+			for sibling != nil {
+				node = sibling
+				result := js.traversalFilter(this, node)
+				for result != 2 && len(node.Children) > 0 {
+					node = node.Children[len(node.Children)-1]
+					result = js.traversalFilter(this, node)
 				}
-				if node == root || node.ParentNode() == nil {
-					return goja.Null()
-				}
-				node = node.ParentNode()
-				if js.traversalFilter(this, node) == 1 {
+				if result == 1 {
 					this.Set("_currentNode", js.wrapNode(node))
 					return js.wrapNode(node)
 				}
+				sibling = node.PrevSibling()
 			}
-			return goja.Null()
+			if node == root || node.ParentNode() == nil {
+				return goja.Null()
+			}
+			node = node.ParentNode()
+			if js.traversalFilter(this, node) == 1 {
+				this.Set("_currentNode", js.wrapNode(node))
+				return js.wrapNode(node)
+			}
 		}
 		return goja.Null()
 	})

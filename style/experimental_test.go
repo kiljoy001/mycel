@@ -1,9 +1,10 @@
 package style
 
 import (
-	"9fans.net/go/draw"
-	"github.com/psilva261/mycel/logger"
 	"testing"
+
+	"9fans.net/go/draw"
+	log "github.com/psilva261/mycel/logger"
 )
 
 func init() {
@@ -43,7 +44,7 @@ func TestBackgroundColor(t *testing.T) {
 				Val:  hex,
 			}
 
-			if b, ok := m.backgroundColor(); !ok || b != d {
+			if b, ok := m.BackgroundColor(); !ok || b != d {
 				t.Fatalf("%v", b)
 			}
 		}

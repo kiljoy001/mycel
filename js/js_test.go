@@ -49,6 +49,21 @@ func (tf *TestFetcher) Get(*url.URL) ([]byte, mycel.ContentType, error) {
 	return nil, mycel.ContentType{}, fmt.Errorf("not implemented")
 }
 
+func (tf *TestFetcher) Cookie() string   { return "" }
+func (tf *TestFetcher) SetCookie(string) {}
+func (tf *TestFetcher) Fetch(method string, u *url.URL, body []byte, headers map[string]string) (buf []byte, contentType mycel.ContentType, status int, statusText string, err error) {
+	return nil, mycel.ContentType{}, 404, "Not Found", fmt.Errorf("not implemented")
+}
+
+func (tf *TestFetcher) OpenWindow(url string) (mycel.Fetcher, error) { return nil, nil }
+func (tf *TestFetcher) Navigate(url string)                          {}
+func (tf *TestFetcher) PostMessage(msg interface{}, origin string)   {}
+func (tf *TestFetcher) SetOpener(f mycel.Fetcher)                    {}
+func (tf *TestFetcher) GetOpener() mycel.Fetcher                     { return nil }
+func (tf *TestFetcher) Close() error {
+	return nil
+}
+
 func TestJQueryHide(t *testing.T) {
 	f := &TestFetcher{}
 	if testing.Short() {

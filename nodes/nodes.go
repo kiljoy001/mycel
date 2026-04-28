@@ -144,6 +144,22 @@ func (n *Node) Parent() (p style.DomTree, ok bool) {
 	return
 }
 
+func (n *Node) Root() style.DomTree {
+	curr := n
+	for curr.parent != nil {
+		curr = curr.parent
+	}
+	// The root usually is the #document node, but we want the <html> element for CSS.
+	// NewNodeTree creates a tree where the root is the node passed to it.
+	// If it's the whole document, the first child of the document is usually <html>.
+	for _, child := range curr.Children {
+		if child.Data() == "html" {
+			return child
+		}
+	}
+	return curr
+}
+
 func (n *Node) ParentNode() *Node {
 	return n.parent
 }

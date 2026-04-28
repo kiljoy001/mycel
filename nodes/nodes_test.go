@@ -3,10 +3,11 @@ package nodes
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/psilva261/mycel/style"
-	"golang.org/x/net/html"
 	"strings"
 	"testing"
+
+	"github.com/psilva261/mycel/style"
+	"golang.org/x/net/html"
 )
 
 func TestFilterText(t *testing.T) {
@@ -259,5 +260,77 @@ func TestCBItems(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestContains(t *testing.T) {
+	buf := strings.NewReader(`
+	<html>
+		<body>
+			<div>
+				<p><span>text</span></p>
+			</div>
+		</body>
+	</html>`)
+	doc, _ := html.Parse(buf)
+	nt := NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
+	body := nt.Find("body")
+	div := nt.Find("div")
+	span := nt.Find("span")
+	text := span.Children[0]
+
+	if !body.Contains(div) {
+		t.Error("body should contain div")
+	}
+	if !body.Contains(text) {
+		t.Error("body should contain text")
+	}
+	if !div.Contains(span) {
+		t.Error("div should contain span")
+	}
+	if !span.Contains(span) {
+		t.Error("span should contain itself")
+	}
+	if div.Contains(body) {
+		t.Error("div should not contain body")
+	}
+}
+
+func TestCompareDocumentPosition(t *testing.T) {
+	buf := strings.NewReader(`
+	<html>
+		<body>
+			<div id="d1"><p id="p1"></p></div>
+			<div id="d2"></div>
+		</body>
+	</html>`)
+	doc, _ := html.Parse(buf)
+	nt := NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
+	d1 := nt.Find("div") // first div
+	p1 := nt.Find("p")
+	d2 := nt.FindAll("div")[1]
+
+	// d1 vs p1: d1 contains p1, p1 is following d1
+	if res := d1.CompareDocumentPosition(p1); res != (DOCUMENT_POSITION_CONTAINED_BY | DOCUMENT_POSITION_FOLLOWING) {
+		t.Errorf("d1 vs p1: expected %d, got %d", DOCUMENT_POSITION_CONTAINED_BY|DOCUMENT_POSITION_FOLLOWING, res)
+	}
+
+	// p1 vs d1: p1 is contained by d1, d1 is preceding p1
+	if res := p1.CompareDocumentPosition(d1); res != (DOCUMENT_POSITION_CONTAINS | DOCUMENT_POSITION_PRECEDING) {
+		t.Errorf("p1 vs d1: expected %d, got %d", DOCUMENT_POSITION_CONTAINS|DOCUMENT_POSITION_PRECEDING, res)
+	}
+
+	// d1 vs d2: d1 is preceding d2
+	if res := d1.CompareDocumentPosition(d2); res != DOCUMENT_POSITION_FOLLOWING {
+		t.Errorf("d1 vs d2: expected %d, got %d", DOCUMENT_POSITION_FOLLOWING, res)
+	}
+
+	// d2 vs d1: d2 is following d1
+	if res := d2.CompareDocumentPosition(d1); res != DOCUMENT_POSITION_PRECEDING {
+		t.Errorf("d2 vs d1: expected %d, got %d", DOCUMENT_POSITION_PRECEDING, res)
+	}
+
+	if res := d1.CompareDocumentPosition(d1); res != 0 {
+		t.Errorf("d1 vs d1: expected 0, got %d", res)
 	}
 }

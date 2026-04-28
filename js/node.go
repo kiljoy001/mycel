@@ -1068,10 +1068,26 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 	})
 
 	nodeProto.Set("contains", func(call goja.FunctionCall) goja.Value {
+		thisObj := call.This.ToObject(vm)
 		n := js.unwrapNode(call.This)
-		other := js.unwrapNode(call.Argument(0))
+		isThisAttr := thisObj.Get("__isAttr") != nil && thisObj.Get("__isAttr").ToBoolean()
+		if isThisAttr {
+			ownerVal := thisObj.Get("ownerElement")
+			n = js.unwrapNode(ownerVal)
+		}
 		if n == nil {
+			panic(vm.NewTypeError("Failed to execute 'contains' on 'Node': Value of 'this' is not a Node"))
+		}
+		if len(call.Arguments) == 0 {
+			panic(vm.NewTypeError("Failed to execute 'contains' on 'Node': 1 argument required"))
+		}
+		arg := call.Argument(0)
+		if goja.IsNull(arg) || goja.IsUndefined(arg) {
 			return vm.ToValue(false)
+		}
+		other := js.unwrapNode(arg)
+		if other == nil {
+			panic(vm.NewTypeError("Failed to execute 'contains' on 'Node': parameter 1 is not of type 'Node'"))
 		}
 		return vm.ToValue(n.Contains(other))
 	})
@@ -1089,6 +1105,9 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 	})
 
 	nodeProto.Set("compareDocumentPosition", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			panic(vm.NewTypeError("Failed to execute 'compareDocumentPosition' on 'Node': 1 argument required"))
+		}
 		thisObj := call.This.ToObject(vm)
 		n := js.unwrapNode(call.This)
 		otherVal := call.Argument(0)
@@ -1100,18 +1119,23 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			otherObj = otherVal.ToObject(vm)
 		}
 		isOtherAttr := otherObj != nil && otherObj.Get("__isAttr") != nil && otherObj.Get("__isAttr").ToBoolean()
+		if goja.IsNull(otherVal) || goja.IsUndefined(otherVal) {
+			panic(vm.NewTypeError("Failed to execute 'compareDocumentPosition' on 'Node': parameter 1 is not of type 'Node'"))
+		}
+		if other == nil && !isOtherAttr {
+			panic(vm.NewTypeError("Failed to execute 'compareDocumentPosition' on 'Node': parameter 1 is not of type 'Node'"))
+		}
 
 		if isThisAttr {
 			ownerVal := thisObj.Get("ownerElement")
 			n = js.unwrapNode(ownerVal)
 		}
+		if n == nil {
+			panic(vm.NewTypeError("Failed to execute 'compareDocumentPosition' on 'Node': Value of 'this' is not a Node"))
+		}
 		if isOtherAttr {
 			ownerVal := otherObj.Get("ownerElement")
 			other = js.unwrapNode(ownerVal)
-		}
-
-		if n == nil {
-			return vm.ToValue(nodes.DOCUMENT_POSITION_DISCONNECTED)
 		}
 
 		if isThisAttr {

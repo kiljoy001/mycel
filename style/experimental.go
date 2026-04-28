@@ -28,40 +28,37 @@ var TextNode = Map{
 }
 
 func (cs Map) BoxBackground() (i *draw.Image, err error) {
-	var bgImg *draw.Image
-
-	if bgImg = cs.backgroundImage(); bgImg != nil {
+	if bgImg := cs.backgroundImage(); bgImg != nil {
 		return bgImg, nil
 	}
 
-	if bgImg = cs.BackgroundGradient(); bgImg != nil {
+	if bgImg := cs.BackgroundGradient(); bgImg != nil {
 		return bgImg, nil
 	}
 
-	if bgImg == nil {
-		bgColor, ok := cs.backgroundColor()
-		if !ok {
-			return
-		}
-		i, ok = colorCache[bgColor]
-		if !ok {
-			var err error
-			i, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, bgColor)
-			if err != nil {
-				return nil, fmt.Errorf("alloc img: %w", err)
-			}
-			colorCache[bgColor] = i
-		}
-	} else {
-		i = bgImg
+	bgColor, ok := cs.BackgroundColor()
+	if !ok {
+		return nil, nil
 	}
-	return
+
+	i, ok = colorCache[bgColor]
+	if !ok {
+		if dui == nil {
+			return nil, nil
+		}
+		i, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, bgColor)
+		if err != nil {
+			return nil, fmt.Errorf("alloc img: %w", err)
+		}
+		colorCache[bgColor] = i
+	}
+	return i, nil
 }
 
-func (cs Map) backgroundColor() (c draw.Color, ok bool) {
+func (cs Map) BackgroundColor() (c draw.Color, ok bool) {
 	d, ok := cs.Declarations["background-color"]
 	if ok {
-		c, ok = colorHex(d.Val)
+		c, ok = ColorHex(&cs, d.Val)
 		if !ok {
 			return
 		}
@@ -69,22 +66,28 @@ func (cs Map) backgroundColor() (c draw.Color, ok bool) {
 	}
 	d, ok = cs.Declarations["background"]
 	if ok {
-		c, ok = colorHex(d.Val)
-		if !ok {
-			return
+		for _, part := range strings.Split(d.Val, " ") {
+			part = strings.TrimSpace(part)
+			if part == "" {
+				continue
+			}
+			c, ok = ColorHex(&cs, part)
+			if ok {
+				return c, true
+			}
 		}
-		return c, true
 	}
 	return
 }
 
-// BackgroundGradient is a stub implemention right now (TODO)
+// BackgroundGradient is a stub implemention right now (TODO: real gradient images)
 func (cs Map) BackgroundGradient() (img *draw.Image) {
 	var err error
 	c, ok := cs.backgroundGradient()
 	if !ok {
 		return
 	}
+	// Small solid image for now representing the gradient
 	img, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, c)
 	if err != nil {
 		log.Errorf("alloc img: %v", err)
@@ -96,45 +99,81 @@ func (cs Map) BackgroundGradient() (img *draw.Image) {
 func (cs Map) backgroundGradient() (c draw.Color, ok bool) {
 	d, ok := cs.Declarations["background"]
 	if !ok {
+		d, ok = cs.Declarations["background-image"]
+	}
+	if !ok {
 		return
 	}
 	v := strings.TrimSpace(d.Val)
-	if strings.HasPrefix(v, "linear-gradient(") {
-		v = strings.TrimPrefix(v, "linear-gradient(")
+	v = cs.ResolveVars(v)
+
+	if strings.Contains(v, "linear-gradient(") {
+		from := strings.Index(v, "linear-gradient(")
+		v = v[from+len("linear-gradient("):]
+		// Find matching closing paren
+		depth := 1
+		end := -1
+		for i := 0; i < len(v); i++ {
+			if v[i] == '(' {
+				depth++
+			} else if v[i] == ')' {
+				depth--
+				if depth == 0 {
+					end = i
+					break
+				}
+			}
+		}
+		if end == -1 {
+			return c, false
+		}
+		v = v[:end]
 	} else {
 		return c, false
 	}
-	v = strings.TrimSuffix(v, ")")
 
-	colors := make([]draw.Color, 0, 2)
-
-	for i := 0; i < len(v); {
-		m := strings.Index(v[i:], ",")
-		op := strings.Index(v[i:], "(")
-		cl := strings.Index(v[i:], ")")
-		if m < 0 {
-			break
-		}
-		var arg string
-		if cl > 0 && op < m && m < cl {
-			arg = v[i : i+cl+1]
-			i += cl + 1
-		} else {
-			arg = v[i : i+m]
-			i += m + 1
-		}
-
-		arg = strings.ReplaceAll(arg, " ", "")
-		c, ok := colorHex(arg)
-		if ok {
-			colors = append(colors, c)
+	var args []string
+	var start int
+	depth := 0
+	for i := 0; i < len(v); i++ {
+		switch v[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				args = append(args, v[start:i])
+				start = i + 1
+			}
 		}
 	}
+	args = append(args, v[start:])
+
+	colors := make([]draw.Color, 0)
+	for _, arg := range args {
+		arg = strings.TrimSpace(arg)
+		if strings.HasPrefix(arg, "to ") || strings.Contains(arg, "deg") {
+			continue
+		}
+		// Extract color from "color [stop]"
+		parts := strings.Split(arg, " ")
+		cStr := parts[0]
+		if strings.HasPrefix(cStr, "rgb") || strings.HasPrefix(cStr, "hsl") {
+			if end := strings.Index(arg, ")"); end >= 0 {
+				cStr = arg[:end+1]
+			}
+		}
+
+		if col, ok := ColorHex(&cs, cStr); ok {
+			colors = append(colors, col)
+		}
+	}
+
 	if len(colors) >= 2 {
-		from := colors[0]
-		to := colors[1]
-		c := linearGradient(from, to, 0.5, 0, 1)
-		return c, true
+		return linearGradient(colors[0], colors[1], 0.5, 0, 1), true
+	} else if len(colors) == 1 {
+		return colors[0], true
 	}
 	return
 }

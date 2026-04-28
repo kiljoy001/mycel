@@ -47,6 +47,7 @@ func MatchQuery(mediaQuery string, values map[string]string) (yes bool, err erro
 		}
 
 		every := true
+	exprLoop:
 		for _, expr := range q.exprs {
 			var valueFloat float64
 			var expValueFloat float64
@@ -61,30 +62,30 @@ func MatchQuery(mediaQuery string, values map[string]string) (yes bool, err erro
 			}
 			switch feature {
 			case "orientation", "scan", "prefers-color-scheme":
-				if strings.ToLower(value) != strings.ToLower(expValue) {
+				if !strings.EqualFold(value, expValue) {
 					every = false
-					break
+					break exprLoop
 				}
 			case "width", "height", "device-width", "device-height":
 				if expValueFloat, err = toPx(expValue); err != nil {
-					break
+					break exprLoop
 				}
 				if valueFloat, err = toPx(value); err != nil {
-					break
+					break exprLoop
 				}
 			case "resolution":
 				if expValueFloat, err = toDpi(expValue); err != nil {
-					break
+					break exprLoop
 				}
 				if valueFloat, err = toDpi(value); err != nil {
-					break
+					break exprLoop
 				}
-			case "aspect-ratio", "device-aspect-ratio", /* Deprecated */ "device-pixel-ratio":
+			case "aspect-ratio", "device-aspect-ratio" /* Deprecated */, "device-pixel-ratio":
 				if expValueFloat, err = toDecimal(expValue); err != nil {
-					break
+					break exprLoop
 				}
 				if valueFloat, err = toDecimal(value); err != nil {
-					break
+					break exprLoop
 				}
 			case "grid", "color", "color-index", "monochrome":
 				var i int64
@@ -148,8 +149,8 @@ func parseQuery(mediaQuery string) (tokens []MediaQuery, err error) {
 			continue
 		}
 
-		exprsList := reExpressions.FindStringSubmatch(exprs)
-		if exprsList == nil {
+		exprsList := reExpressions.FindAllString(exprs, -1)
+		if len(exprsList) == 0 {
 			return tokens, fmt.Errorf("Invalid CSS media query: %v", q)
 		}
 		for _, expr := range exprsList {
@@ -181,11 +182,11 @@ func toDecimal(ratio string) (decimal float64, err error) {
 		if numbers == nil {
 			return 0, fmt.Errorf("cannot parse %v", ratio)
 		}
-		p, err := strconv.ParseFloat(numbers[0], 64)
+		p, err := strconv.ParseFloat(numbers[1], 64)
 		if err != nil {
 			return 0, fmt.Errorf("cannot parse %v", p)
 		}
-		q, err := strconv.ParseFloat(numbers[1], 64)
+		q, err := strconv.ParseFloat(numbers[2], 64)
 		if err != nil {
 			return 0, fmt.Errorf("cannot parse %v", q)
 		}
@@ -221,19 +222,19 @@ func toPx(length string) (value float64, err error) {
 
 	switch units {
 	case "em":
-		value *= 16
+		value *= FontBaseSize
 	case "rem":
-		value *= 16
+		value *= FontBaseSize
 	case "cm":
 		value *= 96 / 2.54
 	case "mm":
-		value *= 96 / 2.54 / 10
+		value *= 96 / 25.4
 	case "in":
 		value *= 96
 	case "pt":
-		value *= 72
+		value *= 96.0 / 72.0
 	case "pc":
-		value *= 72 / 12
+		value *= 16
 	}
 	return
 }

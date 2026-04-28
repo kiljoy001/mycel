@@ -26,7 +26,7 @@ import (
 
 	"9fans.net/go/draw"
 	"github.com/mjl-/duit"
-	"github.com/psilva261/mycel/logger"
+	log "github.com/psilva261/mycel/logger"
 )
 
 // Grid lays out other duit.UIs in a table-like grid.
@@ -34,10 +34,12 @@ type Grid struct {
 	Kids       []*duit.Kid // Holds UIs in the grid, per row.
 	Columns    int         // Number of columns.
 	Rows       int         // Number of rows.
-	RowSpans   []int
-	ColSpans   []int
+	ColSpan    []int
+	RowSpan    []int
 	Valign     []duit.Valign // Vertical alignment per column.
 	Halign     []duit.Halign // Horizontal alignment per column.
+	Valigns    []duit.Valign // Vertical alignment per cell (overrides column alignment if set).
+	Haligns    []duit.Halign // Horizontal alignment per cell (overrides column alignment if set).
 	Padding    []duit.Space  // Padding in lowDPI pixels per column.
 	Width      int           // -1 means full width, 0 means automatic width, >0 means exactly that many lowDPI pixels.
 	Background *draw.Image   `json:"-"` // Background color.
@@ -75,10 +77,10 @@ func (ui *Grid) initPos() {
 			inc()
 			goto ij_iter
 		}
-		for jj := j; jj < j+ui.RowSpans[l]; jj++ {
+		for jj := j; jj < j+ui.ColSpan[l]; jj++ {
 			ui.pos[i][jj] = l
 		}
-		for ii := i; ii < i+ui.ColSpans[l]; ii++ {
+		for ii := i; ii < i+ui.RowSpan[l]; ii++ {
 			ui.pos[ii][j] = l
 		}
 		inc()
@@ -101,7 +103,7 @@ func (ui *Grid) maxWidths(dui *duit.DUI, sizeAvail image.Point) (maxW []int, wid
 			k.UI.Layout(dui, k, image.Pt(sizeAvail.X-space.Dx(), sizeAvail.Y-space.Dy()), true)
 			newDx = maximum(
 				newDx,
-				(k.R.Dx()+space.Dx())/ui.ColSpans[l],
+				(k.R.Dx()+space.Dx())/ui.ColSpan[l],
 			)
 		}
 		maxW[j] = newDx
@@ -209,6 +211,12 @@ func (ui *Grid) Layout(dui *duit.DUI, self *duit.Kid, sizeAvail image.Point, for
 		}
 		if ui.Halign != nil {
 			halign = ui.Halign[col]
+		}
+		if ui.Valigns != nil && i < len(ui.Valigns) {
+			valign = ui.Valigns[i]
+		}
+		if ui.Haligns != nil && i < len(ui.Haligns) {
+			halign = ui.Haligns[i]
 		}
 		cellSize := image.Pt(ui.widths[col], ui.heights[row]).Sub(space.Size())
 		spaceX := 0

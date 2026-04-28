@@ -2,6 +2,7 @@ package browser
 
 import (
 	"image"
+	"sort"
 
 	"9fans.net/go/draw"
 	"github.com/kjk/flex"
@@ -103,9 +104,36 @@ func (fb *FlexBox) flexToUI(fn *flex.Node) duit.UI {
 
 	if len(fn.Children) > 0 {
 		// It's a container. Use duit.Place.
-		kids := make([]duit.UI, len(fn.Children))
+		type kidWithFn struct {
+			ui duit.UI
+			fn *flex.Node
+		}
+		kidsWithFns := make([]kidWithFn, len(fn.Children))
 		for i, childFn := range fn.Children {
-			kids[i] = fb.flexToUI(childFn)
+			kidsWithFns[i] = kidWithFn{
+				ui: fb.flexToUI(childFn),
+				fn: childFn,
+			}
+		}
+
+		// Sort by z-index
+		sort.SliceStable(kidsWithFns, func(i, j int) bool {
+			zi := 0
+			zj := 0
+			if ni, ok := kidsWithFns[i].fn.Context.(*nodes.Node); ok {
+				zi, _ = ni.Style().ZIndex()
+			}
+			if nj, ok := kidsWithFns[j].fn.Context.(*nodes.Node); ok {
+				zj, _ = nj.Style().ZIndex()
+			}
+			return zi < zj
+		})
+
+		kids := make([]duit.UI, len(kidsWithFns))
+		sortedFns := make([]*flex.Node, len(kidsWithFns))
+		for i, kwf := range kidsWithFns {
+			kids[i] = kwf.ui
+			sortedFns[i] = kwf.fn
 		}
 
 		pl := &duit.Place{
@@ -121,7 +149,7 @@ func (fb *FlexBox) flexToUI(fn *flex.Node) duit.UI {
 		// It maps the flex calculated positions to the duit kids.
 		pl.Place = func(self *duit.Kid, sizeAvail image.Point) {
 			for i, kid := range pl.Kids {
-				childFn := fn.Children[i]
+				childFn := sortedFns[i]
 
 				x := int(childFn.LayoutGetLeft())
 				y := int(childFn.LayoutGetTop())
