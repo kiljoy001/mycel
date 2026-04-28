@@ -1402,6 +1402,39 @@ func (js *JS) initRangePrototype(createProto func(string, *goja.Object) *goja.Ob
 		return goja.Undefined()
 	})
 
+	rangeProto.Set("extractContents", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		startC := js.unwrapNode(this.Get("__startContainer"))
+		endC := js.unwrapNode(this.Get("__endContainer"))
+		startOff := int(this.Get("__startOffset").ToInteger())
+		endOff := int(this.Get("__endOffset").ToInteger())
+
+		docFrag := vm.NewObject()
+		docFrag.SetPrototype(vm.Get("DocumentFragment").ToObject(vm))
+
+		if startC == nil || endC == nil || startC != endC {
+			return vm.ToValue(docFrag)
+		}
+
+		extracted := make([]*nodes.Node, 0)
+		for i := startOff; i < endOff && i < len(startC.Children); i++ {
+			extracted = append(extracted, startC.Children[i])
+		}
+
+		fragNode := &nodes.Node{
+			DomSubtree: &html.Node{Type: html.NodeType(11), Data: "#document-fragment"},
+			Wrappable: true,
+		}
+
+		for _, n := range extracted {
+			startC.RemoveChild(n)
+			fragNode.AppendChild(n)
+		}
+		this.Set("__endOffset", startOff)
+
+		return js.wrapNode(fragNode)
+	})
+
 	rangeProto.Set("insertNode", func(call goja.FunctionCall) goja.Value {
 		this := call.This.ToObject(vm)
 		newNode := js.unwrapNode(call.Argument(0))
