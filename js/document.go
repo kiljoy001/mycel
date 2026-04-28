@@ -411,8 +411,18 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 	})
 
 	docProto.Set("createElementNS", func(call goja.FunctionCall) goja.Value {
-		ns := call.Argument(0).String()
-		tag := call.Argument(1).String()
+		nsArg := call.Argument(0)
+		tagArg := call.Argument(1)
+		if nsArg.Export() == nil || tagArg.Export() == nil {
+			js.throwDOMException("NamespaceError", "Invalid namespace")
+			return goja.Undefined()
+		}
+		ns := nsArg.String()
+		tag := tagArg.String()
+		if tag == "" {
+			js.throwDOMException("InvalidCharacterError", "Invalid qualified name")
+			return goja.Undefined()
+		}
 		n := &nodes.Node{
 			DomSubtree: &html.Node{
 				Type:      html.ElementNode,
