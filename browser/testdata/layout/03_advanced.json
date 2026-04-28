@@ -1,0 +1,46 @@
+[
+  {
+    "name": "whitespace_nowrap",
+    "html": "<div id='container'><span id='child'>This is a very long text that should not wrap when nowrap is applied.</span></div>",
+    "css": "#container { width: 50px; align-items: flex-start; } #child { white-space: nowrap; }",
+    "expected": {
+      "child": {
+        "width": 690,
+        "height": 20
+      }
+    }
+  },
+  {
+    "name": "whitespace_pre",
+    "html": "<div id='container'><span id='child'>Line 1\nLine 2</span></div>",
+    "css": "#container { align-items: flex-start; } #child { white-space: pre; }",
+    "expected": {
+      "child": {
+        "width": 60,
+        "height": 40
+      }
+    }
+  },
+  {
+    "name": "visibility_hidden",
+    "html": "<div id='container'><div id='visible'>Visible</div><div id='hidden'>Hidden</div></div>",
+    "css": "#container { align-items: flex-start; } #hidden { visibility: hidden; }",
+    "expected": {
+      "hidden": {
+        "width": 60,
+        "height": 20
+      }
+    }
+  },
+  {
+    "name": "z_index",
+    "html": "<div id='container'><div id='low' style='z-index: 1;'>Low</div><div id='high' style='z-index: 10;'>High</div></div>",
+    "css": "#container { align-items: flex-start; }",
+    "expected": {
+      "high": {
+        "width": 40,
+        "height": 20
+      }
+    }
+  }
+]

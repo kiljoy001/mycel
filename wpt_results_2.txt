@@ -1,7 +1,0 @@
-=== RUN   TestWPTElementLastElementChild
-2026/02/01 10:09:20 Start Goja JS Engine
-    wpt_runner_test.go:97: PASS: test
-    wpt_runner_test.go:152: Total tests reported: 1
---- PASS: TestWPTElementLastElementChild (0.00s)
-PASS
-ok  	github.com/psilva261/mycel/js	2.016s

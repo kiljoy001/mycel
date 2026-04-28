@@ -1,0 +1,46 @@
+[
+                    {
+                                        "Description": "Physical Units: inches",
+                                        "Html": "<div id='box' style='width: 1in; height: 1in; background: red;'></div>",
+                                        "Css": "",
+                                        "Expected": {
+                                                            "box": {
+                                                                                "Width": 96,
+                                                                                "Height": 96
+                                                            }
+                                        }
+                    },
+                    {
+                                        "Description": "Physical Units: cm",
+                                        "Html": "<div id='box' style='width: 2.54cm; height: 2.54cm; background: blue;'></div>",
+                                        "Css": "",
+                                        "Expected": {
+                                                            "box": {
+                                                                                "Width": 96,
+                                                                                "Height": 96
+                                                            }
+                                        }
+                    },
+                    {
+                                        "Description": "Physical Units: pt",
+                                        "Html": "<div id='box' style='width: 72pt; height: 72pt; background: green;'></div>",
+                                        "Css": "",
+                                        "Expected": {
+                                                            "box": {
+                                                                                "Width": 96,
+                                                                                "Height": 96
+                                                            }
+                                        }
+                    },
+                    {
+                                        "Description": "Physical Units: pc",
+                                        "Html": "<div id='box' style='width: 6pc; height: 6pc; background: yellow;'></div>",
+                                        "Css": "",
+                                        "Expected": {
+                                                            "box": {
+                                                                                "Width": 96,
+                                                                                "Height": 96
+                                                            }
+                                        }
+                    }
+]

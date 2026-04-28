@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+: "${GOCACHE:=/tmp/gocache}"
+mkdir -p "${GOCACHE}"
+
+echo "[ci-smoke] js runtime and DOM/CSS integration tests"
+go test ./js -run 'Test(DynamicExternalScriptExecutesOnAppendChild|DynamicScriptFromDetachedSubtreeExecutesWhenConnectedOnce|DynamicDeferredScriptRunsOnCompleteLoading|DynamicScriptExecutesAfterSrcSetPostInsertion|DynamicExternalScriptDispatchesLoadEvent|DynamicExternalScriptDispatchesErrorEventOnFetchFailure|InsertAdjacentHTMLDoesNotExecuteInlineScripts|InnerHTMLDoesNotExecuteInlineScripts|ScriptsOrderingPrefersSyncThenDeferThenAsync|QueueMicrotaskRunsAtCheckpoint|MicrotaskRunsBeforeTimeoutTask|DynamicStyleElementTriggersStyleReflow|DynamicLinkStylesheetTriggersStyleReflow|StyleSheetInsertRuleUpdatesComputedStyle|ClassMutationRecalculatesStyles|IDMutationRecalculatesStyles|InlineStyleAttributeMutationRecalculatesStyles|StylePropertySetterKeepsStyleAttributeContent|DOMParserInvalidMIMEType|DOMParserXMLMimeKeepsContentTypeAndAllowsQueries|DOMParserXMLDocumentElementIsXMLRoot|DOMParserXMLSyntaxErrorReturnsParserErrorDoc|XMLSerializerRoundTripAfterDOMParserMutation|DOMParserStyleSheetIntegration|DOMParserHTMLSetsDocumentMetadata|RangeCreateContextualFragmentUsesStartContainerContext)$' -count=1
+
+echo "[ci-smoke] style percentage/calc regression tests"
+go test ./style -run 'Test(PercentWidthResolvesAgainstParent|CalcPercentWidthDoesNotRecurse)$' -count=1
+
+echo "[ci-smoke] browser stylesheet source selection"
+go test ./browser -run 'Test(CssSrcsIncludesCaseInsensitiveStylesheetLinks|CssSrcsSkipsAlternateOrNonCSSLinkTypes)$' -count=1
+
+echo "[ci-smoke] done"
