@@ -1268,25 +1268,30 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 	charDataProto := createProto("CharacterData", js.protos["Node"])
 	js.addChildNodeMethods(charDataProto)
 	_ = createProto("Text", charDataProto)
-	_ = createProto("Comment", charDataProto)
+	commentProto := createProto("Comment", charDataProto)
+
 	vm.Set("_create_Comment", func(call goja.FunctionCall) goja.Value {
 		n := &nodes.Node{
 			DomSubtree: &html.Node{Type: html.CommentNode},
 			Wrappable:  true,
+			Owner:      js.Root,
 		}
 		res := js.wrapNode(n).ToObject(vm)
-		res.SetPrototype(js.protos["Comment"])
+		res.SetPrototype(commentProto)
 		return res
 	})
 	vm.Set("_create_Text", func(call goja.FunctionCall) goja.Value {
 		n := &nodes.Node{
 			DomSubtree: &html.Node{Type: html.TextNode},
 			Wrappable:  true,
+			Owner:      js.Root,
 		}
 		res := js.wrapNode(n).ToObject(vm)
 		res.SetPrototype(js.protos["Text"])
 		return res
 	})
+	vm.Set("_CommentPrototype", commentProto)
+	vm.Set("_TextPrototype", js.protos["Text"])
 
 	charDataProto.DefineAccessorProperty("data",
 		js.Runtime.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -1458,11 +1463,13 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 			c.data = (data === undefined) ? "" : String(data);
 			return c;
 		};
+		Comment.prototype = _CommentPrototype;
 		Text = function(data) {
 			const t = _create_Text();
 			t.data = (data === undefined) ? "" : String(data);
 			return t;
 		};
+		Text.prototype = _TextPrototype;
 	`)
 }
 
