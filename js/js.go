@@ -30,7 +30,78 @@ type JS struct {
 	timerID  int
 	mu       sync.Mutex
 
-	Fetcher mycel.Fetcher
+	stopped         bool
+	Fetcher         mycel.Fetcher
+	selection       *goja.Object
+	activeRanges    []*goja.Object
+	OnSubmit        func(form, submitter *nodes.Node)
+	Width           int
+	Height          int
+	ReadyState      string // "loading", "interactive", "complete"
+	Referrer        string
+	activeElement   *goja.Object
+	activeObservers []*goja.Object
+	localStorage    map[string]string
+	sessionStorage  map[string]string
+	executedScripts map[*nodes.Node]bool
+	deferredScripts []func()
+	eventLoopActive bool
+	microtasks      []func()
+	scriptSuppress  int
+	initialNodes    map[*nodes.Node]bool
+	shadowRoots     []*nodes.Node
+	linkEventState  map[*nodes.Node]string
+
+	// Tracks nullable IDL attributes that have been explicitly set to null
+	// Key: *nodes.Node pointer cast to uintptr, Value: map[attrName]isNull
+	nullableNullAttrs map[uintptr]map[string]bool
+
+	// Proxy wrapper for DOMTokenList to support indexed access
+	domTokenListProxyWrapper func(*goja.Object) goja.Value
+
+	OpenedWindows []*goja.Object
+
+	// Worker factory for creating workers
+	WorkerFactory interface {
+		Create(scriptPath string) int
+		Destroy(id int)
+		PostMessageToWorker(id int, data string) error
+		WorkerPostMessage(fromID, toID int, data string) error
+	}
+}
+
+func (js *JS) CompleteLoading() {
+	js.mu.Lock()
+	if js.ReadyState != "loading" {
+		js.mu.Unlock()
+		return
+	}
+	js.ReadyState = "interactive"
+	deferred := append([]func(){}, js.deferredScripts...)
+	js.deferredScripts = js.deferredScripts[:0]
+	js.mu.Unlock()
+
+	for _, run := range deferred {
+		js.enqueueOrRun(run, true)
+	}
+
+	// Trigger DOMContentLoaded
+	js.QueueJob(func() {
+		js.TriggerEvent(js.Document, "DOMContentLoaded")
+		js.TriggerEvent(js.Runtime.GlobalObject(), "DOMContentLoaded")
+	})
+
+	// Soon after, complete
+	go func() {
+		time.Sleep(100 * time.Millisecond) // Give it some time
+		js.mu.Lock()
+		js.ReadyState = "complete"
+		js.mu.Unlock()
+		js.QueueJob(func() {
+			js.TriggerEvent(js.Document, "load")
+			js.TriggerEvent(js.Runtime.GlobalObject(), "load")
+		})
+	}()
 }
 
 func (js *JS) call(fn, cmd string, args ...string) (resp string, err error) {
@@ -44,18 +115,39 @@ func (js *JS) call(fn, cmd string, args ...string) (resp string, err error) {
 // Start with pre-defined scripts
 func Start(f mycel.Fetcher, nt *nodes.Node, scripts ...string) (js *JS, resHtm string, changed bool, err error) {
 	js = &JS{
-		Runtime:   goja.New(),
-		Root:      nt,
-		nodeCache: make(map[*nodes.Node]*goja.Object),
-		listeners: make(map[*goja.Object]map[string][]EventListener),
-		protos:    make(map[string]*goja.Object),
-		jobQueue:  make(chan func(), 1024),
-		timers:    make(map[int]*time.Timer),
-		Fetcher:   f,
+		Runtime:           goja.New(),
+		Root:              nt,
+		nodeCache:         make(map[*nodes.Node]*goja.Object),
+		listeners:         make(map[*goja.Object]map[string][]EventListener),
+		protos:            make(map[string]*goja.Object),
+		jobQueue:          make(chan func(), 1024),
+		timers:            make(map[int]*time.Timer),
+		Fetcher:           f,
+		ReadyState:        "loading",
+		localStorage:      make(map[string]string),
+		sessionStorage:    make(map[string]string),
+		executedScripts:   make(map[*nodes.Node]bool),
+		deferredScripts:   make([]func(), 0, 8),
+		microtasks:        make([]func(), 0, 8),
+		scriptSuppress:    0,
+		initialNodes:      make(map[*nodes.Node]bool),
+		shadowRoots:       make([]*nodes.Node, 0, 8),
+		linkEventState:    make(map[*nodes.Node]string),
+		nullableNullAttrs: make(map[uintptr]map[string]bool),
 	}
 
 	js.initPrototypes()
 	js.setupBridge()
+
+	if nt != nil {
+		js.markInitialNodeTree(nt)
+		if doc := nt.OwnerDocument(); doc != nil {
+			doc.Listener = js
+		} else if nt.Type() == 9 { // html.DocumentNode = 9
+			nt.Listener = js
+		}
+		js.refreshDocumentStyles()
+	}
 
 	log.Infof("Start Goja JS Engine")
 	instances.Store(js, true)
@@ -73,6 +165,7 @@ func Start(f mycel.Fetcher, nt *nodes.Node, scripts ...string) (js *JS, resHtm s
 		} else {
 			changed = true
 		}
+		js.flushMicrotasks()
 	}
 
 	if nt != nil {
@@ -80,6 +173,44 @@ func Start(f mycel.Fetcher, nt *nodes.Node, scripts ...string) (js *JS, resHtm s
 	}
 
 	return
+}
+
+func (js *JS) markInitialNodeTree(n *nodes.Node) {
+	if n == nil {
+		return
+	}
+	js.initialNodes[n] = true
+	for _, c := range n.Children {
+		js.markInitialNodeTree(c)
+	}
+}
+
+func (js *JS) isInitialNode(n *nodes.Node) bool {
+	if n == nil {
+		return false
+	}
+	return js.initialNodes[n]
+}
+
+func (js *JS) registerShadowRoot(sr *nodes.Node) {
+	if sr == nil {
+		return
+	}
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	js.shadowRoots = append(js.shadowRoots, sr)
+}
+
+func (js *JS) shadowRootsSnapshot() []*nodes.Node {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	res := make([]*nodes.Node, 0, len(js.shadowRoots))
+	for _, sr := range js.shadowRoots {
+		if sr != nil {
+			res = append(res, sr)
+		}
+	}
+	return res
 }
 
 func StopAll() {
@@ -94,27 +225,107 @@ func StopAll() {
 func (js *JS) Stop() {
 	log.Infof("Stop Goja Engine")
 	js.mu.Lock()
-	defer js.mu.Unlock()
+	if js.stopped {
+		js.mu.Unlock()
+		return
+	}
+	js.stopped = true
 	for _, t := range js.timers {
 		t.Stop()
 	}
+	js.eventLoopActive = false
+	close(js.jobQueue)
+	js.mu.Unlock()
 	instances.Delete(js)
 }
 
-func (js *JS) RunEventLoop() {
+func (js *JS) QueueJob(f func()) {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	if js.stopped {
+		return
+	}
+	js.jobQueue <- f
+}
+
+func (js *JS) enqueueOrRun(job func(), preferAsync bool) {
+	js.mu.Lock()
+	active := js.eventLoopActive
+	js.mu.Unlock()
+	if preferAsync && active {
+		js.QueueJob(job)
+		return
+	}
+	job()
+	js.flushMicrotasks()
+}
+
+func (js *JS) QueueMicrotask(f func()) {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	if js.stopped {
+		return
+	}
+	js.microtasks = append(js.microtasks, f)
+}
+
+func (js *JS) flushMicrotasks() {
 	for {
-		select {
-		case job := <-js.jobQueue:
-			job()
-		default:
-			js.mu.Lock()
-			hasTimers := len(js.timers) > 0
+		js.mu.Lock()
+		if js.stopped || len(js.microtasks) == 0 {
 			js.mu.Unlock()
-			if !hasTimers {
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
+			return
 		}
+		tasks := append([]func(){}, js.microtasks...)
+		js.microtasks = js.microtasks[:0]
+		js.mu.Unlock()
+
+		for _, task := range tasks {
+			task()
+		}
+	}
+}
+
+func (js *JS) DrainMicrotasks() {
+	js.flushMicrotasks()
+}
+
+func (js *JS) withScriptExecutionSuppressed(fn func()) {
+	js.mu.Lock()
+	js.scriptSuppress++
+	js.mu.Unlock()
+	defer func() {
+		js.mu.Lock()
+		if js.scriptSuppress > 0 {
+			js.scriptSuppress--
+		}
+		js.mu.Unlock()
+	}()
+	fn()
+}
+
+func (js *JS) isScriptExecutionSuppressed() bool {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	return js.scriptSuppress > 0
+}
+
+func (js *JS) RunEventLoop() {
+	js.mu.Lock()
+	js.eventLoopActive = true
+	js.mu.Unlock()
+	defer func() {
+		js.mu.Lock()
+		js.eventLoopActive = false
+		js.mu.Unlock()
+	}()
+
+	for job := range js.jobQueue {
+		if js.stopped {
+			return
+		}
+		job()
+		js.flushMicrotasks()
 	}
 }
 
@@ -132,4 +343,154 @@ func (js *JS) TriggerClick(selector string) (newHTML string, ok bool, err error)
 	newHTML, err = js.Root.Serialized()
 	ok = err == nil
 	return
+}
+func (js *JS) OnMutation(parent, child *nodes.Node, offset int, removal bool) {
+	js.mu.Lock()
+	ranges := make([]*goja.Object, len(js.activeRanges))
+	copy(ranges, js.activeRanges)
+	observers := make([]*goja.Object, len(js.activeObservers))
+	copy(observers, js.activeObservers)
+	js.mu.Unlock()
+
+	for _, r := range ranges {
+		js.adjustRange(r, parent, child, offset, removal)
+	}
+
+	for _, obs := range observers {
+		js.notifyMutation(obs, parent, child, offset, removal)
+	}
+
+	if !removal {
+		js.maybeExecuteInsertedNode(child)
+	}
+	js.maybeRefreshStylesForMutation(child)
+	js.maybeRefreshStylesForMutation(parent)
+}
+
+func (js *JS) notifyMutation(obs *goja.Object, parent, child *nodes.Node, offset int, removal bool) {
+	// Simple MutationObserver notification
+	js.QueueJob(func() {
+		callback := obs.Get("__callback")
+		if callback == nil {
+			return
+		}
+		call, ok := goja.AssertFunction(callback)
+		if !ok {
+			return
+		}
+
+		record := js.Runtime.NewObject()
+		record.Set("type", "childList")
+		record.Set("target", js.wrapNode(parent))
+		if removal {
+			record.Set("removedNodes", js.wrapNodeList([]*nodes.Node{child}))
+			record.Set("addedNodes", js.wrapNodeList(nil))
+		} else {
+			record.Set("addedNodes", js.wrapNodeList([]*nodes.Node{child}))
+			record.Set("removedNodes", js.wrapNodeList(nil))
+		}
+
+		_, err := call(goja.Undefined(), js.Runtime.ToValue([]any{record}), js.Runtime.ToValue(obs))
+		if err != nil {
+			log.Errorf("MutationObserver callback error: %v", err)
+		}
+	})
+}
+
+func (js *JS) adjustRange(r *goja.Object, parent, child *nodes.Node, offset int, removal bool) {
+	startC := js.unwrapNode(r.Get("__startContainer"))
+	endC := js.unwrapNode(r.Get("__endContainer"))
+	startOff := int(r.Get("__startOffset").ToInteger())
+	endOff := int(r.Get("__endOffset").ToInteger())
+
+	modified := false
+
+	if removal {
+		if startC == parent {
+			if startOff > offset {
+				startOff--
+				modified = true
+			}
+		} else if js.isDescendantOrSelf(startC, child) {
+			startC = parent
+			startOff = offset
+			modified = true
+		}
+
+		if endC == parent {
+			if endOff > offset {
+				endOff--
+				modified = true
+			}
+		} else if js.isDescendantOrSelf(endC, child) {
+			endC = parent
+			endOff = offset
+			modified = true
+		}
+	} else {
+		// Insertion logic
+		if startC == parent {
+			if startOff > offset {
+				startOff++
+				modified = true
+			}
+		}
+		if endC == parent {
+			if endOff > offset {
+				endOff++
+				modified = true
+			}
+		}
+	}
+
+	if modified {
+		r.Set("__startContainer", js.wrapNode(startC))
+		r.Set("__startOffset", startOff)
+		r.Set("__endContainer", js.wrapNode(endC))
+		r.Set("__endOffset", endOff)
+	}
+}
+
+func (js *JS) isDescendantOrSelf(n, root *nodes.Node) bool {
+	for curr := n; curr != nil; curr = curr.ParentNode() {
+		if curr == root {
+			return true
+		}
+	}
+	return false
+}
+
+func (js *JS) DefineAccessorProperty(obj *goja.Object, name string, getter, setter func(goja.FunctionCall) goja.Value) {
+	vm := js.Runtime
+	var get, set goja.Value
+	if getter != nil {
+		get = vm.ToValue(getter)
+	}
+	if setter != nil {
+		set = vm.ToValue(setter)
+	}
+	obj.DefineAccessorProperty(name, get, set, goja.FLAG_TRUE, goja.FLAG_TRUE)
+}
+
+func (js *JS) DispatchMessage(msg interface{}, origin string, source *goja.Object) {
+	js.QueueJob(func() {
+		vm := js.Runtime
+		window := vm.GlobalObject()
+		ev := vm.NewObject()
+		if proto, ok := js.protos["Event"]; ok {
+			ev.SetPrototype(proto)
+		}
+		ev.Set("_type", "message")
+		ev.Set("data", msg)
+		ev.Set("origin", origin)
+		if source != nil {
+			ev.Set("source", source)
+		} else {
+			ev.Set("source", goja.Null())
+		}
+		js.dispatchEventJS(goja.FunctionCall{
+			This:      window,
+			Arguments: []goja.Value{ev},
+		})
+	})
 }

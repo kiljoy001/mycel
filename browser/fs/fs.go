@@ -33,6 +33,10 @@ type FS struct {
 	Client      *http.Client
 	Fetcher     mycel.Fetcher
 	ServiceName string
+
+	workersDir  *go9pfs.StaticDir
+	workers     map[int]*WorkerFS
+	workersMu   sync.Mutex
 }
 
 func New() *FS {
@@ -41,6 +45,8 @@ func New() *FS {
 	fs.c = sync.NewCond(fs.mu)
 	fs.SetDOM(nil)
 	fs.ServiceName = "mycel"
+	fs.workers = make(map[int]*WorkerFS)
+	fs.workersMu = sync.Mutex{}
 
 	return fs
 }
@@ -60,6 +66,99 @@ func (fs *FS) GetDOM() *nodes.Node {
 		return nil
 	}
 	return fs.rt.nt
+}
+
+func (fs *FS) WorkerFactory() *WorkerFactoryImpl {
+	return NewWorkerFactoryImpl(fs)
+}
+
+type WorkerFactoryImpl struct {
+	mu      sync.Mutex
+	nextID  int
+	workers map[int]*WorkerFS
+	fs      *FS
+}
+
+func NewWorkerFactoryImpl(fs *FS) *WorkerFactoryImpl {
+	return &WorkerFactoryImpl{
+		workers: make(map[int]*WorkerFS),
+		fs:      fs,
+	}
+}
+
+func (f *WorkerFactoryImpl) Create(scriptPath string) int {
+	f.mu.Lock()
+	id := f.nextID
+	f.nextID++
+	f.mu.Unlock()
+
+	wf := NewWorkerFS(id, f.fs)
+	f.mu.Lock()
+	f.workers[id] = wf
+	f.mu.Unlock()
+
+	f.fs.AddWorker(wf)
+
+	return id
+}
+
+func (f *WorkerFactoryImpl) Destroy(id int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	if w, ok := f.workers[id]; ok {
+		w.WriteCtl("terminate")
+		delete(f.workers, id)
+	}
+}
+
+func (f *WorkerFactoryImpl) Get(id int) *WorkerFS {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.workers[id]
+}
+
+func (f *WorkerFactoryImpl) TerminateAll() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	for id := range f.workers {
+		if w, ok := f.workers[id]; ok {
+			w.WriteCtl("terminate")
+		}
+		delete(f.workers, id)
+	}
+}
+
+func (f *WorkerFactoryImpl) PostMessageToWorker(id int, data string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if w, ok := f.workers[id]; ok {
+		return w.WritePostMsg(data)
+	}
+	return fmt.Errorf("worker %d not found", id)
+}
+
+func (f *WorkerFactoryImpl) WorkerPostMessage(fromID, toID int, data string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fromW, ok := f.workers[fromID]
+	if !ok {
+		return fmt.Errorf("source worker %d not found", fromID)
+	}
+	toW, ok := f.workers[toID]
+	if !ok {
+		return fmt.Errorf("target worker %d not found", toID)
+	}
+	toW.PostMessage(data)
+	fromW.PostMessage(fmt.Sprintf("sent to %d", toID))
+	return nil
+}
+
+func (f *WorkerFactoryImpl) GetWorkerByID(id int) *WorkerFS {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.workers[id]
 }
 
 func userGroup() (un, gn string, err error) {
@@ -134,6 +233,17 @@ func (fs *FS) Srv9p() {
 		lxhr := (*go9pfs.ListenFileListener)(xhr)
 		go fs.Xhr(lxhr)
 	}
+
+	workersDir, err := go9pfs.CreateStaticDir(fs.oFS, root, fs.un, "workers", 0500|proto.DMDIR, 0)
+	if err != nil {
+		log.Errorf("create workers dir: %v", err)
+		fs.c.L.Unlock()
+		return
+	}
+	fs.workersDir, _ = workersDir.(*go9pfs.StaticDir)
+	root.AddChild(workersDir)
+	go fs.watchWorkers()
+
 	fs.c.Broadcast()
 	fs.c.L.Unlock()
 
