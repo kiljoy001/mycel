@@ -55,6 +55,11 @@ font, strike, tt {
   display: inline;
 }
 
+center {
+  display: block;
+  text-align: center;
+}
+
 button, textarea, input, select {
   display: inline-block;
 }
