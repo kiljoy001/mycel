@@ -68,6 +68,10 @@ type JS struct {
 		PostMessageToWorker(id int, data string) error
 		WorkerPostMessage(fromID, toID int, data string) error
 	}
+
+	// Live layout: non-blocking signal channel for DOM mutations
+	// that should trigger a re-layout of the duit tree.
+	RelayoutChan chan struct{}
 }
 
 func (js *JS) CompleteLoading() {
@@ -134,6 +138,7 @@ func Start(f mycel.Fetcher, nt *nodes.Node, scripts ...string) (js *JS, resHtm s
 		shadowRoots:       make([]*nodes.Node, 0, 8),
 		linkEventState:    make(map[*nodes.Node]string),
 		nullableNullAttrs: make(map[uintptr]map[string]bool),
+		RelayoutChan:      make(chan struct{}, 1),
 	}
 
 	js.initPrototypes()
@@ -246,6 +251,16 @@ func (js *JS) QueueJob(f func()) {
 		return
 	}
 	js.jobQueue <- f
+}
+
+// markDirty sends a non-blocking signal that the DOM has mutated
+// and the duit UI tree should be re-laid-out. The consumer
+// (browser.go) debounces this to avoid layout storms.
+func (js *JS) markDirty() {
+	select {
+	case js.RelayoutChan <- struct{}{}:
+	default:
+	}
 }
 
 func (js *JS) enqueueOrRun(job func(), preferAsync bool) {
