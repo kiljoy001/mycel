@@ -20,6 +20,10 @@ import (
 
 var fontCache = make(map[string]*draw.Font)
 
+func ClearFontCache() {
+	fontCache = make(map[string]*draw.Font)
+}
+
 var dui *duit.DUI
 var availableFontNames []string
 
