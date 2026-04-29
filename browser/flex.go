@@ -87,18 +87,67 @@ func applyStyles(n *nodes.Node, fn *flex.Node) {
 		fn.StyleSetHeight(float32(h))
 	}
 
-	// Min/Max Dimensions
-	if minW, err := n.CssPx("min-width"); err == nil && minW > 0 {
+	// Min/Max Dimensions — allow zero values (min-width:0 is meaningful in flex)
+	if minW, err := n.CssPx("min-width"); err == nil {
 		fn.StyleSetMinWidth(float32(minW))
 	}
-	if maxW, err := n.CssPx("max-width"); err == nil && maxW > 0 {
+	if maxW, err := n.CssPx("max-width"); err == nil {
 		fn.StyleSetMaxWidth(float32(maxW))
 	}
-	if minH, err := n.CssPx("min-height"); err == nil && minH > 0 {
+	if minH, err := n.CssPx("min-height"); err == nil {
 		fn.StyleSetMinHeight(float32(minH))
 	}
-	if maxH, err := n.CssPx("max-height"); err == nil && maxH > 0 {
+	if maxH, err := n.CssPx("max-height"); err == nil {
 		fn.StyleSetMaxHeight(float32(maxH))
+	}
+
+	// Aspect Ratio
+	if arW, arH, ok := n.Style().AspectRatio(); ok && arW > 0 && arH > 0 {
+		fn.Style.AspectRatio = float32(arW / arH)
+	}
+
+	// Position Type (absolute / relative)
+	// Note: Yoga's PositionTypeAbsolute removes the node from its parent's
+	// flow. This is correct for CSS absolute positioning — the absolutely
+	// positioned element overlays on top and its parent collapses as expected.
+	// Without this, absolutely-positioned elements occupy space in the flex
+	// layout and distort the whole page (e.g. Google.com's search bar).
+	switch n.Style().Position() {
+	case "absolute":
+		fn.StyleSetPositionType(flex.PositionTypeAbsolute)
+	case "relative":
+		fn.StyleSetPositionType(flex.PositionTypeRelative)
+	case "fixed", "sticky":
+		// Yoga doesn't support fixed/sticky natively, treat as absolute
+		fn.StyleSetPositionType(flex.PositionTypeAbsolute)
+	}
+
+	// Position offsets (top/left/right/bottom)
+	if posType := n.Style().Position(); posType == "absolute" || posType == "relative" || posType == "fixed" || posType == "sticky" {
+		if top, ok := n.Style().Top(); ok {
+			fn.StyleSetPosition(flex.EdgeTop, float32(top))
+		}
+		if left, ok := n.Style().Left(); ok {
+			fn.StyleSetPosition(flex.EdgeLeft, float32(left))
+		}
+		if right, ok := n.Style().Right(); ok {
+			fn.StyleSetPosition(flex.EdgeRight, float32(right))
+		}
+		if bottom, ok := n.Style().Bottom(); ok {
+			fn.StyleSetPosition(flex.EdgeBottom, float32(bottom))
+		}
+	}
+
+	// Overflow — map to Yoga for sizing behavior. overflow:auto should NOT
+	// map to OverflowScroll (that forces scrollbar sizing and balloons layouts).
+	// Scrollable overflow is handled at the duit UI level.
+	switch n.Style().Overflow() {
+	case "hidden":
+		fn.StyleSetOverflow(flex.OverflowHidden)
+	case "scroll":
+		fn.StyleSetOverflow(flex.OverflowScroll)
+	default:
+		fn.StyleSetOverflow(flex.OverflowVisible)
 	}
 
 	// Flex Basis
@@ -118,11 +167,13 @@ func applyStyles(n *nodes.Node, fn *flex.Node) {
 		fn.StyleSetDisplay(flex.DisplayFlex)
 	}
 
-	// Flex Direction
-	if n.IsFlexDirectionRow() {
-		fn.StyleSetFlexDirection(flex.FlexDirectionRow)
-	} else {
-		fn.StyleSetFlexDirection(flex.FlexDirectionColumn)
+	// Flex Direction — only set on flex containers, let Yoga default for others
+	if n.IsFlex() || n.Css("flex-direction") != "" {
+		if n.IsFlexDirectionRow() {
+			fn.StyleSetFlexDirection(flex.FlexDirectionRow)
+		} else {
+			fn.StyleSetFlexDirection(flex.FlexDirectionColumn)
+		}
 	}
 
 	// Flex Grow/Shrink

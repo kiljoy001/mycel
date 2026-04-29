@@ -166,3 +166,143 @@ func grepTest(n *html.Node, tag string) *html.Node {
 	}
 	return t
 }
+
+// layoutTestNodeTree parses HTML+CSS and returns the Flexify'd node tree,
+// bypassing the broken old NodeToBox path that crashes with nil dui.
+func layoutTestNodeTree(htm, extraCss string) (*nodes.Node, error) {
+	doc, err := html.ParseWithOptions(
+		strings.NewReader(string(htm)),
+		html.ParseOptionEnableScripting(false),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("parse html: %w", err)
+	}
+	body := grepTest(doc, "body")
+	nm, err := style.FetchNodeMap(doc, style.AddOnCSS+"\n"+extraCss)
+	if err != nil {
+		return nil, fmt.Errorf("FetchNodeMap: %w", err)
+	}
+	nt := nodes.NewNodeTree(body, style.Map{}, nm, nil)
+	return nt, nil
+}
+
+// TestRegressionPositionAbsolute tests that position:absolute removes
+// elements from flow and doesn't affect parent sizing.
+func TestRegressionPositionAbsolute(t *testing.T) {
+	cleanup := EnableHeadlessMode()
+	defer cleanup()
+
+	nt, err := layoutTestNodeTree(
+		`<html><body><div id='container' style='width:200px;'><div id='abs' style='position:absolute; width:400px; height:300px;'>abs</div><div id='flow' style='width:100px; height:50px;'>flow</div></div></body></html>`,
+		"* { margin: 0; padding: 0; }",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	flexRoot := Flexify(nt)
+
+	tests := []struct {
+		id       string
+		wantW    int
+		wantH    int
+		wantX    int
+		wantY    int
+	}{
+		// Container should NOT expand to contain the 400px absolute child.
+		// It gets width from its explicit style, height from flow content.
+		{id: "container", wantW: 200, wantH: 50},
+		// Absolute child should get its full 400x300
+		{id: "abs", wantW: 400, wantH: 300},
+		// Flow element stays 100x50, unaffected by the absolute sibling
+		{id: "flow", wantW: 100, wantH: 50},
+	}
+
+	for _, tc := range tests {
+		fn := findFlexNodeById(flexRoot, tc.id)
+		if fn == nil {
+			t.Errorf("Element #%s not found", tc.id)
+			continue
+		}
+		w := int(fn.LayoutGetWidth())
+		h := int(fn.LayoutGetHeight())
+		x := int(fn.LayoutGetLeft())
+		y := int(fn.LayoutGetTop())
+		if w != tc.wantW {
+			t.Errorf("#%s Width: got %d, want %d", tc.id, w, tc.wantW)
+		}
+		if h != tc.wantH {
+			t.Errorf("#%s Height: got %d, want %d", tc.id, h, tc.wantH)
+		}
+		if x != tc.wantX {
+			t.Errorf("#%s X: got %d, want %d", tc.id, x, tc.wantX)
+		}
+		if y != tc.wantY {
+			t.Errorf("#%s Y: got %d, want %d", tc.id, y, tc.wantY)
+		}
+	}
+}
+
+// TestRegressionMinWidthZero tests that min-width:0 allows flex items
+// to shrink below their content size. Without this, flex items default
+// to min-width:auto which prevents shrinking.
+func TestRegressionMinWidthZero(t *testing.T) {
+	cleanup := EnableHeadlessMode()
+	defer cleanup()
+
+	nt, err := layoutTestNodeTree(
+		`<html><body><div id='flex' style='display:flex; width:100px;'><div id='item' style='min-width:0; width:50px;'>some long text</div></div></body></html>`,
+		"* { margin: 0; padding: 0; }",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	flexRoot := Flexify(nt)
+
+	item := findFlexNodeById(flexRoot, "item")
+	if item == nil {
+		t.Fatal("Element #item not found")
+	}
+	w := int(item.LayoutGetWidth())
+	if w != 50 {
+		t.Errorf("min-width:0 item Width: got %d, want 50 (should shrink to explicit width)", w)
+	}
+}
+
+// TestRegressionBlockLayout tests that non-flex block containers
+// stack their children vertically (column layout), which matches
+// CSS block-level behavior.
+func TestRegressionBlockLayout(t *testing.T) {
+	cleanup := EnableHeadlessMode()
+	defer cleanup()
+
+	nt, err := layoutTestNodeTree(
+		`<html><body><div id='parent' style='width:300px;'><span id='a' style='width:100px;'>A</span><span id='b' style='width:100px;'>B</span></div></body></html>`,
+		"* { margin: 0; padding: 0; } span { display: inline-block; }",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	flexRoot := Flexify(nt)
+
+	// In a block container, children stack vertically.
+	// A and B should have the same x (column layout).
+	a := findFlexNodeById(flexRoot, "a")
+	b := findFlexNodeById(flexRoot, "b")
+	if a == nil || b == nil {
+		t.Fatal("Elements not found")
+	}
+
+	ax := int(a.LayoutGetLeft())
+	bx := int(b.LayoutGetLeft())
+	ay := int(a.LayoutGetTop())
+	by := int(b.LayoutGetTop())
+	if ax != bx {
+		t.Errorf("Block children should have same x. A x=%d, B x=%d", ax, bx)
+	}
+	if by <= ay {
+		t.Errorf("Element B (y=%d) should be below A (y=%d) in block layout", by, ay)
+	}
+}
