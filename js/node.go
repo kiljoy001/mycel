@@ -852,6 +852,7 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 
 		n.AppendChild(other)
 		js.maybeExecuteInsertedNode(other)
+		js.markDirty()
 		return arg
 	})
 
@@ -869,6 +870,7 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			js.throwDOMException("NotFoundError", "Node not found in parent")
 		}
 		n.RemoveChild(other)
+		js.markDirty()
 		return arg
 	})
 
@@ -898,6 +900,7 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 
 		n.InsertBefore(newNode, refNode)
 		js.maybeExecuteInsertedNode(newNode)
+		js.markDirty()
 		return newArg
 	})
 
@@ -927,6 +930,7 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 
 		n.ReplaceChild(newChild, oldChild)
 		js.maybeExecuteInsertedNode(newChild)
+		js.markDirty()
 		return oldArg
 	})
 

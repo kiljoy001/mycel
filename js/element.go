@@ -241,6 +241,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		}
 		n.RemoveAttribute(name)
 		js.handleElementAttributeMutation(n, name)
+		js.markDirty()
 		return goja.Undefined()
 	})
 
@@ -299,6 +300,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		}
 		n.SetAttr(name, val)
 		js.handleElementAttributeMutation(n, name)
+		js.markDirty()
 		return goja.Undefined()
 	})
 
@@ -356,6 +358,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			}
 			js.withScriptExecutionSuppressed(func() {
 				n.SetInnerHTML(val)
+				js.markDirty()
 			})
 			return goja.Undefined()
 		}),
