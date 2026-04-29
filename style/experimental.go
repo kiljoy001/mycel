@@ -14,6 +14,13 @@ import (
 var colorCache = make(map[draw.Color]*draw.Image)
 var fetcher mycel.Fetcher
 
+func ClearColorCache() {
+	for _, img := range colorCache {
+		img.Free()
+	}
+	colorCache = make(map[draw.Color]*draw.Image)
+}
+
 func SetFetcher(f mycel.Fetcher) {
 	fetcher = f
 }

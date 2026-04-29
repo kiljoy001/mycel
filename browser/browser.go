@@ -62,7 +62,7 @@ var cursor = [16 * 2]uint8{
 }
 
 var (
-	ExperimentalJsInsecure bool
+	ExperimentalJsInsecure bool = true
 	EnableNoScriptTag      bool
 )
 
@@ -2321,7 +2321,26 @@ func (b *Browser) loadUrl(url *url.URL, pushHistory bool) {
 func (b *Browser) render(ct mycel.ContentType, buf []byte) {
 	log.Printf("Empty some cache...")
 	cache.Tidy()
+
+	// Free all old image cache entries before replacing
+	for src, img := range imageCache {
+		img.Free()
+		delete(imageCache, src)
+	}
 	imageCache = make(map[string]*draw.Image)
+
+	// Free all old color cache entries before replacing
+	for c, img := range colorCache {
+		img.Free()
+		delete(colorCache, c)
+	}
+	colorCache = make(map[draw.Color]*draw.Image)
+
+	// Also clear the style package's color cache
+	style.ClearColorCache()
+
+	// Clear font cache too (fonts are opened per-page, stale refs accumulate)
+	style.ClearFontCache()
 
 	b.Website.ContentType = ct
 	htm := ct.Utf8(buf)
