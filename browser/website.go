@@ -172,13 +172,6 @@ func (w *Website) layout(f mycel.Fetcher, htm string, layouting int) {
 		})
 		w.UI = scroller
 		log.Printf("Layouting done (%v elements created)", numElements)
-		if numElements < 10 {
-			log.Errorf("Less than 10 elements layouted, seems css processing failed. Will layout without css")
-			nt = nodes.NewNodeTree(body, style.Map{}, make(map[*html.Node]style.Map), nil)
-			// Fallback always uses FlexBox
-			scroller = duitx.NewScroll(dui, NewFlexBox(w.b, nt))
-			w.UI = scroller
-		}
 	} else {
 		log.Infof("Headless: UI creation skipped")
 	}
