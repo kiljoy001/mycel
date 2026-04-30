@@ -7,7 +7,10 @@ import (
 	"9fans.net/go/draw"
 	"github.com/kjk/flex"
 	"github.com/mjl-/duit"
+	"github.com/psilva261/mycel/browser/duitx"
+	log "github.com/psilva261/mycel/logger"
 	"github.com/psilva261/mycel/nodes"
+	"golang.org/x/net/html"
 )
 
 type FlexBox struct {
@@ -148,6 +151,10 @@ func (fb *FlexBox) flexToUI(fn *flex.Node) duit.UI {
 		// The Layout function for the Place.
 		// It maps the flex calculated positions to the duit kids.
 		pl.Place = func(self *duit.Kid, sizeAvail image.Point) {
+			// Apply text-align to container's children
+			align := n.Style().TextAlign()
+			containerWidth := int(fn.LayoutGetWidth())
+
 			for i, kid := range pl.Kids {
 				childFn := sortedFns[i]
 
@@ -158,6 +165,16 @@ func (fb *FlexBox) flexToUI(fn *flex.Node) duit.UI {
 
 				// Layout the child with its fixed size
 				kid.UI.Layout(dui, kid, image.Pt(w, h), true)
+
+				// Apply text-align offset if container has text-align set
+				if align != duit.HalignLeft && containerWidth > w {
+					switch align {
+					case duit.HalignMiddle:
+						x += (containerWidth - w) / 2
+					case duit.HalignRight:
+						x += containerWidth - w
+					}
+				}
 
 				// Position it
 				// Note: duit.Place coordinates are relative to the Place's origin.
@@ -190,5 +207,21 @@ func (fb *FlexBox) flexToUI(fn *flex.Node) duit.UI {
 		// Empty div or invisible
 		return &duit.Label{}
 	}
+
+	// Apply text-align wrapper if needed
+	// Check if the parent node has text-align set
+	if parentNode := n.ParentNode(); parentNode != nil {
+		align := parentNode.Style().TextAlign()
+		// Only wrap if alignment is not default (left) and this is inline/text content
+		if align != duit.HalignLeft && (n.Type() == html.TextNode || n.Style().Display() == "inline") {
+			log.Printf("TextAligner: wrapping node type=%v display=%v align=%v text=%q",
+				n.Type(), n.Style().Display(), align, n.Data())
+			return &duitx.TextAligner{
+				Align: align,
+				UI:    ui,
+			}
+		}
+	}
+
 	return ui
 }
