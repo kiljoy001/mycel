@@ -622,6 +622,7 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 		}
 		n.SetAttr(attrName, strings.Join(normalized, " "))
 		js.handleElementAttributeMutation(n, attrName)
+		js.markDirty() // Trigger layout update after classList change
 	}
 
 	domTokenListProto := createProto("DOMTokenList", nil)
@@ -782,7 +783,7 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 		if idx >= 0 && idx < len(tokens) {
 			return vm.ToValue(tokens[idx])
 		}
-		return goja.Null()
+		return goja.Null() // spec says null for out-of-bounds
 	})
 
 	domTokenListProto.DefineAccessorProperty("length",
@@ -829,14 +830,14 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 		this := call.This.ToObject(vm)
 		n := js.unwrapNode(this.Get("__node"))
 		if n == nil {
-			return goja.Null()
+			return goja.Undefined()
 		}
 		idx := int(call.Argument(0).ToInteger())
 		tokens := getTokensFor(this, n)
 		if idx >= 0 && idx < len(tokens) {
 			return vm.ToValue(tokens[idx])
 		}
-		return goja.Undefined()
+		return goja.Undefined() // undefined for indexed access out-of-bounds
 	})
 
 	// Create a Proxy wrapper for DOMTokenList to support indexed access
@@ -859,6 +860,10 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 				itemFn, ok := goja.AssertFunction(target.Get("item"))
 				if ok {
 					val, _ := itemFn(target, vm.ToValue(i))
+					// Convert null to undefined for indexed access per spec
+					if goja.IsNull(val) {
+						return goja.Undefined()
+					}
 					return val
 				}
 			}
