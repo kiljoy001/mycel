@@ -69,6 +69,7 @@ type JS struct {
 		Destroy(id int)
 		PostMessageToWorker(id int, data string) error
 		WorkerPostMessage(fromID, toID int, data string) error
+		SetMessageCallback(id int, cb func(string))
 	}
 
 	// Live layout: non-blocking signal channel for DOM mutations

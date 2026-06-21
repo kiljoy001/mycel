@@ -24,6 +24,7 @@ type WorkerFS struct {
 	id       int
 	fs       *FS
 	ctl      chan string
+	inbox    chan string
 	postmsg  []string
 	postmsgMu sync.Mutex
 	onmsg    []string
@@ -40,6 +41,9 @@ type WorkerFS struct {
 	started  bool
 	startTime time.Time
 	mu       sync.Mutex
+
+	msgCallback   func(string)
+	msgCallbackMu sync.RWMutex
 }
 
 func NewWorkerFS(id int, fs *FS) *WorkerFS {
@@ -47,12 +51,19 @@ func NewWorkerFS(id int, fs *FS) *WorkerFS {
 		id:      id,
 		fs:      fs,
 		ctl:     make(chan string, 10),
+		inbox:   make(chan string, 1000),
 		postmsg: make([]string, 0),
 		onmsg:   make([]string, 0),
 		dom:     make([]DOMUpdate, 0),
 		status:  "created",
 		runtime: goja.New(),
 	}
+}
+
+func (w *WorkerFS) SetMessageCallback(cb func(string)) {
+	w.msgCallbackMu.Lock()
+	w.msgCallback = cb
+	w.msgCallbackMu.Unlock()
 }
 
 func (w *WorkerFS) ID() int {
@@ -86,6 +97,16 @@ func (w *WorkerFS) LoadScript() (string, error) {
 
 	if scriptPath == "" {
 		return "", fmt.Errorf("no script path set")
+	}
+
+	if w.fs != nil && w.fs.Fetcher != nil {
+		u, err := w.fs.Fetcher.LinkedUrl(scriptPath)
+		if err == nil {
+			data, _, err := w.fs.Fetcher.Get(u)
+			if err == nil {
+				return string(data), nil
+			}
+		}
 	}
 
 	path := strings.TrimPrefix(scriptPath, "/mnt/mycel/")
@@ -203,8 +224,13 @@ func (w *WorkerFS) Uptime() time.Duration {
 
 func (w *WorkerFS) WritePostMsg(data string) error {
 	w.postmsgMu.Lock()
-	defer w.postmsgMu.Unlock()
 	w.postmsg = append(w.postmsg, data)
+	w.postmsgMu.Unlock()
+
+	select {
+	case w.inbox <- data:
+	default:
+	}
 	return nil
 }
 
@@ -219,13 +245,26 @@ func (w *WorkerFS) Start() {
 
 func (w *WorkerFS) runEventLoop() {
 	for {
-		cmd := <-w.ctl
-		w.HandleCtl(cmd)
-		if w.status == "terminated" {
-			return
-		}
-		if w.started && w.scriptPath != "" {
-			w.runWorkerScript()
+		select {
+		case cmd := <-w.ctl:
+			w.HandleCtl(cmd)
+			if w.status == "terminated" {
+				return
+			}
+			if w.started && w.scriptPath != "" {
+				w.runWorkerScript()
+				for w.status == "running" {
+					select {
+					case cmd := <-w.ctl:
+						w.HandleCtl(cmd)
+						if w.status == "terminated" {
+							return
+						}
+					case msg := <-w.inbox:
+						w.handlePostMessage(msg)
+					}
+				}
+			}
 		}
 	}
 }
@@ -296,8 +335,15 @@ func (w *WorkerFS) handlePostMessage(data string) {
 
 func (w *WorkerFS) PostMessage(data string) {
 	w.onmsgMu.Lock()
-	defer w.onmsgMu.Unlock()
 	w.onmsg = append(w.onmsg, data)
+	w.onmsgMu.Unlock()
+
+	w.msgCallbackMu.RLock()
+	cb := w.msgCallback
+	w.msgCallbackMu.RUnlock()
+	if cb != nil {
+		cb(data)
+	}
 }
 
 func (w *WorkerFS) ReadOnMessageAll() []byte {

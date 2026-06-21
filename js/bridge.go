@@ -559,7 +559,9 @@ func (js *JS) setupBridge() {
 	// performance
 	performance := vm.NewObject()
 	performance.Set("now", func(call goja.FunctionCall) goja.Value {
-		return vm.ToValue(float64(time.Now().UnixNano()) / 1e6)
+		ns := time.Now().UnixNano()
+		coarseNs := (ns / 5000) * 5000
+		return vm.ToValue(float64(coarseNs) / 1e6)
 	})
 	performance.Set("mark", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
 	performance.Set("measure", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })

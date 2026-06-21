@@ -17,6 +17,7 @@ func TestPostMessage(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start error: %v", err)
 	}
+	defer s.Stop()
 
 	resultCh := make(chan string, 1)
 	s.Runtime.Set("report", func(data string) {

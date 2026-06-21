@@ -99,7 +99,19 @@ func (f *WorkerFactoryImpl) Create(scriptPath string) int {
 
 	f.fs.AddWorker(wf)
 
+	wf.Start()
+	wf.WriteCtl("start/" + scriptPath)
+
 	return id
+}
+
+func (f *WorkerFactoryImpl) SetMessageCallback(id int, cb func(string)) {
+	f.mu.Lock()
+	w, ok := f.workers[id]
+	f.mu.Unlock()
+	if ok {
+		w.SetMessageCallback(cb)
+	}
 }
 
 func (f *WorkerFactoryImpl) Destroy(id int) {

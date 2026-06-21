@@ -3,6 +3,7 @@ package js
 import (
 	"runtime/debug"
 	"strings"
+	"time"
 
 	"github.com/dop251/goja"
 	log "github.com/psilva261/mycel/logger"
@@ -340,6 +341,9 @@ func (js *JS) eventConstructor(name string, proto *goja.Object) func(goja.Constr
 		obj.Set("_target", goja.Null())
 		obj.Set("_currentTarget", goja.Null())
 		obj.Set("_isDispatching", false)
+		ns := time.Now().UnixNano()
+		coarseNs := (ns / 5000) * 5000
+		obj.Set("_timeStamp", float64(coarseNs)/1e6)
 
 		if len(call.Arguments) > 1 {
 			dictVal := call.Arguments[1]

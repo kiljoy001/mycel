@@ -30,7 +30,7 @@ func TestParseDataUri(t *testing.T) {
 	for _, src := range srcs {
 		data, _, err := parseDataUri(src)
 		if err != nil {
-			t.Fatalf(err.Error())
+			t.Fatalf("%v", err)
 		}
 		t.Logf("%v", string(data))
 	}
@@ -40,7 +40,7 @@ func TestEmpty(t *testing.T) {
 	src := "data:image/svg+xml"
 	_, _, err := parseDataUri(src)
 	if err == nil {
-		t.Fatalf(err.Error())
+		t.Fatalf("expected error, got nil")
 	}
 }
 
@@ -59,7 +59,7 @@ func TestSvg(t *testing.T) {
 	for _, xml := range xmls {
 		_, err := svg(xml, 0, 0)
 		if err != nil {
-			t.Fatalf(err.Error())
+			t.Fatalf("%v", err)
 		}
 	}
 }
@@ -75,7 +75,7 @@ func TestSvgUnquoted(t *testing.T) {
 
 	_, err := svg(xml, 0, 0)
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatalf("%v", err)
 	}
 }
 
