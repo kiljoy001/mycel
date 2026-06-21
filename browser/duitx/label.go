@@ -42,14 +42,24 @@ var (
 //	cmd-c, copy text
 //	\n, like button1 click, calls the Click function
 type Label struct {
-	Text       string                // Text to draw
-	Font       *draw.Font            `json:"-"` // For drawing text.
-	Click      func() (e duit.Event) `json:"-"` // Called on button1 click.
-	Selected   bool
-	WhiteSpace string // "normal", "pre", "nowrap"
+	Text           string                // Text to draw
+	Font           *draw.Font            `json:"-"` // For drawing text.
+	Click          func() (e duit.Event) `json:"-"` // Called on button1 click.
+	Selected       bool
+	WhiteSpace     string      // "normal", "pre", "nowrap"
+	Halign         duit.Halign // Horizontal alignment of text within the available width
+	LineHeight     float64     // CSS line-height multiplier (0 = default 1.2)
+	LetterSpacing  int         // Extra pixels between characters (0 = normal)
+	WordSpacing    int         // Extra pixels between words (0 = normal)
+	Underline      bool        // text-decoration: underline
+	LineThrough    bool        // text-decoration: line-through
+	Overline       bool        // text-decoration: overline
+	DecorationColor *draw.Image `json:"-"` // color for text decoration lines
+	TextIndent     int         // CSS text-indent: offset for first line in pixels
 
 	orig  image.Point
 	size  image.Point
+	avail int // available width from last Layout call
 	m     draw.Mouse
 	lines []string
 }
@@ -76,6 +86,7 @@ func (ui *Label) Layout(dui *duit.DUI, self *duit.Kid, sizeAvail image.Point, fo
 	if width <= 0 {
 		width = 10000 // Unlimited if unknown
 	}
+	ui.avail = width
 
 	if ui.WhiteSpace == "pre" {
 		ui.lines = strings.Split(ui.Text, "\n")
@@ -95,7 +106,7 @@ func (ui *Label) Layout(dui *duit.DUI, self *duit.Kid, sizeAvail image.Point, fo
 				} else {
 					// Check if adding word exceeds width
 					testLine := currentLine + " " + w
-					if font.StringWidth(testLine) <= width {
+					if ui.stringWidth(font, testLine) <= width {
 						currentLine = testLine
 					} else {
 						ui.lines = append(ui.lines, currentLine)
@@ -118,7 +129,7 @@ func (ui *Label) Layout(dui *duit.DUI, self *duit.Kid, sizeAvail image.Point, fo
 	lh := ui.lineHeight(font)
 	w := 0
 	for _, l := range ui.lines {
-		sw := font.StringWidth(l)
+		sw := ui.stringWidth(font, l)
 		if sw > w {
 			w = sw
 		}
@@ -133,6 +144,22 @@ func (ui *Label) Layout(dui *duit.DUI, self *duit.Kid, sizeAvail image.Point, fo
 	self.R = rect(ui.size)
 }
 
+// stringWidth measures text width accounting for letter-spacing and word-spacing.
+func (ui *Label) stringWidth(font *draw.Font, s string) int {
+	w := font.StringWidth(s)
+	if ui.LetterSpacing != 0 {
+		w += ui.LetterSpacing * len([]rune(s))
+	}
+	if ui.WordSpacing != 0 {
+		for _, c := range s {
+			if c == ' ' {
+				w += ui.WordSpacing
+			}
+		}
+	}
+	return w
+}
+
 func shorten(s string) string {
 	if len(s) > 20 {
 		return s[:20]
@@ -141,7 +168,11 @@ func shorten(s string) string {
 }
 
 func (ui *Label) lineHeight(font *draw.Font) int {
-	return int(math.Ceil(float64(font.Height) * 1.2))
+	mult := ui.LineHeight
+	if mult <= 0 {
+		mult = 1.2
+	}
+	return int(math.Ceil(float64(font.Height) * mult))
 }
 
 func (ui *Label) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig image.Point, m draw.Mouse, force bool) {
@@ -164,14 +195,49 @@ func (ui *Label) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig image
 	}
 
 	for i, line := range ui.lines {
-		pt := orig.Add(image.Pt(0, i*lh))
+		xOff := 0
+		if i == 0 && ui.TextIndent != 0 {
+			xOff = ui.TextIndent
+		}
+		if ui.avail > 0 {
+			lw := ui.stringWidth(font, line)
+			switch ui.Halign {
+			case duit.HalignMiddle:
+				xOff = (ui.avail - lw) / 2
+			case duit.HalignRight:
+				xOff = ui.avail - lw
+			}
+			if xOff < 0 {
+				xOff = 0
+			}
+		}
+		pt := orig.Add(image.Pt(xOff, i*lh))
 
 		if ui.Selected {
-			// log.Printf("duitx.Label.Draw: line='%s', color=%v, background=%v", line, dui.Regular.Normal.Text, selectedBg)
 			img.StringBg(pt, dui.Regular.Normal.Text, image.ZP, font, line, selectedBg, image.ZP)
 		} else {
-			// log.Printf("duitx.Label.Draw: line='%s', color=%v", line, dui.Regular.Normal.Text)
 			img.String(pt, dui.Regular.Normal.Text, image.ZP, font, line)
+		}
+
+		// Draw text decorations.
+		if ui.Underline || ui.LineThrough || ui.Overline {
+			lw := ui.stringWidth(font, line)
+			decorColor := dui.Regular.Normal.Text
+			if ui.DecorationColor != nil {
+				decorColor = ui.DecorationColor
+			}
+			if ui.Underline {
+				y := pt.Y + font.Height
+				img.Line(image.Pt(pt.X, y), image.Pt(pt.X+lw, y), 0, 0, 1, decorColor, image.ZP)
+			}
+			if ui.LineThrough {
+				y := pt.Y + font.Height/2
+				img.Line(image.Pt(pt.X, y), image.Pt(pt.X+lw, y), 0, 0, 1, decorColor, image.ZP)
+			}
+			if ui.Overline {
+				y := pt.Y
+				img.Line(image.Pt(pt.X, y), image.Pt(pt.X+lw, y), 0, 0, 1, decorColor, image.ZP)
+			}
 		}
 	}
 	ui.orig = orig

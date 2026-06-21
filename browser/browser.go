@@ -6,12 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"io"
 	"io/ioutil"
 	"math"
 	"net/http"
-	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,7 +30,6 @@ import (
 	"github.com/psilva261/mycel/nodes"
 	"github.com/psilva261/mycel/style"
 	"golang.org/x/net/html"
-	"golang.org/x/net/publicsuffix"
 
 	"github.com/mjl-/duit"
 )
@@ -107,9 +107,17 @@ var NewLabelFunc = func(t string, n *nodes.Node) duit.UI {
 	tt := transformText(t, n.Style().TextTransform())
 	return &Label{
 		Label: &duitx.Label{
-			Text:       tt + " ",
-			Font:       n.Font(),
-			WhiteSpace: n.Style().WhiteSpace(),
+			Text:          tt + " ",
+			Font:          n.Font(),
+			WhiteSpace:    n.Style().WhiteSpace(),
+			Halign:        n.Style().TextAlign(),
+			LineHeight:    n.Style().LineHeight(),
+			LetterSpacing: n.Style().LetterSpacing(),
+			WordSpacing:   n.Style().WordSpacing(),
+			Underline:     strings.Contains(n.Style().TextDecoration(), "underline"),
+			LineThrough:   strings.Contains(n.Style().TextDecoration(), "line-through"),
+			Overline:      strings.Contains(n.Style().TextDecoration(), "overline"),
+			TextIndent:    n.Style().TextIndent(),
 		},
 		n: n,
 	}
@@ -323,10 +331,18 @@ func newImage(b *Browser, n *nodes.Node) (ui duit.UI, err error) {
 			return nil, fmt.Errorf("serialize: %w", err)
 		}
 		log.Printf("newImage: xml: %v", xml)
+		// SVG images are cached by content hash so the render()
+		// cleanup can free them along with the rest of imageCache.
+		src = "svg:" + xml[:min(len(xml), 200)] // first 200 chars as cache key
+		if cached, ok := imageCache[src]; ok {
+			i = cached
+			goto img_elem
+		}
 		i, err = img.Svg(dui, xml, dui.Scale(n.Width()), dui.Scale(n.Height()))
 		if err != nil {
 			return nil, fmt.Errorf("img svg %v: %v", xml, err)
 		}
+		imageCache[src] = i
 		goto img_elem
 	} else if n.Data() == "img" {
 		_, s := srcSet(n)
@@ -753,6 +769,13 @@ func (el *Element) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig ima
 		}
 	}
 
+	// Draw background-color for all elements before content.
+	if el.n != nil {
+		if bg, err := st.BoxBackground(); err == nil && bg != nil {
+			dstImg.Draw(self.R.Add(origDraw.Sub(self.R.Min)), bg, nil, image.ZP)
+		}
+	}
+
 	if box, ok := el.UI.(*duitx.Box); ok {
 		if bg, err := st.BoxBackground(); err == nil && bg != nil {
 			box.Background = bg
@@ -895,12 +918,23 @@ func (el *Element) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig ima
 }
 
 func (el *Element) drawBorder(dui *duit.DUI, img *draw.Image, r image.Rectangle, st style.Map) {
-	b, err := st.Tlbr("border")
-	if err != nil || (b.Top == 0 && b.Right == 0 && b.Bottom == 0 && b.Left == 0) {
+	// Read individual border widths (border shorthand is expanded to border-{side}-width etc.)
+	topW, _, _ := style.ParseLength(nil, st.Css("border-top-width"))
+	rightW, _, _ := style.ParseLength(nil, st.Css("border-right-width"))
+	bottomW, _, _ := style.ParseLength(nil, st.Css("border-bottom-width"))
+	leftW, _, _ := style.ParseLength(nil, st.Css("border-left-width"))
+
+	if topW == 0 && rightW == 0 && bottomW == 0 && leftW == 0 {
 		return
 	}
+
+	// Use per-side colors if available, fall back to general border-color.
+	colorStr := st.Css("border-top-color")
+	if colorStr == "" {
+		colorStr = st.BorderColor()
+	}
 	color := dui.Display.Black
-	if c, ok := style.ColorHex(nil, st.BorderColor()); ok {
+	if c, ok := style.ColorHex(nil, colorStr); ok {
 		color = dui.Display.AllocImageMix(draw.Color(c), draw.White)
 		if color != nil {
 			defer color.Free()
@@ -908,10 +942,10 @@ func (el *Element) drawBorder(dui *duit.DUI, img *draw.Image, r image.Rectangle,
 	}
 
 	bs := st.BorderStyle()
-	top := dui.Scale(b.Top)
-	right := dui.Scale(b.Right)
-	bottom := dui.Scale(b.Bottom)
-	left := dui.Scale(b.Left)
+	top := dui.Scale(int(topW))
+	right := dui.Scale(int(rightW))
+	bottom := dui.Scale(int(bottomW))
+	left := dui.Scale(int(leftW))
 
 	if bs == "dotted" || bs == "dashed" {
 		// Simulating dotted/dashed with segments
@@ -1514,7 +1548,14 @@ func (el *Element) FirstFocus(dui *duit.DUI, self *duit.Kid) *image.Point {
 }
 
 func (el *Element) click() (consumed bool) {
-	if ExperimentalJsInsecure {
+	if el.n == nil {
+		if el.Click != nil {
+			e := el.Click()
+			return e.Consumed
+		}
+		return
+	}
+	if ExperimentalJsInsecure && el.b != nil && el.b.js != nil {
 		q := el.n.QueryRef()
 		var res string
 		var err error
@@ -2093,13 +2134,24 @@ type Browser struct {
 	Download func(res chan *string)
 	LocCh    chan string
 	StatusCh chan string
+	DrawCh   chan struct{}
 	opener   mycel.Fetcher
 }
 
 var Headless = false
 
 func NewBrowser(_dui *duit.DUI, initUrl string) (b *Browser) {
-	jar, err := cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})
+	home, err := os.UserHomeDir()
+	if err != nil {
+		log.Fatalf("failed to get home directory: %v", err)
+	}
+	cookiePath := filepath.Join(home, ".mycel", "storage", "cookies.tab")
+	key, err := getOrCreateCookieKey()
+	if err != nil {
+		log.Fatalf("failed to get storage key: %v", err)
+	}
+
+	jar, err := NewLibtabCookieJar(cookiePath, key)
 	if err != nil {
 		log.Fatalf("%v", err)
 	}
@@ -2116,6 +2168,7 @@ func NewBrowser(_dui *duit.DUI, initUrl string) (b *Browser) {
 		fs:       fs.New(),
 		LocCh:    make(chan string, 10),
 		StatusCh: make(chan string, 10),
+		DrawCh:   make(chan struct{}, 10),
 	}
 	b.Website = &Website{b: b}
 	u, err := url.Parse(initUrl)
@@ -2390,6 +2443,39 @@ func (b *Browser) Get(uri *url.URL) (buf []byte, contentType mycel.ContentType, 
 
 func (b *Browser) get(uri *url.URL, pushHistory bool) (buf []byte, contentType mycel.ContentType, err error) {
 	log.Infof("Get %v", uri.String())
+
+	// Handle file:// protocol
+	if uri.Scheme == "file" {
+		buf, err = ioutil.ReadFile(uri.Path)
+		if err != nil {
+			return nil, mycel.ContentType{}, fmt.Errorf("error reading file %v: %w", uri.Path, err)
+		}
+
+		// Detect content type from file extension
+		mimeType := "text/html"
+		if strings.HasSuffix(strings.ToLower(uri.Path), ".css") {
+			mimeType = "text/css"
+		} else if strings.HasSuffix(strings.ToLower(uri.Path), ".js") {
+			mimeType = "application/javascript"
+		} else if strings.HasSuffix(strings.ToLower(uri.Path), ".json") {
+			mimeType = "application/json"
+		} else if strings.HasSuffix(strings.ToLower(uri.Path), ".png") {
+			mimeType = "image/png"
+		} else if strings.HasSuffix(strings.ToLower(uri.Path), ".jpg") || strings.HasSuffix(strings.ToLower(uri.Path), ".jpeg") {
+			mimeType = "image/jpeg"
+		} else if strings.HasSuffix(strings.ToLower(uri.Path), ".gif") {
+			mimeType = "image/gif"
+		}
+
+		contentType, err = mycel.NewContentType(mimeType, uri)
+		if err == nil {
+			contentType.DetectEncoding(buf)
+		}
+		log.Infof("Loaded file %v (%d bytes, %v)", uri.Path, len(buf), mimeType)
+		return buf, contentType, nil
+	}
+
+	// HTTP/HTTPS handling
 	req, err := http.NewRequestWithContext(b.ctx, "GET", uri.String(), nil)
 	if err != nil {
 		return
@@ -2444,7 +2530,57 @@ func (b *Browser) PostForm(uri *url.URL, data url.Values) (buf []byte, contentTy
 
 func (b *Browser) Fetch(method string, u *url.URL, body []byte, headers map[string]string) (buf []byte, contentType mycel.ContentType, status int, statusText string, err error) {
 	log.Infof("Fetch %v %v", method, u.String())
-	var bodyReader *bytes.Reader
+
+	// Handle file:// protocol
+	if u.Scheme == "file" {
+		if method != "GET" && method != "" {
+			err = fmt.Errorf("file:// protocol only supports GET method")
+			status = 405
+			statusText = "Method Not Allowed"
+			return
+		}
+
+		filePath := u.Path
+		buf, err = ioutil.ReadFile(filePath)
+		if err != nil {
+			status = 404
+			statusText = "Not Found"
+			err = fmt.Errorf("error reading file %v: %w", filePath, err)
+			return
+		}
+
+		// Detect content type from file extension
+		mimeType := "text/html"
+		if strings.HasSuffix(strings.ToLower(filePath), ".css") {
+			mimeType = "text/css"
+		} else if strings.HasSuffix(strings.ToLower(filePath), ".js") {
+			mimeType = "application/javascript"
+		} else if strings.HasSuffix(strings.ToLower(filePath), ".json") {
+			mimeType = "application/json"
+		} else if strings.HasSuffix(strings.ToLower(filePath), ".xml") {
+			mimeType = "application/xml"
+		} else if strings.HasSuffix(strings.ToLower(filePath), ".png") {
+			mimeType = "image/png"
+		} else if strings.HasSuffix(strings.ToLower(filePath), ".jpg") || strings.HasSuffix(strings.ToLower(filePath), ".jpeg") {
+			mimeType = "image/jpeg"
+		} else if strings.HasSuffix(strings.ToLower(filePath), ".gif") {
+			mimeType = "image/gif"
+		} else if strings.HasSuffix(strings.ToLower(filePath), ".svg") {
+			mimeType = "image/svg+xml"
+		}
+
+		contentType, err = mycel.NewContentType(mimeType, u)
+		if err == nil {
+			contentType.DetectEncoding(buf)
+		}
+		status = 200
+		statusText = "OK"
+		log.Infof("Loaded file %v (%d bytes, %v)", filePath, len(buf), mimeType)
+		return
+	}
+
+	// HTTP/HTTPS handling
+	var bodyReader io.Reader
 	if body != nil {
 		bodyReader = bytes.NewReader(body)
 	}

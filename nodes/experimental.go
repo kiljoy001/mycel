@@ -18,24 +18,22 @@ func (n *Node) Path() (p string, ok bool) {
 }
 
 func (n *Node) path() (p string, ok bool) {
-	var i int
-	var c *Node
-
 	if n.DomSubtree == nil || n.Type() != html.ElementNode {
 		return
 	}
 	if n.parent == nil {
 		return "/", true
 	}
-	for i, c = range n.parent.Children {
+	elementIdx := 0
+	for _, c := range n.parent.Children {
 		if c == n {
 			break
 		}
 		if c.Type() == html.ElementNode {
-			i++
+			elementIdx++
 		}
 	}
-	p += fmt.Sprintf("/%v", i)
+	p += fmt.Sprintf("/%v", elementIdx)
 	q, ok := n.parent.path()
 	if ok {
 		p = q + p

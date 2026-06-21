@@ -64,7 +64,8 @@ func NewNav() (n *Nav) {
 func (n *Nav) keys(k rune, m draw.Mouse) (e duit.Event) {
 	if k == browser.EnterKey && !b.Loading() {
 		a := n.LocationField.Text
-		if !strings.HasPrefix(strings.ToLower(a), "http") {
+		// Only prepend http:// if there's no scheme at all
+		if !strings.Contains(a, "://") {
 			a = "http://" + a
 		}
 		u, err := url.Parse(a)
@@ -188,6 +189,10 @@ func render() {
 		browser.PrintTree(b.Website.UI)
 	}
 	log.Printf("Render.....")
+	// Clear the screen before rendering to avoid ghost content from the previous page.
+	if dui.Display != nil && dui.Display.Image != nil {
+		dui.Display.Image.Draw(dui.Display.Image.Bounds(), dui.Display.White, nil, image.ZP)
+	}
 	dui.MarkLayout(dui.Top.UI)
 	dui.MarkDraw(dui.Top.UI)
 	dui.Render()
@@ -282,19 +287,31 @@ func Main() (err error) {
 			}
 			if nav, ok := v.(*Nav); ok {
 				nav.LocationField.Text = loc
+				dui.MarkLayout(nav.LocationField)
+				dui.MarkDraw(nav.LocationField)
+				dui.Render()
 			}
 
 		case msg := <-b.StatusCh:
 			if nav, ok := v.(*Nav); ok {
 				if msg == "" {
+					// Page finished loading — wire new Website.UI into the display tree.
 					nav.StatusBar.Text = ""
+					render()
 				} else {
 					nav.StatusBar.Text += msg + "\n"
+					dui.MarkLayout(nav.StatusBar)
+					dui.MarkDraw(nav.StatusBar)
+					dui.Render()
 				}
-				dui.MarkLayout(nav.StatusBar)
-				dui.MarkDraw(nav.StatusBar)
-				dui.Render()
 			}
+
+		case <-b.DrawCh:
+			// JS triggered a DOM change — rebuild the UI tree from the current
+			// live DOM state (Ladybird-style deferred rendering step).
+			log.Printf("Live layout update triggered by JavaScript")
+			b.Website.Relayout()
+			render()
 
 		case err, ok := <-dui.Error:
 			//log.Infof("err=%v", err)

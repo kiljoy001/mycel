@@ -73,7 +73,7 @@ func TestProcessJS2SkipFailure(t *testing.T) {
 	buf := strings.NewReader(h)
 	doc, err := html.Parse(buf)
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatalf("%v", err)
 	}
 	nt := nodes.NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
 	jq, err := ioutil.ReadFile("../js/jquery-3.5.1.js")
@@ -96,11 +96,11 @@ func TestProcessJS2SkipFailure(t *testing.T) {
 	var changed bool
 	s, h, changed, err = js.Start(f, nt, scripts...)
 	if err != nil {
-		t.Errorf(err.Error())
+		t.Errorf("%v", err)
 	}
 	t.Logf("changed = %v", changed)
 	t.Logf("h = %+v", h)
-	if !strings.Contains(h, `<body style="display: none; ">`) {
+	if !strings.Contains(h, `<body style="display: none;">`) {
 		t.Fail()
 	}
 	s.Stop()

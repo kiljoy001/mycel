@@ -247,6 +247,15 @@ func TestCSSRenderingExtensive(t *testing.T) {
 				"b": {Width: 40, Height: 20, X: intPtr(0), Y: intPtr(30)},
 			},
 		},
+		{
+			Name: "nested_percentage_widths_compounding",
+			Html: `<html><body><div id="parent"><div id="child"></div></div></body></html>`,
+			Css:  `*{margin:0;padding:0;} body{width:1280px;} #parent{width:50%;height:100px;} #child{width:90%;height:20px;}`,
+			Expected: map[string]ExpectedDim{
+				"parent": {Width: 640, Height: 100, X: intPtr(0), Y: intPtr(0)},
+				"child":  {Width: 576, Height: 20, X: intPtr(0), Y: intPtr(0)},
+			},
+		},
 	}
 
 	for _, tc := range cases {

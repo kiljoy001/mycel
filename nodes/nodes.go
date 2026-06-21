@@ -486,6 +486,9 @@ func (n *Node) CBItems() (cbis []*Node) {
 		}
 	}
 	for _, c := range n.Children {
+		if c.Type() == html.CommentNode || (c.Type() == html.TextNode && strings.TrimSpace(c.Data()) == "") {
+			continue
+		}
 		if c.CB() == n && c.Css("position") != "absolute" {
 			cbis = append(cbis, c)
 		}

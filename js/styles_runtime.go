@@ -1,7 +1,6 @@
 package js
 
 import (
-	"sort"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -271,15 +270,123 @@ func (js *JS) dispatchLinkEvent(n *nodes.Node, eventType string) {
 	js.TriggerEvent(target.ToObject(js.Runtime), eventType)
 }
 
+func toASCIILower(s string) string {
+	var sb strings.Builder
+	sb.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if 'A' <= c && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		sb.WriteByte(c)
+	}
+	return sb.String()
+}
+
+type cssDecl struct {
+	prop string
+	val  string
+}
+
+func parseInlineStyle(s string) []cssDecl {
+	var res []cssDecl
+	v := strings.TrimSpace(s)
+	if v == "" {
+		return res
+	}
+	depth := 0
+	inQuote := byte(0)
+	start := 0
+	for i := 0; i <= len(v); i++ {
+		ch := byte(';')
+		if i < len(v) {
+			ch = v[i]
+		}
+		if inQuote != 0 {
+			if ch == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"':
+			inQuote = ch
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ';':
+			if depth != 0 {
+				continue
+			}
+			part := strings.TrimSpace(v[start:i])
+			start = i + 1
+			if part == "" {
+				continue
+			}
+			colon := strings.Index(part, ":")
+			if colon <= 0 {
+				continue
+			}
+			k := strings.ToLower(strings.TrimSpace(part[:colon]))
+			val := strings.TrimSpace(part[colon+1:])
+			if k != "" && !strings.Contains(part[colon+1:], ":") {
+				found := false
+				for idx, d := range res {
+					if d.prop == k {
+						res[idx].val = val
+						found = true
+						break
+					}
+				}
+				if !found {
+					res = append(res, cssDecl{prop: k, val: val})
+				}
+			}
+		}
+	}
+	return res
+}
+
+func serializeInlineStyle(decls []cssDecl) string {
+	if len(decls) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	for _, d := range decls {
+		v := strings.TrimSpace(d.val)
+		if v == "" {
+			continue
+		}
+		sb.WriteString(d.prop)
+		sb.WriteString(": ")
+		sb.WriteString(v)
+		sb.WriteString("; ")
+	}
+	res := sb.String()
+	if len(res) > 1 {
+		res = res[:len(res)-1]
+	}
+	return res
+}
+
 func serializeInlineStyleDeclarations(decls map[string]style.Declaration) string {
 	if len(decls) == 0 {
 		return ""
 	}
-	keys := make([]string, 0, len(decls))
+	var keys []string
 	for k := range decls {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	for i := 0; i < len(keys); i++ {
+		for j := i + 1; j < len(keys); j++ {
+			if keys[j] < keys[i] {
+				keys[i], keys[j] = keys[j], keys[i]
+			}
+		}
+	}
 
 	parts := make([]string, 0, len(keys))
 	for _, k := range keys {
@@ -289,16 +396,45 @@ func serializeInlineStyleDeclarations(decls map[string]style.Declaration) string
 		}
 		parts = append(parts, k+": "+v)
 	}
-	return strings.Join(parts, "; ")
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, "; ") + ";"
 }
 
 func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	if n == nil {
 		return
 	}
-	m := style.NewMap(n.DomSubtree)
-	m.SetCss(strings.ToLower(strings.TrimSpace(prop)), val)
-	s := serializeInlineStyleDeclarations(m.Declarations)
+	prop = strings.ToLower(strings.TrimSpace(prop))
+	val = strings.TrimSpace(val)
+
+	styleAttr := n.Attr("style")
+	decls := parseInlineStyle(styleAttr)
+
+	if val == "" {
+		var nextDecls []cssDecl
+		for _, d := range decls {
+			if d.prop != prop {
+				nextDecls = append(nextDecls, d)
+			}
+		}
+		decls = nextDecls
+	} else {
+		found := false
+		for i, d := range decls {
+			if d.prop == prop {
+				decls[i].val = val
+				found = true
+				break
+			}
+		}
+		if !found {
+			decls = append(decls, cssDecl{prop: prop, val: val})
+		}
+	}
+
+	s := serializeInlineStyle(decls)
 	if s == "" {
 		n.RemoveAttribute("style")
 	} else {
@@ -312,10 +448,18 @@ func (js *JS) removeInlineStyleProperty(n *nodes.Node, prop string) string {
 		return ""
 	}
 	prop = strings.ToLower(strings.TrimSpace(prop))
-	m := style.NewMap(n.DomSubtree)
-	old := m.Css(prop)
-	delete(m.Declarations, prop)
-	s := serializeInlineStyleDeclarations(m.Declarations)
+	styleAttr := n.Attr("style")
+	decls := parseInlineStyle(styleAttr)
+	var nextDecls []cssDecl
+	old := ""
+	for _, d := range decls {
+		if d.prop == prop {
+			old = d.val
+		} else {
+			nextDecls = append(nextDecls, d)
+		}
+	}
+	s := serializeInlineStyle(nextDecls)
 	if s == "" {
 		n.RemoveAttribute("style")
 	} else {

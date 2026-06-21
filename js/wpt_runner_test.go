@@ -251,7 +251,11 @@ func runWPT(t *testing.T, relPath string, query string) {
 		t.Skipf("WPT test not found: %v", absPath)
 	}
 
-	doc, err := html.Parse(strings.NewReader(string(data)))
+	htmlStr := string(data)
+	if strings.Contains(relPath, ".sub.") {
+		htmlStr = wptSubstitute(htmlStr)
+	}
+	doc, err := html.Parse(strings.NewReader(htmlStr))
 	if err != nil {
 		t.Fatalf("Parse error: %v", err)
 	}
@@ -308,7 +312,7 @@ func runWPT(t *testing.T, relPath string, query string) {
 		}
 	}
 	f(doc)
-	urlString := "http://localhost/" + relPath
+	urlString := "http://localhost:8888/" + relPath
 	if query != "" {
 		urlString += "?" + query
 	}
@@ -653,9 +657,21 @@ func runWPT(t *testing.T, relPath string, query string) {
 		}
 	}
 
+	hasHarness := false
+	for _, sc := range scripts {
+		if strings.Contains(sc.name, "testharness") {
+			hasHarness = true
+			break
+		}
+	}
+
 	// Process jobs for a bit to allow runner to work
 	t.Logf("Processing job queue...")
-	timeout := time.After(5 * time.Second)
+	timeoutDuration := 5 * time.Second
+	if !hasHarness {
+		timeoutDuration = 50 * time.Millisecond
+	}
+	timeout := time.After(timeoutDuration)
 	simulatedHrefs := make(map[string]bool)
 Loop:
 	for {
@@ -1081,7 +1097,7 @@ func (f *WPTFetcher) GetOpener() mycel.Fetcher {
 func wptSubstitute(code string) string {
 	replacements := map[string]string{
 		"{{host}}":             "localhost",
-		"{{ports[http][0]}}":   "80",
+		"{{ports[http][0]}}":   "8888",
 		"{{ports[http][1]}}":   "8080",
 		"{{ports[https][0]}}":  "443",
 		"{{ports[https][1]}}":  "8443",

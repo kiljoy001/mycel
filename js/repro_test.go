@@ -29,13 +29,13 @@ func TestInlineScriptExecutionAndVisibility(t *testing.T) {
 	r := strings.NewReader(htmlStr)
 	doc, err := html.ParseWithOptions(r, html.ParseOptionEnableScripting(true))
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatalf("%v", err)
 	}
 
 	stylesheets := style.AddOnCSS
 	nodeMap, err := style.FetchNodeMap(doc, stylesheets)
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatalf("%v", err)
 	}
 	nt := nodes.NewNodeTree(doc, style.Map{}, nodeMap, nil)
 

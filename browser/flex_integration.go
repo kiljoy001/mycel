@@ -2,15 +2,11 @@ package browser
 
 import (
 	"image"
-	"sort"
 
 	"9fans.net/go/draw"
 	"github.com/kjk/flex"
 	"github.com/mjl-/duit"
-	"github.com/psilva261/mycel/browser/duitx"
-	log "github.com/psilva261/mycel/logger"
 	"github.com/psilva261/mycel/nodes"
-	"golang.org/x/net/html"
 )
 
 type FlexBox struct {
@@ -95,8 +91,33 @@ func (fb *FlexBox) Print(self *duit.Kid, indent int) {
 func (fb *FlexBox) flexToUI(fn *flex.Node) duit.UI {
 	n, ok := fn.Context.(*nodes.Node)
 	if !ok {
-		// Should not happen if created via Flexify
-		return &duit.Label{Text: "Error: No Context"}
+		// Anonymous container (e.g. inline run wrapper from ctxMixed).
+		// No DOM node — just lay out children inside a Place.
+		if len(fn.Children) == 0 {
+			return &duit.Label{}
+		}
+		pl := &duit.Place{Kids: duit.NewKids()}
+		sortedFns := make([]*flex.Node, 0, len(fn.Children))
+		for _, childFn := range fn.Children {
+			ui := fb.flexToUI(childFn)
+			pl.Kids = append(pl.Kids, &duit.Kid{UI: ui})
+			sortedFns = append(sortedFns, childFn)
+		}
+		pl.Place = func(self *duit.Kid, sizeAvail image.Point) {
+			for i, kid := range pl.Kids {
+				if kid.UI == nil {
+					continue
+				}
+				childFn := sortedFns[i]
+				x := int(childFn.LayoutGetLeft())
+				y := int(childFn.LayoutGetTop())
+				w := int(childFn.LayoutGetWidth())
+				h := int(childFn.LayoutGetHeight())
+				kid.UI.Layout(dui, kid, image.Pt(w, h), true)
+				kid.R = image.Rect(x, y, x+w, y+h)
+			}
+		}
+		return pl
 	}
 
 	// Leaf Nodes (Text, Image, Input...)
@@ -107,36 +128,15 @@ func (fb *FlexBox) flexToUI(fn *flex.Node) duit.UI {
 
 	if len(fn.Children) > 0 {
 		// It's a container. Use duit.Place.
-		type kidWithFn struct {
-			ui duit.UI
-			fn *flex.Node
-		}
-		kidsWithFns := make([]kidWithFn, len(fn.Children))
+		// Preserve original Yoga child order — do NOT sort by z-index here.
+		// Yoga has already computed positions based on flex layout order.
+		// Sorting afterwards scrambles which position goes with which element.
+		// z-index affects paint order (handled by duit draw order), not layout position.
+		kids := make([]duit.UI, len(fn.Children))
+		sortedFns := make([]*flex.Node, len(fn.Children))
 		for i, childFn := range fn.Children {
-			kidsWithFns[i] = kidWithFn{
-				ui: fb.flexToUI(childFn),
-				fn: childFn,
-			}
-		}
-
-		// Sort by z-index
-		sort.SliceStable(kidsWithFns, func(i, j int) bool {
-			zi := 0
-			zj := 0
-			if ni, ok := kidsWithFns[i].fn.Context.(*nodes.Node); ok {
-				zi, _ = ni.Style().ZIndex()
-			}
-			if nj, ok := kidsWithFns[j].fn.Context.(*nodes.Node); ok {
-				zj, _ = nj.Style().ZIndex()
-			}
-			return zi < zj
-		})
-
-		kids := make([]duit.UI, len(kidsWithFns))
-		sortedFns := make([]*flex.Node, len(kidsWithFns))
-		for i, kwf := range kidsWithFns {
-			kids[i] = kwf.ui
-			sortedFns[i] = kwf.fn
+			kids[i] = fb.flexToUI(childFn)
+			sortedFns[i] = childFn
 		}
 
 		pl := &duit.Place{
@@ -150,12 +150,20 @@ func (fb *FlexBox) flexToUI(fn *flex.Node) duit.UI {
 
 		// The Layout function for the Place.
 		// It maps the flex calculated positions to the duit kids.
+		isRow := fn.Style.FlexDirection == flex.FlexDirectionRow ||
+			fn.Style.FlexDirection == flex.FlexDirectionRowReverse
 		pl.Place = func(self *duit.Kid, sizeAvail image.Point) {
-			// Apply text-align to container's children
+			// For row containers: Yoga already applied justify-content (mapped from
+			// text-align), so use Yoga's computed positions directly.
+			// For column containers: apply manual text-align centering for block
+			// children that have intrinsic width smaller than the container.
 			align := n.Style().TextAlign()
 			containerWidth := int(fn.LayoutGetWidth())
 
 			for i, kid := range pl.Kids {
+				if kid.UI == nil {
+					continue
+				}
 				childFn := sortedFns[i]
 
 				x := int(childFn.LayoutGetLeft())
@@ -163,21 +171,30 @@ func (fb *FlexBox) flexToUI(fn *flex.Node) duit.UI {
 				w := int(childFn.LayoutGetWidth())
 				h := int(childFn.LayoutGetHeight())
 
-				// Layout the child with its fixed size
+				// Layout the child with its flex-allocated size.
 				kid.UI.Layout(dui, kid, image.Pt(w, h), true)
 
-				// Apply text-align offset if container has text-align set
-				if align != duit.HalignLeft && containerWidth > w {
-					switch align {
-					case duit.HalignMiddle:
-						x += (containerWidth - w) / 2
-					case duit.HalignRight:
-						x += containerWidth - w
+				// Manual centering only for column containers — row containers
+				// use Yoga's justify-content for horizontal positioning.
+				if !isRow && align != duit.HalignLeft {
+					contentW := flexContentWidth(childFn)
+					if contentW <= 0 || contentW >= containerWidth {
+						contentW = w
+					}
+
+					if containerWidth > contentW {
+						switch align {
+						case duit.HalignMiddle:
+							x = (containerWidth - contentW) / 2
+						case duit.HalignRight:
+							x = containerWidth - contentW
+						}
+						kid.R = image.Rect(x, y, x+contentW, y+h)
+						continue
 					}
 				}
 
-				// Position it
-				// Note: duit.Place coordinates are relative to the Place's origin.
+				// Position it using Yoga's computed coordinates.
 				kid.R = image.Rect(x, y, x+w, y+h)
 			}
 		}
@@ -189,6 +206,10 @@ func (fb *FlexBox) flexToUI(fn *flex.Node) duit.UI {
 			n:  n,
 		}
 		n.Rectangular = el
+		// Wire up link navigation for anchor elements.
+		if n.Data() == "a" {
+			el.makeLink(n.Attr("href"))
+		}
 		return el
 	}
 
@@ -208,20 +229,27 @@ func (fb *FlexBox) flexToUI(fn *flex.Node) duit.UI {
 		return &duit.Label{}
 	}
 
-	// Apply text-align wrapper if needed
-	// Check if the parent node has text-align set
-	if parentNode := n.ParentNode(); parentNode != nil {
-		align := parentNode.Style().TextAlign()
-		// Only wrap if alignment is not default (left) and this is inline/text content
-		if align != duit.HalignLeft && (n.Type() == html.TextNode || n.Style().Display() == "inline") {
-			log.Printf("TextAligner: wrapping node type=%v display=%v align=%v text=%q",
-				n.Type(), n.Style().Display(), align, n.Data())
-			return &duitx.TextAligner{
-				Align: align,
-				UI:    ui,
-			}
+	return ui
+}
+
+// flexContentWidth returns the actual used width of a flex node's content by
+// walking to leaf nodes (nodes with measure functions = text/inputs) and
+// finding the rightmost edge. This gives the true content width, ignoring
+// stretch that expands containers to container width.
+func flexContentWidth(fn *flex.Node) int {
+	// Leaf with measure function: this is the intrinsic size
+	if fn.Measure != nil {
+		return int(fn.LayoutGetWidth())
+	}
+	if len(fn.Children) == 0 {
+		return int(fn.LayoutGetWidth())
+	}
+	maxRight := 0
+	for _, child := range fn.Children {
+		right := int(child.LayoutGetLeft()) + flexContentWidth(child)
+		if right > maxRight {
+			maxRight = right
 		}
 	}
-
-	return ui
+	return maxRight
 }

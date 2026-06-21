@@ -60,7 +60,7 @@ func TestArrange(t *testing.T) {
 			html.ParseOptionEnableScripting(false),
 		)
 		if err != nil {
-			t.Fatalf(err.Error())
+			t.Fatalf("%v", err)
 		}
 		nodeMap := make(map[*html.Node]style.Map)
 		nt := nodes.NewNodeTree(doc, style.Map{}, nodeMap, nil)
@@ -169,7 +169,7 @@ func TestNodeToBoxNoscript(t *testing.T) {
 		html.ParseOptionEnableScripting(false),
 	)
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatalf("%v", err)
 	}
 	nodeMap := make(map[*html.Node]style.Map)
 	body := grep(doc, "body")
@@ -282,15 +282,7 @@ func TestInlining(t *testing.T) {
 }
 
 func TestInlining2(t *testing.T) {
-	htm := `
-		<body>
-			<span id="outer">
-				<span id="sp1">[</span>
-				<a href="http://example.com">edit</a>
-				<span id="sp2">]</span>
-			</span>
-		</body>
-	`
+	htm := `<body><span id="outer"><span id="sp1">[</span><a href="http://example.com">edit</a><span id="sp2">]</span></span></body>`
 	nt, boxed, err := digestHtm(htm)
 	if err != nil {
 		t.Fatalf("digest: %v", err)
@@ -518,14 +510,22 @@ func TestWidths(t *testing.T) {
 	if err != nil {
 		t.Fatalf("digest: %v", err)
 	}
+	t.Logf("body: %s, width: %d", nt.Data(), nt.Width())
 	if nt.Data() != "body" || nt.Width() != 1280 {
-		t.Fail()
+		t.Errorf("Expected body width 1280, got %d", nt.Width())
 	}
-	if main := nt.Find("main"); main.Width() != 640 {
-		t.Fail()
+	main := nt.Find("main")
+	t.Logf("main: width: %d", main.Width())
+	if main.Width() != 640 {
+		t.Errorf("Expected main width 640, got %d", main.Width())
 	}
-	if p := nt.Find("p"); p.Width() != 576 {
-		t.Fail()
+	p := nt.Find("p")
+	for curr := p; curr != nil; curr = curr.ParentNode() {
+		t.Logf("Node %s: styleWidth = %d", curr.Data(), curr.Style().Width())
+	}
+	t.Logf("p: width: %d", p.Width())
+	if p.Width() != 576 {
+		t.Errorf("Expected p width 576, got %d", p.Width())
 	}
 }
 

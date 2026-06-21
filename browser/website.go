@@ -23,9 +23,68 @@ const (
 )
 
 type Website struct {
-	b *Browser
+	b    *Browser
+	csss []string // CSS sources kept for live relayout
 	duit.UI
 	mycel.ContentType
+}
+
+// Relayout rebuilds the duit UI tree from the current live DOM state without
+// re-running JS or re-fetching resources. This is the equivalent of Ladybird's
+// "update_the_rendering" step triggered after JS DOM mutations.
+func (w *Website) Relayout() {
+	if w.b.js == nil {
+		return
+	}
+	// Get the root node the JS engine is operating on.
+	root := w.b.js.Root
+	if root == nil {
+		return
+	}
+
+	// Serialize the current live DOM state (includes all JS mutations).
+	htm, err := root.Serialized()
+	if err != nil {
+		log.Errorf("Relayout: serialize: %v", err)
+		return
+	}
+
+	// Re-parse with existing CSS — no JS re-execution.
+	doc, err := html.ParseWithOptions(
+		strings.NewReader(htm),
+		html.ParseOptionEnableScripting(ExperimentalJsInsecure),
+	)
+	if err != nil {
+		log.Errorf("Relayout: parse: %v", err)
+		return
+	}
+
+	nodeMap := make(map[*html.Node]style.Map)
+	for _, css := range w.csss {
+		nm, err := style.FetchNodeMap(doc, css)
+		if err == nil {
+			style.MergeNodeMaps(nodeMap, nm)
+		}
+	}
+
+	body := grep(doc, "body")
+	if body == nil {
+		return
+	}
+
+	nt := nodes.NewNodeTree(body, style.Map{}, nodeMap, &nodes.Node{})
+
+	var scroller *duitx.Scroll
+	var rootUI duit.UI
+	if nt.Style().IsGrid() {
+		rootUI = NewGridBox(w.b, nt)
+	} else {
+		rootUI = NewFlexBox(w.b, nt)
+	}
+	scroller = duitx.NewScroll(dui, rootUI)
+	w.UI = scroller
+	w.b.fs.SetDOM(nt)
+	log.Printf("Relayout done")
 }
 
 func (w *Website) layout(f mycel.Fetcher, htm string, layouting int) {
@@ -163,6 +222,7 @@ func (w *Website) layout(f mycel.Fetcher, htm string, layouting int) {
 			log.Printf("Using GridBox layout for grid container root")
 			rootUI = NewGridBox(w.b, nt)
 		} else {
+			log.Printf("Using FlexBox layout for root")
 			rootUI = NewFlexBox(w.b, nt)
 		}
 		scroller = duitx.NewScroll(dui, rootUI)
@@ -176,6 +236,8 @@ func (w *Website) layout(f mycel.Fetcher, htm string, layouting int) {
 		log.Infof("Headless: UI creation skipped")
 	}
 
+	// Store CSS sources so live relayout can reuse them without re-fetching.
+	w.csss = csss
 	w.b.fs.Update(f.Origin().String(), htm, csss, scripts)
 	w.b.fs.SetDOM(nt)
 }

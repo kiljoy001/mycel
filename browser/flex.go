@@ -2,15 +2,54 @@ package browser
 
 import (
 	"image"
+	"math"
 	"strconv"
 	"strings"
 
 	"github.com/kjk/flex"
 	"github.com/mjl-/duit"
+	"github.com/psilva261/mycel/js"
 	"github.com/psilva261/mycel/nodes"
 	"github.com/psilva261/mycel/style"
 	"golang.org/x/net/html"
 )
+
+type SimpleRect struct {
+	r image.Rectangle
+}
+
+func (s SimpleRect) Rect() image.Rectangle {
+	return s.r
+}
+
+func init() {
+	js.LayoutHook = func(root *nodes.Node) {
+		fRoot := Flexify(root)
+		if fRoot == nil {
+			return
+		}
+		var apply func(*flex.Node, float32, float32)
+		apply = func(fn *flex.Node, parentX, parentY float32) {
+			if fn == nil {
+				return
+			}
+			n, ok := fn.Context.(*nodes.Node)
+			if ok && n != nil {
+				x := parentX + fn.LayoutGetLeft()
+				y := parentY + fn.LayoutGetTop()
+				w := fn.LayoutGetWidth()
+				h := fn.LayoutGetHeight()
+				n.Rectangular = SimpleRect{
+					r: image.Rect(int(x), int(y), int(x+w), int(y+h)),
+				}
+				for _, child := range fn.Children {
+					apply(child, x, y)
+				}
+			}
+		}
+		apply(fRoot, 0, 0)
+	}
+}
 
 // Flexify converts a nodes.Node tree into a flex.Node tree,
 // applies the CSS styles, calculates the layout, and returns the root flex node.
@@ -65,13 +104,204 @@ func createFlexNode(n *nodes.Node) *flex.Node {
 		return fn
 	}
 
-	for _, c := range n.Children {
-		if c.IsDisplayNone() {
-			continue
+	// Replaced/intrinsic-size elements: give them a measure function and opt
+	// out of stretch so flex uses their intrinsic width.
+	tag := strings.ToLower(n.Data())
+	if tag == "input" || tag == "button" {
+		if n.Css("align-self") == "" {
+			fn.StyleSetAlignSelf(flex.AlignFlexStart)
 		}
-		if c.Type() == html.ElementNode || c.Type() == html.TextNode {
+		fn.SetMeasureFunc(func(node *flex.Node, width float32, widthMode flex.MeasureMode, height float32, heightMode flex.MeasureMode) flex.Size {
+			text := n.Attr("value")
+			if text == "" {
+				text = strings.TrimSpace(n.ContentString(false))
+			}
+			if text == "" {
+				text = " "
+			}
+			// Use the node's font if available; fall back to 8px/char estimate.
+			font := n.Font()
+			var w float32
+			if font != nil {
+				w = float32(font.StringWidth(text))
+			} else {
+				w = float32(len(text) * 8)
+			}
+			// Add horizontal padding for button chrome (~20px) and fixed height (~30px).
+			return flex.Size{Width: w + 20, Height: 30}
+		})
+		return fn
+	}
+
+	// Images: use HTML width/height attributes if available, else CSS explicit size.
+	if tag == "img" {
+		if n.Css("align-self") == "" {
+			fn.StyleSetAlignSelf(flex.AlignFlexStart)
+		}
+		fn.SetMeasureFunc(func(node *flex.Node, width float32, widthMode flex.MeasureMode, height float32, heightMode flex.MeasureMode) flex.Size {
+			// Try CSS width/height first
+			w := n.Style().Width()
+			h := n.Style().Height()
+			// Fall back to HTML width/height attributes
+			if w <= 0 {
+				if attrW := n.Attr("width"); attrW != "" {
+					if pw, err := strconv.Atoi(attrW); err == nil {
+						w = pw
+					}
+				}
+			}
+			if h <= 0 {
+				if attrH := n.Attr("height"); attrH != "" {
+					if ph, err := strconv.Atoi(attrH); err == nil {
+						h = ph
+					}
+				}
+			}
+			// If width mode is AtMost or Exactly, respect the constraint
+			if widthMode == flex.MeasureModeExactly {
+				w = int(width)
+			} else if widthMode == flex.MeasureModeAtMost && w > int(width) {
+				w = int(width)
+			}
+			if w <= 0 {
+				w = 16 // Tiny fallback for layout stability
+			}
+			if h <= 0 {
+				// Maintain aspect ratio if only width is known, else default
+				h = w
+			}
+			return flex.Size{Width: float32(w), Height: float32(h)}
+		})
+		return fn
+	}
+
+	// For explicit flex/grid containers or explicit flex-direction, the author
+	// controls the layout — just add children directly without reformatting.
+	if n.IsFlex() || n.Css("flex-direction") != "" {
+		for _, c := range n.Children {
+			if c.IsDisplayNone() {
+				continue
+			}
+			if c.Type() == html.ElementNode || c.Type() == html.TextNode {
+				childFn := createFlexNode(c)
+				fn.InsertChild(childFn, len(fn.Children))
+			}
+		}
+		return fn
+	}
+
+	// Ladybird-style formatting context selection:
+	// Scan children to determine if this is a block or inline formatting context.
+	// If all children are inline-level, use IFC (row+wrap).
+	// If mixed, group consecutive inline runs into anonymous row containers.
+	//
+	// Exception: if align-items is explicitly set, the author is treating this
+	// as a flex container — respect column (BFC) mode to honour the alignment.
+	if n.Css("align-items") != "" {
+		fn.StyleSetFlexDirection(flex.FlexDirectionColumn)
+		for _, c := range n.Children {
+			if c.IsDisplayNone() {
+				continue
+			}
+			if c.Type() == html.ElementNode || c.Type() == html.TextNode {
+				childFn := createFlexNode(c)
+				fn.InsertChild(childFn, len(fn.Children))
+			}
+		}
+		return fn
+	}
+
+	ctx := classifyChildren(n)
+
+	switch ctx {
+	case ctxAllInline:
+		// Inline formatting context — row + wrap.
+		// Yoga handles line breaking via flex-wrap.
+		fn.StyleSetFlexDirection(flex.FlexDirectionRow)
+		fn.StyleSetFlexWrap(flex.WrapWrap)
+		if n.Css("align-self") == "" {
+			fn.StyleSetAlignSelf(flex.AlignFlexStart)
+		}
+		// Map text-align to justify-content for row containers.
+		// Only for anonymous inline-run wrappers (mixed context) —
+		// NOT for top-level containers. `text-align: center` on body
+		// should center lines within the block, not justify-content
+		// the whole page to center.
+		// We detect this by checking if text-align is inherited vs
+		// declared via the Css() method which traverses parents — if
+		// the value is set but not in our own Declarations, it's inherited.
+		if n.Css("justify-content") == "" {
+			// Check that text-align is declared directly on this node, not inherited
+			if _, ok := n.Declarations["text-align"]; ok {
+				switch n.Style().TextAlign() {
+				case duit.HalignMiddle:
+					fn.StyleSetJustifyContent(flex.JustifyCenter)
+				case duit.HalignRight:
+					fn.StyleSetJustifyContent(flex.JustifyFlexEnd)
+				}
+			}
+		}
+		inlineChildren := collectInlineChildren(n)
+		for _, c := range inlineChildren {
 			childFn := createFlexNode(c)
 			fn.InsertChild(childFn, len(fn.Children))
+		}
+
+	case ctxMixed:
+		// Mixed block/inline — BFC (column). Group consecutive inline runs into
+		// anonymous row containers, equivalent to Ladybird's anonymous block boxes.
+		fn.StyleSetFlexDirection(flex.FlexDirectionColumn)
+		var inlineRun []*nodes.Node
+		flushInlineRun := func() {
+			if len(inlineRun) == 0 {
+				return
+			}
+			// Create anonymous row container for this inline run.
+			anon := flex.NewNode()
+			anon.StyleSetFlexDirection(flex.FlexDirectionRow)
+			anon.StyleSetFlexWrap(flex.WrapWrap)
+			// Inherit text-align from parent as justify-content.
+			switch n.Style().TextAlign() {
+			case duit.HalignMiddle:
+				anon.StyleSetJustifyContent(flex.JustifyCenter)
+			case duit.HalignRight:
+				anon.StyleSetJustifyContent(flex.JustifyFlexEnd)
+			}
+			for _, ic := range inlineRun {
+				childFn := createFlexNode(ic)
+				anon.InsertChild(childFn, len(anon.Children))
+			}
+			fn.InsertChild(anon, len(fn.Children))
+			inlineRun = nil
+		}
+		for _, c := range n.Children {
+			if c.IsDisplayNone() {
+				continue
+			}
+			if c.Type() != html.ElementNode && c.Type() != html.TextNode {
+				continue
+			}
+			if isInlineLevel(c) {
+				inlineRun = append(inlineRun, c)
+			} else {
+				flushInlineRun()
+				childFn := createFlexNode(c)
+				fn.InsertChild(childFn, len(fn.Children))
+			}
+		}
+		flushInlineRun()
+
+	default: // ctxAllBlock
+		// Pure block formatting context — column, children stack vertically.
+		fn.StyleSetFlexDirection(flex.FlexDirectionColumn)
+		for _, c := range n.Children {
+			if c.IsDisplayNone() {
+				continue
+			}
+			if c.Type() == html.ElementNode || c.Type() == html.TextNode {
+				childFn := createFlexNode(c)
+				fn.InsertChild(childFn, len(fn.Children))
+			}
 		}
 	}
 
@@ -79,11 +309,11 @@ func createFlexNode(n *nodes.Node) *flex.Node {
 }
 
 func applyStyles(n *nodes.Node, fn *flex.Node) {
-	// Dimensions
-	if w, err := n.CssPx("width"); err == nil {
+	// Dimensions — use Style().Width()/Height() which handle box-sizing: border-box
+	if w := n.Style().Width(); w > 0 {
 		fn.StyleSetWidth(float32(w))
 	}
-	if h, err := n.CssPx("height"); err == nil {
+	if h := n.Style().Height(); h > 0 {
 		fn.StyleSetHeight(float32(h))
 	}
 
@@ -167,7 +397,9 @@ func applyStyles(n *nodes.Node, fn *flex.Node) {
 		fn.StyleSetDisplay(flex.DisplayFlex)
 	}
 
-	// Flex Direction — only set on flex containers, let Yoga default for others
+	// Flex Direction — only set for explicit flex containers here.
+	// For non-flex containers, direction is set by createFlexNode based on
+	// classifyChildren() (Ladybird-style formatting context detection).
 	if n.IsFlex() || n.Css("flex-direction") != "" {
 		if n.IsFlexDirectionRow() {
 			fn.StyleSetFlexDirection(flex.FlexDirectionRow)
@@ -204,8 +436,40 @@ func applyStyles(n *nodes.Node, fn *flex.Node) {
 	// Padding
 	applyEdgeStyles(fn, n, "padding", fn.StyleSetPadding, fn.StyleSetPaddingPercent)
 
-	// Margin
+	// Margin — with basic BFC margin collapsing for column contexts.
+	// CSS spec: in a block formatting context, adjacent vertical margins
+	// collapse to the larger value (not additive).
 	applyEdgeStyles(fn, n, "margin", fn.StyleSetMargin, fn.StyleSetMarginPercent)
+
+	// Simple margin collapsing: if this node is in a column context (BFC)
+	// and has a previous visible block sibling, collapse top margins.
+	if p, ok := n.Parent(); ok {
+		pStyle := p.Style()
+		isBFC := !pStyle.IsFlex() && pStyle.Css("flex-direction") == ""
+		if isBFC {
+			var prevMarginBottom float32
+			for s := n.PrevSibling(); s != nil; s = s.PrevSibling() {
+				if s.IsDisplayNone() {
+					continue
+				}
+				if s.Type() != html.ElementNode && s.Type() != html.TextNode {
+					continue
+				}
+				// Found the previous visible sibling — get its bottom margin.
+				prevMarginBottom = getMarginEdge(s, flex.EdgeBottom)
+				break
+			}
+			if prevMarginBottom > 0 {
+				myTop := getMarginEdge(n, flex.EdgeTop)
+				if myTop > 0 {
+					collapsed := float32(math.Max(float64(prevMarginBottom), float64(myTop)))
+					fn.StyleSetMargin(flex.EdgeTop, collapsed)
+					// Don't modify the previous sibling's margin — it may be shared
+					// with other elements. Yoga will use the larger value.
+				}
+			}
+		}
+	}
 
 	// Gap simulation (overrides/augments margins if needed)
 	if p, ok := n.Parent(); ok && p.Style().IsFlex() {
@@ -373,3 +637,112 @@ func parseWrap(s string) flex.Wrap {
 		return flex.WrapNoWrap
 	}
 }
+
+type childContext int
+
+const (
+	ctxAllBlock  childContext = iota // all children are block-level
+	ctxAllInline                    // all children are inline-level
+	ctxMixed                        // mix of block and inline children
+)
+
+// isInlineLevel returns true if a node is inline-level per CSS spec.
+// Text nodes are always inline. Elements are inline if their display is
+// inline/inline-block/inline-flex, or if they are known inline HTML tags.
+func isInlineLevel(n *nodes.Node) bool {
+	if n.Type() == html.TextNode {
+		return true
+	}
+	if n.Type() != html.ElementNode {
+		return false
+	}
+	display := n.Css("display")
+	if display == "inline" || display == "inline-block" || display == "inline-flex" {
+		return true
+	}
+	if display == "block" || display == "flex" || display == "grid" || display == "table" {
+		return false
+	}
+	// Known inline HTML tags per CSS spec.
+	switch strings.ToLower(n.Data()) {
+	case "a", "abbr", "acronym", "b", "bdo", "big", "br", "button", "cite",
+		"code", "dfn", "em", "i", "img", "input", "kbd", "label", "map",
+		"object", "output", "q", "s", "samp", "select", "small", "span",
+		"strong", "sub", "sup", "textarea", "time", "tt", "u", "var":
+		return true
+	}
+	return false
+}
+
+// classifyChildren scans the direct children of n and determines the
+// formatting context: all inline (IFC), all block (BFC), or mixed.
+// This mirrors Ladybird's TreeBuilder logic for detecting formatting contexts.
+func classifyChildren(n *nodes.Node) childContext {
+	hasInline := false
+	hasBlock := false
+	for _, c := range n.Children {
+		if c.IsDisplayNone() {
+			continue
+		}
+		if c.Type() != html.ElementNode && c.Type() != html.TextNode {
+			continue
+		}
+		// Whitespace-only text nodes don't count as meaningful inline content
+		// when determining mixed context (they'll be included in inline runs).
+		if c.Type() == html.TextNode && strings.TrimSpace(c.Data()) == "" {
+			continue
+		}
+		if isInlineLevel(c) {
+			hasInline = true
+		} else {
+			hasBlock = true
+		}
+	}
+	if hasInline && hasBlock {
+		return ctxMixed
+	}
+	if hasInline {
+		return ctxAllInline
+	}
+	return ctxAllBlock
+}
+
+// collectInlineChildren returns all visible inline children of n in order.
+func collectInlineChildren(n *nodes.Node) []*nodes.Node {
+	result := make([]*nodes.Node, 0, len(n.Children))
+	for _, c := range n.Children {
+		if c.IsDisplayNone() {
+			continue
+		}
+		if c.Type() == html.ElementNode || c.Type() == html.TextNode {
+			result = append(result, c)
+		}
+	}
+	return result
+}
+
+// getMarginEdge reads the raw margin value for an edge from CSS.
+// This is used for margin collapsing calculations.
+func getMarginEdge(n *nodes.Node, edge flex.Edge) float32 {
+	marginBase := "margin"
+	switch edge {
+	case flex.EdgeTop:
+		marginBase = "margin-top"
+	case flex.EdgeRight:
+		marginBase = "margin-right"
+	case flex.EdgeBottom:
+		marginBase = "margin-bottom"
+	case flex.EdgeLeft:
+		marginBase = "margin-left"
+	}
+	if val := n.Css(marginBase); val != "" {
+		f, unit, err := style.ParseLength(nil, val)
+		if err == nil {
+			if unit != "%" {
+				return float32(f)
+			}
+		}
+	}
+	return 0
+}
+

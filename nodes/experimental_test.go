@@ -22,14 +22,22 @@ func TestPath(t *testing.T) {
 	</html>`)
 	doc, err := html.Parse(buf)
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatalf("%v", err)
 	}
 	nt := NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
-	p := nt.Children[0].Children[1].Children[0]
-	a := p.Children[2]
+	pList, err := nt.Query("p")
+	if err != nil || len(pList) == 0 {
+		t.Fatalf("p not found: %v", err)
+	}
+	p := pList[0]
+	aList, err := p.Query("a")
+	if err != nil || len(aList) == 0 {
+		t.Fatalf("a not found: %v", err)
+	}
+	a := aList[0]
 	fmt.Printf("%v\n", a.Data())
-	if p, _ := a.Path(); p != mycel.PathPrefix+"/0/1/0/2" {
-		t.Fatalf("%v", p)
+	if path, _ := a.Path(); path != mycel.PathPrefix+"/0/1/0/2" {
+		t.Fatalf("%v", path)
 	}
 }
 
@@ -46,7 +54,7 @@ func TestQuery(t *testing.T) {
 	</html>`)
 	doc, err := html.Parse(buf)
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatalf("%v", err)
 	}
 	nt := NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
 	res, _ := nt.Query("b")

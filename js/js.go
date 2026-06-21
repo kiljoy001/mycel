@@ -2,6 +2,7 @@ package js
 
 import (
 	"fmt"
+	"net/url"
 	"sync"
 	"time"
 
@@ -14,7 +15,8 @@ import (
 var timeout = 60 * time.Second
 
 var (
-	instances sync.Map
+	instances  sync.Map
+	LayoutHook func(root *nodes.Node)
 )
 
 type JS struct {
@@ -72,6 +74,15 @@ type JS struct {
 	// Live layout: non-blocking signal channel for DOM mutations
 	// that should trigger a re-layout of the duit tree.
 	RelayoutChan chan struct{}
+
+	historyStack []historyEntry
+	historyIndex int
+}
+
+type historyEntry struct {
+	state goja.Value
+	title string
+	url   *url.URL
 }
 
 func (js *JS) CompleteLoading() {
@@ -118,6 +129,14 @@ func (js *JS) call(fn, cmd string, args ...string) (resp string, err error) {
 
 // Start with pre-defined scripts
 func Start(f mycel.Fetcher, nt *nodes.Node, scripts ...string) (js *JS, resHtm string, changed bool, err error) {
+	var originURL *url.URL
+	if f != nil {
+		originURL = f.Origin()
+	}
+	if originURL == nil {
+		originURL, _ = url.Parse("http://localhost/")
+	}
+
 	js = &JS{
 		Runtime:           goja.New(),
 		Root:              nt,
@@ -139,6 +158,10 @@ func Start(f mycel.Fetcher, nt *nodes.Node, scripts ...string) (js *JS, resHtm s
 		linkEventState:    make(map[*nodes.Node]string),
 		nullableNullAttrs: make(map[uintptr]map[string]bool),
 		RelayoutChan:      make(chan struct{}, 1),
+		historyStack: []historyEntry{
+			{state: goja.Null(), title: "", url: originURL},
+		},
+		historyIndex: 0,
 	}
 
 	js.initPrototypes()
@@ -344,7 +367,10 @@ func (js *JS) RunEventLoop() {
 	}
 }
 
-// TriggerClick, and return the result html
+// TriggerClick fires a click event on the element matching selector.
+// Returns ok=true only if a JS event listener was registered for the click,
+// meaning JS consumed it. If no listener exists, ok=false lets the native
+// link handler (makeLink) navigate instead.
 func (js *JS) TriggerClick(selector string) (newHTML string, ok bool, err error) {
 	if js.Root == nil {
 		return "", false, fmt.Errorf("no root")
@@ -353,8 +379,48 @@ func (js *JS) TriggerClick(selector string) (newHTML string, ok bool, err error)
 	if err != nil || len(ns) == 0 {
 		return "", false, err
 	}
+	n := ns[0]
 
-	// Simply mark as changed for now. In a real DOM we'd trigger events.
+	// Check if this element or any ancestor has a JS click listener registered.
+	nodeObj := js.wrapNode(n)
+	if nodeObj == nil {
+		return "", false, nil
+	}
+	obj := nodeObj.ToObject(js.Runtime)
+
+	hasClickListener := false
+	if obj != nil {
+		if listeners, exists := js.listeners[obj]; exists {
+			if _, hasClick := listeners["click"]; hasClick {
+				hasClickListener = len(listeners["click"]) > 0
+			}
+		}
+	}
+
+	// Also check for inline onclick attribute.
+	if !hasClickListener && n.Attr("onclick") != "" {
+		hasClickListener = true
+	}
+
+	if !hasClickListener {
+		// No JS handler — let native makeLink handle it.
+		return "", false, nil
+	}
+
+	// Fire the click event through the JS engine.
+	js.QueueJob(func() {
+		call := goja.FunctionCall{
+			This: nodeObj,
+			Arguments: []goja.Value{
+				js.Runtime.ToValue(map[string]interface{}{
+					"type":    "click",
+					"bubbles": true,
+				}),
+			},
+		}
+		js.dispatchEventJS(call)
+	})
+
 	newHTML, err = js.Root.Serialized()
 	ok = err == nil
 	return
@@ -383,32 +449,39 @@ func (js *JS) OnMutation(parent, child *nodes.Node, offset int, removal bool) {
 }
 
 func (js *JS) notifyMutation(obs *goja.Object, parent, child *nodes.Node, offset int, removal bool) {
-	js.QueueJob(func() {
-		callback := obs.Get("__callback")
-		if callback == nil {
-			return
-		}
-		call, ok := goja.AssertFunction(callback)
-		if !ok {
-			return
-		}
+	callback := obs.Get("__callback")
+	if callback == nil {
+		return
+	}
+	call, ok := goja.AssertFunction(callback)
+	if !ok {
+		return
+	}
 
-		record := js.Runtime.NewObject()
-		record.Set("type", "childList")
-		record.Set("target", js.wrapNode(parent))
-		if removal {
-			record.Set("removedNodes", js.wrapNodeList([]*nodes.Node{child}))
-			record.Set("addedNodes", js.wrapNodeList(nil))
-		} else {
-			record.Set("addedNodes", js.wrapNodeList([]*nodes.Node{child}))
-			record.Set("removedNodes", js.wrapNodeList(nil))
-		}
+	record := js.Runtime.NewObject()
+	record.Set("type", "childList")
+	record.Set("target", js.wrapNode(parent))
+	if removal {
+		record.Set("removedNodes", js.wrapNodeList([]*nodes.Node{child}))
+		record.Set("addedNodes", js.wrapNodeList(nil))
+	} else {
+		record.Set("addedNodes", js.wrapNodeList([]*nodes.Node{child}))
+		record.Set("removedNodes", js.wrapNodeList(nil))
+	}
 
-		_, err := call(goja.Undefined(), js.Runtime.ToValue([]any{record}), js.Runtime.ToValue(obs))
-		if err != nil {
-			log.Errorf("MutationObserver callback error: %v", err)
+	// Call synchronously. We are already in a JS execution context
+	// (called from DOM mutation methods invoked by running JS).
+	// Deferring to the event loop goroutine causes two goroutines
+	// to touch goja.Runtime simultaneously — a data race.
+	defer func() {
+		if r := recover(); r != nil {
+			log.Errorf("MutationObserver callback panic (recovered): %v", r)
 		}
-	})
+	}()
+	_, err := call(goja.Undefined(), js.Runtime.ToValue([]any{record}), js.Runtime.ToValue(obs))
+	if err != nil {
+		log.Errorf("MutationObserver callback error: %v", err)
+	}
 }
 
 func (js *JS) OnCharacterDataModified(node *nodes.Node) {
@@ -423,26 +496,29 @@ func (js *JS) OnCharacterDataModified(node *nodes.Node) {
 }
 
 func (js *JS) notifyCharacterDataMutation(obs *goja.Object, node *nodes.Node) {
-	js.QueueJob(func() {
-		callback := obs.Get("__callback")
-		if callback == nil {
-			return
-		}
-		call, ok := goja.AssertFunction(callback)
-		if !ok {
-			return
-		}
+	callback := obs.Get("__callback")
+	if callback == nil {
+		return
+	}
+	call, ok := goja.AssertFunction(callback)
+	if !ok {
+		return
+	}
 
-		record := js.Runtime.NewObject()
-		record.Set("type", "characterData")
-		record.Set("target", js.wrapNode(node))
-		record.Set("oldValue", "")
+	record := js.Runtime.NewObject()
+	record.Set("type", "characterData")
+	record.Set("target", js.wrapNode(node))
+	record.Set("oldValue", "")
 
-		_, err := call(goja.Undefined(), js.Runtime.ToValue([]any{record}), js.Runtime.ToValue(obs))
-		if err != nil {
-			log.Errorf("MutationObserver callback error: %v", err)
+	defer func() {
+		if r := recover(); r != nil {
+			log.Errorf("MutationObserver callback panic (recovered): %v", r)
 		}
-	})
+	}()
+	_, err := call(goja.Undefined(), js.Runtime.ToValue([]any{record}), js.Runtime.ToValue(obs))
+	if err != nil {
+		log.Errorf("MutationObserver callback error: %v", err)
+	}
 }
 
 func (js *JS) adjustRange(r *goja.Object, parent, child *nodes.Node, offset int, removal bool) {
@@ -541,4 +617,79 @@ func (js *JS) DispatchMessage(msg interface{}, origin string, source *goja.Objec
 			Arguments: []goja.Value{ev},
 		})
 	})
+}
+
+func (js *JS) updateLocation(resolvedURL *url.URL) {
+	vm := js.Runtime
+	locVal := vm.Get("location")
+	if locVal == nil {
+		return
+	}
+	location := locVal.ToObject(vm)
+	if location == nil {
+		return
+	}
+	location.Set("href", resolvedURL.String())
+	location.Set("protocol", resolvedURL.Scheme+":")
+	location.Set("host", resolvedURL.Host)
+	location.Set("hostname", resolvedURL.Hostname())
+	location.Set("port", resolvedURL.Port())
+	path := resolvedURL.Path
+	if path == "" {
+		path = "/"
+	}
+	location.Set("pathname", path)
+	search := ""
+	if resolvedURL.RawQuery != "" {
+		search = "?" + resolvedURL.RawQuery
+	}
+	location.Set("search", search)
+	hash := ""
+	if resolvedURL.Fragment != "" {
+		hash = "#" + resolvedURL.Fragment
+	}
+	location.Set("hash", hash)
+	location.Set("origin", resolvedURL.Scheme+"://"+resolvedURL.Host)
+}
+
+func (js *JS) triggerPopstate(state goja.Value) {
+	js.QueueJob(func() {
+		vm := js.Runtime
+		ev := vm.NewObject()
+		if proto, ok := js.protos["Event"]; ok {
+			ev.SetPrototype(proto)
+		}
+		ev.Set("_type", "popstate")
+		ev.Set("_target", vm.GlobalObject())
+		ev.Set("_isTrusted", true)
+		ev.Set("state", state)
+
+		js.dispatchEventJS(goja.FunctionCall{
+			This:      vm.GlobalObject(),
+			Arguments: []goja.Value{ev},
+		})
+	})
+}
+
+func (js *JS) navigateHistory(delta int) {
+	js.mu.Lock()
+	if delta == 0 {
+		js.mu.Unlock()
+		return
+	}
+
+	newIndex := js.historyIndex + delta
+	if newIndex < 0 || newIndex >= len(js.historyStack) {
+		js.mu.Unlock()
+		return
+	}
+
+	js.historyIndex = newIndex
+	entry := js.historyStack[newIndex]
+	resolvedURL := entry.url
+	state := entry.state
+	js.mu.Unlock()
+
+	js.updateLocation(resolvedURL)
+	js.triggerPopstate(state)
 }

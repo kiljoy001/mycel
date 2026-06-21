@@ -916,6 +916,16 @@ func NewMap(n *html.Node) Map {
 				Prop: "background-color",
 				Val:  a.Val,
 			}
+		} else if a.Key == "align" {
+			// Presentational align attribute on td, th, div, p, etc.
+			val := a.Val
+			if val == "middle" {
+				val = "center"
+			}
+			s.Declarations["text-align"] = Declaration{
+				Prop: "text-align",
+				Val:  val,
+			}
 		}
 	}
 
@@ -1061,6 +1071,7 @@ func (cs Map) preferedFontName(preferences []string) string {
 }
 
 func matchClosestFontSize(desired float64, available []int) (closest int) {
+	desired = math.Round(desired)
 	for _, a := range available {
 		if closest == 0 || math.Abs(float64(a)-desired) < math.Abs(float64(closest)-desired) {
 			closest = a
@@ -1934,7 +1945,27 @@ func (cs Map) Overflow() string {
 	if d, ok := cs.Declarations["overflow"]; ok {
 		return d.Val
 	}
+	if d, ok := cs.Declarations["overflow-x"]; ok {
+		return d.Val
+	}
+	if d, ok := cs.Declarations["overflow-y"]; ok {
+		return d.Val
+	}
 	return "visible"
+}
+
+func (cs Map) OverflowX() string {
+	if d, ok := cs.Declarations["overflow-x"]; ok {
+		return d.Val
+	}
+	return cs.Overflow()
+}
+
+func (cs Map) OverflowY() string {
+	if d, ok := cs.Declarations["overflow-y"]; ok {
+		return d.Val
+	}
+	return cs.Overflow()
 }
 
 func (cs Map) TextDecoration() string {
@@ -2030,6 +2061,62 @@ func (cs Map) BoxShadow() string {
 		return d.Val
 	}
 	return ""
+}
+
+// TextIndent returns the CSS text-indent value in pixels.
+func (cs Map) TextIndent() int {
+	val := cs.Css("text-indent")
+	if val == "" {
+		return 0
+	}
+	if f, _, err := ParseLength(&cs, val); err == nil {
+		return int(f)
+	}
+	return 0
+}
+
+// LetterSpacing returns extra spacing between characters in pixels (0 = normal).
+func (cs Map) LetterSpacing() int {
+	val := cs.Css("letter-spacing")
+	if val == "" || val == "normal" {
+		return 0
+	}
+	if f, _, err := ParseLength(&cs, val); err == nil {
+		return int(f)
+	}
+	return 0
+}
+
+// WordSpacing returns extra spacing between words in pixels (0 = normal).
+func (cs Map) WordSpacing() int {
+	val := cs.Css("word-spacing")
+	if val == "" || val == "normal" {
+		return 0
+	}
+	if f, _, err := ParseLength(&cs, val); err == nil {
+		return int(f)
+	}
+	return 0
+}
+
+// LineHeight returns the CSS line-height as a multiplier.
+// Returns 0 if not set (caller should use default 1.2).
+func (cs Map) LineHeight() float64 {
+	val := cs.Css("line-height")
+	if val == "" || val == "normal" {
+		return 0
+	}
+	// Handle unitless multiplier (e.g. "1.5")
+	if f, err := strconv.ParseFloat(val, 64); err == nil {
+		return f
+	}
+	// Handle em values (e.g. "1.5em") — treat as multiplier relative to font-size
+	if strings.HasSuffix(val, "em") {
+		if f, err := strconv.ParseFloat(strings.TrimSuffix(val, "em"), 64); err == nil {
+			return f
+		}
+	}
+	return 0
 }
 
 func (cs Map) TextShadow() string {
@@ -2636,7 +2723,7 @@ func (cs Map) baseWidth() int {
 	}
 	if d, ok := cs.Declarations["width"]; ok {
 		v := strings.TrimSpace(d.Val)
-		if v != "" && !strings.Contains(v, "%") {
+		if v != "" {
 			if f, _, err := ParseLength(&cs, v); err == nil && f > 0 {
 				return int(f)
 			}

@@ -82,13 +82,22 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 
 		// Map camelCase to kebab-case for CSS properties
 		cssProp := camelToKebab(prop)
-		val := n.Css(cssProp)
+		var val string
 		if computed {
+			val = n.Css(cssProp)
 			if cssProp == "color" && strings.TrimSpace(val) == "" {
 				return vm.ToValue("rgb(0, 0, 0)")
 			}
 			if cssProp == "color" || strings.HasSuffix(cssProp, "-color") {
 				val = serializeLegacyComputedColor(val)
+			}
+		} else {
+			decls := parseInlineStyle(n.Attr("style"))
+			for _, d := range decls {
+				if d.prop == cssProp {
+					val = d.val
+					break
+				}
 			}
 		}
 		return vm.ToValue(val)
@@ -983,7 +992,7 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
 			if n != nil {
-				return vm.ToValue(n.Attr("style"))
+				return vm.ToValue(serializeInlineStyle(parseInlineStyle(n.Attr("style"))))
 			}
 			if dm := js.styleDeclMap(call.This); dm != nil {
 				return vm.ToValue(serializeDeclarationMap(dm))

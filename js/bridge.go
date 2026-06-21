@@ -2,6 +2,7 @@ package js
 
 import (
 	"encoding/base64"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -524,7 +525,11 @@ func (js *JS) setupBridge() {
 		location.Set("host", orig.Host)
 		location.Set("hostname", orig.Hostname())
 		location.Set("port", orig.Port())
-		location.Set("pathname", orig.Path)
+		path := orig.Path
+		if path == "" {
+			path = "/"
+		}
+		location.Set("pathname", path)
 		search := ""
 		if orig.RawQuery != "" {
 			search = "?" + orig.RawQuery
@@ -567,8 +572,125 @@ func (js *JS) setupBridge() {
 	window.Set("XMLHttpRequest", vm.Get("XMLHttpRequest"))
 
 	history := vm.NewObject()
-	history.Set("pushState", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
-	history.Set("replaceState", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
+	js.DefineAccessorProperty(history, "state", func(call goja.FunctionCall) goja.Value {
+		js.mu.Lock()
+		defer js.mu.Unlock()
+		if js.historyIndex >= 0 && js.historyIndex < len(js.historyStack) {
+			return js.historyStack[js.historyIndex].state
+		}
+		return goja.Null()
+	}, nil)
+
+	js.DefineAccessorProperty(history, "length", func(call goja.FunctionCall) goja.Value {
+		js.mu.Lock()
+		defer js.mu.Unlock()
+		return vm.ToValue(len(js.historyStack))
+	}, nil)
+
+	history.Set("pushState", func(call goja.FunctionCall) goja.Value {
+		state := call.Argument(0)
+		title := ""
+		if len(call.Arguments) > 1 {
+			title = call.Argument(1).String()
+		}
+		urlStr := ""
+		if len(call.Arguments) > 2 {
+			urlStr = call.Argument(2).String()
+		}
+
+		js.mu.Lock()
+		defer js.mu.Unlock()
+
+		currentURL := js.historyStack[js.historyIndex].url
+		var resolvedURL *url.URL
+		if urlStr != "" {
+			parsed, err := url.Parse(urlStr)
+			if err != nil {
+				js.throwDOMException("SyntaxError", "Invalid URL")
+				return goja.Undefined()
+			}
+			resolvedURL = currentURL.ResolveReference(parsed)
+		} else {
+			resolvedURL = currentURL
+		}
+
+		if !sameOrigin(currentURL, resolvedURL) {
+			js.throwDOMException("SecurityError", "Cannot navigate to a different origin using history API")
+			return goja.Undefined()
+		}
+
+		js.historyStack = append(js.historyStack[:js.historyIndex+1], historyEntry{
+			state: state,
+			title: title,
+			url:   resolvedURL,
+		})
+		js.historyIndex = len(js.historyStack) - 1
+
+		js.updateLocation(resolvedURL)
+		return goja.Undefined()
+	})
+
+	history.Set("replaceState", func(call goja.FunctionCall) goja.Value {
+		state := call.Argument(0)
+		title := ""
+		if len(call.Arguments) > 1 {
+			title = call.Argument(1).String()
+		}
+		urlStr := ""
+		if len(call.Arguments) > 2 {
+			urlStr = call.Argument(2).String()
+		}
+
+		js.mu.Lock()
+		defer js.mu.Unlock()
+
+		currentURL := js.historyStack[js.historyIndex].url
+		var resolvedURL *url.URL
+		if urlStr != "" {
+			parsed, err := url.Parse(urlStr)
+			if err != nil {
+				js.throwDOMException("SyntaxError", "Invalid URL")
+				return goja.Undefined()
+			}
+			resolvedURL = currentURL.ResolveReference(parsed)
+		} else {
+			resolvedURL = currentURL
+		}
+
+		if !sameOrigin(currentURL, resolvedURL) {
+			js.throwDOMException("SecurityError", "Cannot navigate to a different origin using history API")
+			return goja.Undefined()
+		}
+
+		js.historyStack[js.historyIndex] = historyEntry{
+			state: state,
+			title: title,
+			url:   resolvedURL,
+		}
+
+		js.updateLocation(resolvedURL)
+		return goja.Undefined()
+	})
+
+	history.Set("back", func(call goja.FunctionCall) goja.Value {
+		js.navigateHistory(-1)
+		return goja.Undefined()
+	})
+
+	history.Set("forward", func(call goja.FunctionCall) goja.Value {
+		js.navigateHistory(1)
+		return goja.Undefined()
+	})
+
+	history.Set("go", func(call goja.FunctionCall) goja.Value {
+		delta := 0
+		if len(call.Arguments) > 0 {
+			delta = int(call.Argument(0).ToInteger())
+		}
+		js.navigateHistory(delta)
+		return goja.Undefined()
+	})
+
 	window.Set("history", history)
 
 	// Timers
@@ -769,4 +891,11 @@ func (js *JS) initMiscPrototypes(createProto func(string, *goja.Object) *goja.Ob
 	_ = createProto("Headers", nil)
 	_ = createProto("Request", nil)
 	_ = createProto("Response", nil)
+}
+
+func sameOrigin(u1, u2 *url.URL) bool {
+	if u1 == nil || u2 == nil {
+		return true
+	}
+	return u1.Scheme == u2.Scheme && u1.Host == u2.Host
 }

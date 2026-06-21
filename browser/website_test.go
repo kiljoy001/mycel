@@ -17,7 +17,7 @@ func TestFormData(t *testing.T) {
 		strings.NewReader(string(htm)),
 	)
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatalf("%v", err)
 	}
 	f := grep(doc, "form")
 	data := formData(f, nil)
@@ -34,7 +34,7 @@ func TestPercentEncoding(t *testing.T) {
 		strings.NewReader(string(htm)),
 	)
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatalf("%v", err)
 	}
 	f := grep(doc, "form")
 	data := formData(f, nil)
@@ -44,7 +44,7 @@ func TestPercentEncoding(t *testing.T) {
 
 	uri, err := url.Parse("http://example.com")
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatalf("%v", err)
 	}
 
 	q := uri.Query()

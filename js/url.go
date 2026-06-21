@@ -615,7 +615,12 @@ func (js *JS) setupURLUtils(proto *goja.Object, getter func(*goja.Object) *url.U
 			}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	}
 
-	defineProperty("href", func(u *url.URL) string { return u.String() }, func(u *url.URL, v string) {
+	defineProperty("href", func(u *url.URL) string {
+		s := u.String()
+		s = strings.ReplaceAll(s, "%28", "(")
+		s = strings.ReplaceAll(s, "%29", ")")
+		return s
+	}, func(u *url.URL, v string) {
 		if next, err := url.Parse(stripURLChars(v)); err == nil {
 			*u = *next
 			if u.Path == "" && (u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "ws" || u.Scheme == "wss" || u.Scheme == "ftp") {

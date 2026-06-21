@@ -23,21 +23,21 @@ func processJS2(f mycel.Fetcher, nt *nodes.Node, scripts ...string) (s *js.JS, r
 			s.Height = style.WindowHeight
 			s.WorkerFactory = b.fs.WorkerFactory()
 
-			// Start live layout update goroutine
-			// Debounce layout updates to avoid layout storms when JS does many DOM changes
+			// Start live layout update goroutine.
+			// Send on DrawCh so the main event loop handles rendering — avoids
+			// races where the new page tree isn't wired into dui.Top.UI yet.
 			go func() {
 				var debounceTimer *time.Timer
 				for range s.RelayoutChan {
 					if debounceTimer != nil {
 						debounceTimer.Stop()
 					}
-					debounceTimer = time.AfterFunc(50*time.Millisecond, func() {
-						if !Headless && b.dui != nil && b.dui.Top.UI != nil {
-							// Mark both layout and draw for full relayout
-							b.dui.MarkLayout(b.dui.Top.UI)
-							b.dui.MarkDraw(b.dui.Top.UI)
-							b.dui.Render()
-							log.Printf("Live layout update triggered by JavaScript")
+					debounceTimer = time.AfterFunc(500*time.Millisecond, func() {
+						if !Headless {
+							select {
+							case b.DrawCh <- struct{}{}:
+							default:
+							}
 						}
 					})
 				}

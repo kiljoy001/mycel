@@ -36,7 +36,8 @@ func TestFlexCorrectness(t *testing.T) {
 			setCss(childB, "width", 0) // Explicitly 0
 			setCss(childB, "flex-grow", 1)
 
-			root.Children = append(root.Children, childA, childB)
+			root.AppendChild(childA)
+			root.AppendChild(childB)
 
 			// Layout
 			fn := Flexify(root)
@@ -83,7 +84,7 @@ func TestFlexCorrectness(t *testing.T) {
 				c := createTestNode("div", 40, 10)
 				// Prevent shrinking so they force wrap
 				setCss(c, "flex-shrink", 0) 
-				root.Children = append(root.Children, c)
+				root.AppendChild(c)
 			}
 
 			fn := Flexify(root)
@@ -120,7 +121,7 @@ func TestFlexCorrectness(t *testing.T) {
 
 			// Child 50x50
 			child := createTestNode("div", 50, 50)
-			root.Children = append(root.Children, child)
+			root.AppendChild(child)
 
 			fn := Flexify(root)
 			flex.CalculateLayout(fn, 100, 100, flex.DirectionLTR)
@@ -160,7 +161,7 @@ func TestFlexCorrectness(t *testing.T) {
 			// Text nodes are usually children.
 			// Let's make a container to be safe.
 			rootA := createTestNode("div", 0, 0)
-			rootA.Children = append(rootA.Children, nA)
+			rootA.AppendChild(nA)
 			flexA := Flexify(rootA)
 			// Unconstrained width
 			flex.CalculateLayout(flexA, flex.Undefined, flex.Undefined, flex.DirectionLTR)
@@ -169,7 +170,7 @@ func TestFlexCorrectness(t *testing.T) {
 			// Measure B
 			nB := createTestTextNode(txtB)
 			rootB := createTestNode("div", 0, 0)
-			rootB.Children = append(rootB.Children, nB)
+			rootB.AppendChild(nB)
 			flexB := Flexify(rootB)
 			flex.CalculateLayout(flexB, flex.Undefined, flex.Undefined, flex.DirectionLTR)
 			wB := flexB.Children[0].LayoutGetWidth()
@@ -209,7 +210,7 @@ func TestFlexCorrectness(t *testing.T) {
 			// Let's rely on default stretch behavior.
 			child := createTestNode("div", 0, 0)
 			setCss(child, "flex-grow", 1)
-			root.Children = append(root.Children, child)
+			root.AppendChild(child)
 			
 			fn := Flexify(root)
 			flex.CalculateLayout(fn, 100, 100, flex.DirectionLTR)

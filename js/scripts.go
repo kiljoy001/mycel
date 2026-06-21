@@ -301,3 +301,24 @@ func (js *JS) isConnectedToDocument(n *nodes.Node) bool {
 	}
 	return false
 }
+
+func (js *JS) disableScripts(n *nodes.Node) {
+	if n == nil {
+		return
+	}
+	var walk func(*nodes.Node)
+	walk = func(cur *nodes.Node) {
+		if cur == nil {
+			return
+		}
+		if cur.Type() == html.ElementNode && cur.Data() == "script" {
+			js.mu.Lock()
+			js.executedScripts[cur] = true
+			js.mu.Unlock()
+		}
+		for _, c := range cur.Children {
+			walk(c)
+		}
+	}
+	walk(n)
+}

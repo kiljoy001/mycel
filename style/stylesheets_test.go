@@ -307,7 +307,7 @@ func TestApplyChildStyleInherit(t *testing.T) {
 
 	res := parent.ApplyChildStyle(child, true)
 	if v := res.Declarations["height"].Val; v != "80px" {
-		t.Fatalf(v)
+		t.Fatalf("%s", v)
 	}
 }
 
@@ -329,7 +329,7 @@ func TestApplyChildStyleInherit2(t *testing.T) {
 
 	res := parent.ApplyChildStyle(child, true)
 	if v := res.Declarations["font-size"].Val; v != "12pt" {
-		t.Fatalf(v)
+		t.Fatalf("%s", v)
 	}
 }
 
@@ -351,7 +351,7 @@ func TestApplyChildStyleInherit3(t *testing.T) {
 
 	res := parent.ApplyChildStyle(child, true)
 	if v := res.Declarations["font-size"].Val; v != "13pt" {
-		t.Fatalf(v)
+		t.Fatalf("%s", v)
 	}
 }
 
@@ -375,7 +375,7 @@ func TestApplyChildStyleInherit4(t *testing.T) {
 
 	res := parent.ApplyChildStyle(child, true)
 	if v := res.Declarations["font-size"].Val; v != "12pt" {
-		t.Fatalf(v)
+		t.Fatalf("%s", v)
 	}
 }
 
@@ -511,8 +511,18 @@ b {
 	}
 	d := nm[b]
 	t.Logf("d=%+v", d)
-	if d.Declarations["color"].Val != "red" {
-		t.Fatalf("%+v", d.Declarations)
+
+	var rootTree *mockDom
+	htmlNode := doc.FirstChild
+	if htmlNode != nil {
+		rootTree = &mockDom{style: nm[htmlNode]}
+		rootTree.style.DomTree = rootTree
+	}
+	bTree := &mockDom{parent: rootTree, style: d}
+	bTree.style.DomTree = bTree
+
+	if got := bTree.style.Css("color"); got != "rgb(255 0 0)" {
+		t.Fatalf("expected rgb(255 0 0), got %q", got)
 	}
 }
 func TestExpandFontShorthand(t *testing.T) {

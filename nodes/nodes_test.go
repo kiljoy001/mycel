@@ -31,11 +31,19 @@ func TestQueryRef(t *testing.T) {
 	</html>`)
 	doc, err := html.Parse(buf)
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatalf("%v", err)
 	}
 	nt := NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
-	p := nt.Children[0].Children[1].Children[0]
-	a := p.Children[2]
+	pList, err := nt.Query("p")
+	if err != nil || len(pList) == 0 {
+		t.Fatalf("p not found")
+	}
+	p := pList[0]
+	aList, err := p.Query("a")
+	if err != nil || len(aList) == 0 {
+		t.Fatalf("a not found")
+	}
+	a := aList[0]
 	if q := a.QueryRef(); q != "p:nth-child(1) > a:nth-child(3)" {
 		t.Fatalf("%v", q)
 	}
@@ -60,13 +68,24 @@ func TestQueryRef2(t *testing.T) {
 	</html>`)
 	doc, err := html.Parse(buf)
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatalf("%v", err)
 	}
 	nt := NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
-	t.Logf("%v", nt.Children[0].Children[1].Children[0].Data())
-	div3 := nt.Children[0].Children[1].Children[0].Children[2]
-	t.Logf("%v", div3.Data())
-	a := div3.Children[1]
+	headerList, err := nt.Query("header")
+	if err != nil || len(headerList) == 0 {
+		t.Fatalf("header not found")
+	}
+	header := headerList[0]
+	divList, err := header.Query(".hamburger-menu")
+	if err != nil || len(divList) == 0 {
+		t.Fatalf("div not found")
+	}
+	div3 := divList[0]
+	aList, err := div3.Query("a")
+	if err != nil || len(aList) == 0 {
+		t.Fatalf("a not found")
+	}
+	a := aList[0]
 	if q := a.QueryRef(); q != "header:nth-child(1) > div:nth-child(3) > a:nth-child(2)" {
 		t.Fatalf("%v", q)
 	}
@@ -76,15 +95,15 @@ func TestSetText(t *testing.T) {
 	buf := strings.NewReader("<textarea>initial</textarea>")
 	doc, err := html.Parse(buf)
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatalf("%v", err)
 	}
 	n := NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
 	if s := n.ContentString(false); s != "initial" {
-		t.Fatalf(s)
+		t.Fatalf("%s", s)
 	}
 	n.SetText("123")
 	if s := n.ContentString(false); s != "123" {
-		t.Fatalf(s)
+		t.Fatalf("%s", s)
 	}
 }
 
@@ -99,7 +118,7 @@ func TestNewNodeTree(t *testing.T) {
 	</html>`)
 	doc, err := html.Parse(buf)
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatalf("%v", err)
 	}
 	n := NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
 	body := n.Find("body")
@@ -134,7 +153,7 @@ func TestJsonCycles(t *testing.T) {
 	</html>`)
 	doc, err := html.Parse(buf)
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatalf("%v", err)
 	}
 	n := NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
 	body := n.Find("body")
@@ -182,7 +201,7 @@ func TestContainingBlock(t *testing.T) {
 	for cbTag, htm := range tests {
 		doc, err := html.Parse(strings.NewReader(htm))
 		if err != nil {
-			t.Fatalf(err.Error())
+			t.Fatalf("%v", err)
 		}
 		nt := NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
 		cb := nt.Find(cbTag)
@@ -241,7 +260,7 @@ func TestCBItems(t *testing.T) {
 	for htm, m := range tests {
 		doc, err := html.Parse(strings.NewReader(htm))
 		if err != nil {
-			t.Fatalf(err.Error())
+			t.Fatalf("%v", err)
 		}
 		nt := NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
 		for from, tos := range m {
@@ -334,3 +353,68 @@ func TestCompareDocumentPosition(t *testing.T) {
 		t.Errorf("d1 vs d1: expected 0, got %d", res)
 	}
 }
+
+func TestInsertBefore(t *testing.T) {
+	buf := strings.NewReader(`
+	<html>
+		<body>
+			<div id="parent"><p id="p1">p1</p><p id="p2">p2</p></div>
+		</body>
+	</html>`)
+	doc, err := html.Parse(buf)
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	nt := NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
+	parent := nt.Find("div")
+	p1 := nt.Find("p") // first p
+	p2 := nt.FindAll("p")[1]
+
+	// Create a new element node
+	newElem := &Node{
+		DomSubtree: &html.Node{
+			Type: html.ElementNode,
+			Data: "span",
+		},
+	}
+	// Insert new element before p2
+	parent.InsertBefore(newElem, p2)
+
+	if len(parent.Children) != 3 {
+		t.Fatalf("expected 3 children, got %d", len(parent.Children))
+	}
+	if parent.Children[0] != p1 || parent.Children[1] != newElem || parent.Children[2] != p2 {
+		t.Errorf("wrong child order after InsertBefore")
+	}
+
+	// Insert DocumentFragment
+	fragment := &Node{
+		DomSubtree: &html.Node{
+			Type: html.NodeType(11),
+		},
+	}
+	fragChild1 := &Node{
+		DomSubtree: &html.Node{
+			Type: html.ElementNode,
+			Data: "i",
+		},
+	}
+	fragChild2 := &Node{
+		DomSubtree: &html.Node{
+			Type: html.ElementNode,
+			Data: "b",
+		},
+	}
+	fragment.AppendChild(fragChild1)
+	fragment.AppendChild(fragChild2)
+
+	parent.InsertBefore(fragment, p1)
+
+	if len(parent.Children) != 5 {
+		t.Fatalf("expected 5 children, got %d", len(parent.Children))
+	}
+	if parent.Children[0] != fragChild1 || parent.Children[1] != fragChild2 || parent.Children[2] != p1 {
+		t.Errorf("wrong child order after inserting DocumentFragment")
+	}
+}
+

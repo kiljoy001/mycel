@@ -252,7 +252,9 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 				}
 				js.withScriptExecutionSuppressed(func() {
 					for _, h := range nodes_list {
-						parent.InsertBefore(nodes.NewNodeTree(h, style.Map{}, make(map[*html.Node]style.Map), nil), n)
+						newNode := nodes.NewNodeTree(h, style.Map{}, make(map[*html.Node]style.Map), nil)
+						js.disableScripts(newNode)
+						parent.InsertBefore(newNode, n)
 					}
 					n.Remove()
 				})
@@ -783,6 +785,7 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			} else if p := n.ParentNode(); p != nil && p.Type() == html.ElementNode && strings.ToLower(p.Data()) == "style" {
 				js.maybeRefreshStylesForMutation(p)
 			}
+			js.markDirty()
 			return goja.Undefined()
 		}),
 		goja.FLAG_TRUE, goja.FLAG_TRUE)

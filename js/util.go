@@ -519,3 +519,9 @@ func (js *JS) utf16ToValue(u16 []uint16) goja.Value {
 	}
 	return js.Runtime.ToValue(resStr)
 }
+
+func (js *JS) ensureLayout() {
+	if LayoutHook != nil && js.Root != nil {
+		LayoutHook(js.Root)
+	}
+}

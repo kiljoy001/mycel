@@ -271,15 +271,16 @@ func TestRegressionMinWidthZero(t *testing.T) {
 }
 
 // TestRegressionBlockLayout tests that non-flex block containers
-// stack their children vertically (column layout), which matches
-// CSS block-level behavior.
+// with block-level children (divs) stack vertically, while
+// inline-level children (spans, text) flow horizontally.
 func TestRegressionBlockLayout(t *testing.T) {
 	cleanup := EnableHeadlessMode()
 	defer cleanup()
 
+	// Block children inside a block container -> column layout (vertical stack)
 	nt, err := layoutTestNodeTree(
-		`<html><body><div id='parent' style='width:300px;'><span id='a' style='width:100px;'>A</span><span id='b' style='width:100px;'>B</span></div></body></html>`,
-		"* { margin: 0; padding: 0; } span { display: inline-block; }",
+		`<html><body><div id='parent' style='width:300px;'><div id='a' style='width:100px;'>A</div><div id='b' style='width:100px;'>B</div></div></body></html>`,
+		"* { margin: 0; padding: 0; }",
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -287,8 +288,8 @@ func TestRegressionBlockLayout(t *testing.T) {
 
 	flexRoot := Flexify(nt)
 
-	// In a block container, children stack vertically.
-	// A and B should have the same x (column layout).
+	// In a block container with block children, children stack vertically.
+	// A and B should have the same x (column layout), B below A.
 	a := findFlexNodeById(flexRoot, "a")
 	b := findFlexNodeById(flexRoot, "b")
 	if a == nil || b == nil {
@@ -305,4 +306,34 @@ func TestRegressionBlockLayout(t *testing.T) {
 	if by <= ay {
 		t.Errorf("Element B (y=%d) should be below A (y=%d) in block layout", by, ay)
 	}
+	t.Logf("Block layout: A at (%d,%d), B at (%d,%d)", ax, ay, bx, by)
+
+	// Inline children inside a block container -> row layout (side by side)
+	nt2, err := layoutTestNodeTree(
+		`<html><body><div id='parent2' style='width:300px;'><span id='c' style='width:100px;'>C</span><span id='d' style='width:100px;'>D</span></div></body></html>`,
+		"* { margin: 0; padding: 0; } span { display: inline-block; }",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	flexRoot2 := Flexify(nt2)
+	c := findFlexNodeById(flexRoot2, "c")
+	d := findFlexNodeById(flexRoot2, "d")
+	if c == nil || d == nil {
+		t.Fatal("Inline elements not found")
+	}
+
+	cx := int(c.LayoutGetLeft())
+	dx := int(d.LayoutGetLeft())
+	cy := int(c.LayoutGetTop())
+
+	// Inline children should be side-by-side (row layout), C before D at same y
+	if dx <= cx {
+		t.Errorf("Inline child D (x=%d) should be to the right of C (x=%d) in row layout", dx, cx)
+	}
+	if int(d.LayoutGetTop()) != cy {
+		t.Errorf("Inline children should have same y. C y=%d, D y=%d", cy, int(d.LayoutGetTop()))
+	}
+	t.Logf("Inline layout: C at (%d,%d), D at (%d,%d)", cx, cy, dx, int(d.LayoutGetTop()))
 }

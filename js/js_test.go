@@ -82,7 +82,7 @@ func TestJQueryHide(t *testing.T) {
 	r := strings.NewReader(simpleHTML)
 	doc, err := html.Parse(r)
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatalf("%v", err)
 	}
 	nt := nodes.NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
 	fs := fs.New()
@@ -102,7 +102,7 @@ func TestJQueryHide(t *testing.T) {
 	r = strings.NewReader(resHtm)
 	doc, err = html.Parse(r)
 	if err != nil {
-		t.Fatalf(err.Error())
+		t.Fatalf("%v", err)
 	}
 	nt = nodes.NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
 	if v := nt.Find("h1").Css("display"); v != "none" {

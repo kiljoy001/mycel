@@ -1,6 +1,6 @@
 module github.com/psilva261/mycel
 
-go 1.23.0
+go 1.26.1
 
 replace 9fans.net/go v0.0.0-00010101000000-000000000000 => github.com/psilva261/go v0.0.0-20210805155101-6b9925e0d807
 
@@ -22,17 +22,20 @@ require (
 	github.com/kjk/flex v0.0.0-20171203210503-ed34d6b6a425
 	github.com/knusbaum/go9p v1.18.0
 	github.com/mjl-/duit v0.0.0-20200330125617-580cb0b2843f
+	github.com/psilva261/go-libtab v0.0.0
 	github.com/srwiley/oksvg v0.0.0-20220731023508-a61f04f16b76
 	github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef
 	github.com/tdewolff/parse/v2 v2.5.26
 	golang.org/x/image v0.25.0
-	golang.org/x/net v0.37.0
-	golang.org/x/text v0.23.0
+	golang.org/x/net v0.55.0
+	golang.org/x/text v0.38.0
 )
 
+require golang.org/x/crypto v0.53.0
+
 require (
-	github.com/Plan9-Archive/libauth v0.0.0-20180917063427-d1ca9e94969d // indirect
-	github.com/antchfx/xmlquery v1.5.0 // indirect
+	github.com/Plan9-Archive/libauth v0.0.0-20180917063427-d1ca9e94969d
+	github.com/antchfx/xmlquery v1.5.0
 	github.com/antchfx/xpath v1.3.5 // indirect
 	github.com/dlclark/regexp2 v1.11.4 // indirect
 	github.com/emersion/go-sasl v0.0.0-20200509203442-7bfe0ed36a21 // indirect
@@ -40,6 +43,8 @@ require (
 	github.com/go-sourcemap/sourcemap v2.1.3+incompatible // indirect
 	github.com/golang/groupcache v0.0.0-20210331224755-41bb18bfe9da // indirect
 	github.com/google/pprof v0.0.0-20230207041349-798e818bf904 // indirect
-	github.com/mattn/go-sqlite3 v1.14.42 // indirect
-	golang.org/x/sys v0.31.0 // indirect
+	github.com/mattn/go-sqlite3 v1.14.42
+	golang.org/x/sys v0.46.0 // indirect
 )
+
+replace github.com/psilva261/go-libtab v0.0.0 => /home/scott/Repo/go-libtab

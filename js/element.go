@@ -10,39 +10,10 @@ import (
 	"github.com/dop251/goja"
 	log "github.com/psilva261/mycel/logger"
 	"github.com/psilva261/mycel/nodes"
-	"github.com/psilva261/mycel/style"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 )
 
-func (js *JS) insertAdjacent(n *nodes.Node, position string, newNodes []*nodes.Node) {
-	parent := n.ParentNode()
-	switch position {
-	case "beforebegin":
-		if parent != nil {
-			for _, newNode := range newNodes {
-				parent.InsertBefore(newNode, n)
-			}
-		}
-	case "afterbegin":
-		first := n.FirstChild()
-		for i := len(newNodes) - 1; i >= 0; i-- {
-			n.InsertBefore(newNodes[i], first)
-			first = n.FirstChild() // Update first child
-		}
-	case "beforeend":
-		for _, newNode := range newNodes {
-			n.AppendChild(newNode)
-		}
-	case "afterend":
-		if parent != nil {
-			next := n.NextSibling()
-			for _, newNode := range newNodes {
-				parent.InsertBefore(newNode, next)
-			}
-		}
-	}
-}
 
 func (js *JS) isDisabledFocusableElement(n *nodes.Node) bool {
 	if n == nil || n.Type() != html.ElementNode {
@@ -305,6 +276,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 	})
 
 	elementProto.Set("getBoundingClientRect", func(call goja.FunctionCall) goja.Value {
+		js.ensureLayout()
 		n := js.unwrapNode(call.This)
 		if n == nil {
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
@@ -358,6 +330,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			}
 			js.withScriptExecutionSuppressed(func() {
 				n.SetInnerHTML(val)
+				js.disableScripts(n)
 				js.markDirty()
 			})
 			return goja.Undefined()
@@ -492,59 +465,6 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		return goja.Undefined()
 	})
 
-	elementProto.Set("insertAdjacentHTML", func(call goja.FunctionCall) goja.Value {
-		n := js.unwrapNode(call.This)
-		if n == nil {
-			panic(vm.NewTypeError("Value of 'this' is not an Element"))
-		}
-		position := strings.ToLower(call.Argument(0).String())
-		text := call.Argument(1).String()
-
-		nodesList, err := html.ParseFragment(strings.NewReader(text), n.DomSubtree)
-		if err != nil {
-			log.Errorf("insertAdjacentHTML parse error: %v", err)
-			return goja.Undefined()
-		}
-
-		newNodes := make([]*nodes.Node, 0, len(nodesList))
-		for _, raw := range nodesList {
-			newNodes = append(newNodes, nodes.NewNodeTree(raw, style.Map{}, make(map[*html.Node]style.Map), nil))
-		}
-
-		js.withScriptExecutionSuppressed(func() {
-			js.insertAdjacent(n, position, newNodes)
-		})
-		return goja.Undefined()
-	})
-
-	elementProto.Set("insertAdjacentElement", func(call goja.FunctionCall) goja.Value {
-		n := js.unwrapNode(call.This)
-		other := js.unwrapNode(call.Argument(1))
-		if n == nil || other == nil {
-			return goja.Null()
-		}
-		position := strings.ToLower(call.Argument(0).String())
-		js.insertAdjacent(n, position, []*nodes.Node{other})
-		return js.wrapNode(other)
-	})
-
-	elementProto.Set("insertAdjacentText", func(call goja.FunctionCall) goja.Value {
-		n := js.unwrapNode(call.This)
-		if n == nil {
-			return goja.Undefined()
-		}
-		position := strings.ToLower(call.Argument(0).String())
-		text := call.Argument(1).String()
-		textNode := &nodes.Node{
-			DomSubtree: &html.Node{
-				Type: html.TextNode,
-				Data: text,
-			},
-			Wrappable: true,
-		}
-		js.insertAdjacent(n, position, []*nodes.Node{textNode})
-		return goja.Undefined()
-	})
 
 	elementProto.Set("removeAttributeNode", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
@@ -658,7 +578,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if n == nil {
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
-		position := strings.ToLower(call.Argument(0).String())
+		position := toASCIILower(call.Argument(0).String())
 		text := call.Argument(1).String()
 
 		var context *nodes.Node
@@ -700,12 +620,15 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			switch position {
 			case "beforebegin":
 				for _, np := range nodes_parsed {
-					n.ParentNode().InsertBefore(nodes.FromHTML(np), n)
+					newNode := nodes.FromHTML(np)
+					js.disableScripts(newNode)
+					n.ParentNode().InsertBefore(newNode, n)
 				}
 			case "afterbegin":
 				// Insert in reverse order to maintain correct final order at the beginning
 				for i := len(nodes_parsed) - 1; i >= 0; i-- {
 					newNode := nodes.FromHTML(nodes_parsed[i])
+					js.disableScripts(newNode)
 					if n.FirstChild() == nil {
 						n.AppendChild(newNode)
 					} else {
@@ -714,7 +637,9 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 				}
 			case "beforeend":
 				for _, np := range nodes_parsed {
-					n.AppendChild(nodes.FromHTML(np))
+					newNode := nodes.FromHTML(np)
+					js.disableScripts(newNode)
+					n.AppendChild(newNode)
 				}
 			case "afterend":
 				// Insert after n, one by one. To maintain order [A, B],
@@ -723,6 +648,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 				last := n
 				for _, np := range nodes_parsed {
 					newNode := nodes.FromHTML(np)
+					js.disableScripts(newNode)
 					if last.NextSibling() == nil {
 						last.ParentNode().AppendChild(newNode)
 					} else {
@@ -740,7 +666,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if n == nil {
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
-		position := strings.ToLower(call.Argument(0).String())
+		position := toASCIILower(call.Argument(0).String())
 		newElem := js.unwrapNode(call.Argument(1))
 		if newElem == nil {
 			return goja.Null()
@@ -795,7 +721,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if n == nil {
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
-		position := strings.ToLower(call.Argument(0).String())
+		position := toASCIILower(call.Argument(0).String())
 		text := call.Argument(1).String()
 
 		textNode := &nodes.Node{
@@ -912,6 +838,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	htmlElementProto.DefineAccessorProperty("offsetTop",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			js.ensureLayout()
 			n := js.unwrapNode(call.This)
 			if n != nil && n.Rectangular != nil {
 				return vm.ToValue(n.Rectangular.Rect().Min.Y)
@@ -920,6 +847,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	htmlElementProto.DefineAccessorProperty("offsetLeft",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			js.ensureLayout()
 			n := js.unwrapNode(call.This)
 			if n != nil && n.Rectangular != nil {
 				return vm.ToValue(n.Rectangular.Rect().Min.X)
@@ -928,6 +856,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	htmlElementProto.DefineAccessorProperty("offsetWidth",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			js.ensureLayout()
 			n := js.unwrapNode(call.This)
 			if n != nil && n.Rectangular != nil {
 				return vm.ToValue(n.Rectangular.Rect().Dx())
@@ -936,6 +865,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	htmlElementProto.DefineAccessorProperty("offsetHeight",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			js.ensureLayout()
 			n := js.unwrapNode(call.This)
 			if n != nil && n.Rectangular != nil {
 				return vm.ToValue(n.Rectangular.Rect().Dy())
@@ -947,6 +877,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 	// For now, same as offsetWidth/Height as we don't track borders separately in nodes.Node easily yet
 	htmlElementProto.DefineAccessorProperty("clientWidth",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			js.ensureLayout()
 			n := js.unwrapNode(call.This)
 			if n != nil && n.Rectangular != nil {
 				return vm.ToValue(n.Rectangular.Rect().Dx())
@@ -955,6 +886,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	htmlElementProto.DefineAccessorProperty("clientHeight",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			js.ensureLayout()
 			n := js.unwrapNode(call.This)
 			if n != nil && n.Rectangular != nil {
 				return vm.ToValue(n.Rectangular.Rect().Dy())

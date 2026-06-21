@@ -2,6 +2,7 @@ package js
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/psilva261/mycel/nodes"
@@ -44,9 +45,23 @@ func TestStoragePersistence(t *testing.T) {
 		t.Errorf("expected persistedValue, got %v", res.String())
 	}
 
-	// Cleanup
+	// Verify encryption on disk
 	path := s2.storagePath()
 	if path != "" {
+		content, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("failed to read storage file: %v", err)
+		}
+		strContent := string(content)
+		if !strings.Contains(strContent, "persistedKey") {
+			t.Errorf("expected key 'persistedKey' in plaintext on disk, got: %s", strContent)
+		}
+		if strings.Contains(strContent, "persistedValue") {
+			t.Errorf("sensitive value 'persistedValue' leaked as plaintext on disk!")
+		}
+		if !strings.Contains(strContent, "encrypted:") {
+			t.Errorf("expected encrypted: prefix on disk, got: %s", strContent)
+		}
 		_ = os.Remove(path)
 	}
 }
