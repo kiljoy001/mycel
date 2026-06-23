@@ -393,8 +393,9 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 
 	docProto.Set("createElement", func(call goja.FunctionCall) goja.Value {
 		tag := call.Argument(0).String()
-		namespace := ""
-		if isXML := call.This.ToObject(vm).Get("_isXMLDocument"); isXML != nil && isXML.ToBoolean() {
+		namespace := "http://www.w3.org/1999/xhtml"
+		docNode := js.unwrapNode(call.This)
+		if docNode != nil && !js.isHTMLDocument(docNode) {
 			namespace = ""
 		}
 		n := &nodes.Node{
@@ -644,7 +645,7 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 				body = n
 			}
 		}
-		nodes_parsed, _ := html.ParseFragment(strings.NewReader(markup), body.DomSubtree)
+		nodes_parsed, _ := html.ParseFragment(strings.NewReader(markup), cleanParseContext(body.DomSubtree))
 		for _, np := range nodes_parsed {
 			body.AppendChild(nodes.FromHTML(np))
 		}
@@ -903,7 +904,7 @@ func (js *JS) initRangePrototype(createProto func(string, *goja.Object) *goja.Ob
 		if v := this.Get("__startContainer"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
 			contextNode = js.unwrapNode(v)
 		}
-		if contextNode != nil && contextNode.Type() == html.TextNode {
+		if contextNode != nil && contextNode.Type() != html.ElementNode && contextNode.Type() != html.DocumentNode {
 			contextNode = contextNode.ParentNode()
 		}
 		if contextNode == nil {
@@ -915,13 +916,30 @@ func (js *JS) initRangePrototype(createProto func(string, *goja.Object) *goja.Ob
 			}
 		}
 
-		context := &html.Node{
-			Type:     html.ElementNode,
-			Data:     "body",
-			DataAtom: atom.Body,
+		var context *html.Node
+		var element *nodes.Node = contextNode
+		if element != nil && element.Type() != html.ElementNode {
+			element = nil
 		}
-		if contextNode != nil && contextNode.DomSubtree != nil && contextNode.DomSubtree.Type == html.ElementNode {
-			context = contextNode.DomSubtree
+
+		shouldOverrideToBody := false
+		if element == nil {
+			shouldOverrideToBody = true
+		} else {
+			isHTMLNamespace := element.DomSubtree != nil && (element.DomSubtree.Namespace == "" || element.DomSubtree.Namespace == "http://www.w3.org/1999/xhtml")
+			if strings.EqualFold(element.Data(), "html") && isHTMLNamespace && js.isHTMLDocument(element) {
+				shouldOverrideToBody = true
+			}
+		}
+
+		if shouldOverrideToBody {
+			context = &html.Node{
+				Type:     html.ElementNode,
+				Data:     "body",
+				DataAtom: atom.Body,
+			}
+		} else {
+			context = element.DomSubtree
 		}
 
 		var owner *nodes.Node
@@ -939,7 +957,7 @@ func (js *JS) initRangePrototype(createProto func(string, *goja.Object) *goja.Ob
 		}
 
 		if js.isHTMLDocument(contextNode) {
-			nodes_parsed, _ := html.ParseFragment(strings.NewReader(str), context)
+			nodes_parsed, _ := html.ParseFragment(strings.NewReader(str), cleanParseContext(context))
 			for _, np := range nodes_parsed {
 				frag.AppendChild(nodes.FromHTML(np))
 			}

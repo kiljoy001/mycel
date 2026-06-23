@@ -4,6 +4,8 @@ import (
 	"fmt"
 
 	"github.com/dop251/goja"
+	"github.com/psilva261/mycel/nodes"
+	"golang.org/x/net/html"
 )
 
 func (js *JS) initPrototypes() {
@@ -27,6 +29,28 @@ func (js *JS) initPrototypes() {
 			vm.Set(helperName, func(call goja.FunctionCall) goja.Value {
 				instance := vm.NewObject()
 				instance.SetPrototype(proto)
+				if name == "Document" || name == "HTMLDocument" || name == "XMLDocument" {
+					n := &nodes.Node{
+						DomSubtree: &html.Node{
+							Type: html.DocumentNode,
+						},
+						Wrappable: true,
+					}
+					instance.Set("__node", vm.ToValue(n))
+					js.nodeCache[n] = instance
+					if name == "Document" || name == "XMLDocument" {
+						instance.Set("_isXMLDocument", true)
+					}
+				} else if name == "DocumentFragment" {
+					n := &nodes.Node{
+						DomSubtree: &html.Node{
+							Type: html.NodeType(11),
+						},
+						Wrappable: true,
+					}
+					instance.Set("__node", vm.ToValue(n))
+					js.nodeCache[n] = instance
+				}
 				return instance
 			})
 		}

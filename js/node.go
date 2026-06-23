@@ -28,6 +28,9 @@ func (js *JS) isHTMLDocument(n *nodes.Node) bool {
 	}
 	if doc != nil {
 		if obj, ok := js.nodeCache[doc]; ok {
+			if isXML := obj.Get("_isXMLDocument"); isXML != nil && isXML.ToBoolean() {
+				return false
+			}
 			ct := obj.Get("__contentType")
 			if ct != nil && !goja.IsUndefined(ct) && ct.String() != "text/html" {
 				return false
@@ -246,7 +249,7 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 				} else {
 					val = arg.ToString().String()
 				}
-				nodes_list, err := html.ParseFragment(strings.NewReader(val), parent.DomSubtree)
+				nodes_list, err := html.ParseFragment(strings.NewReader(val), cleanParseContext(parent.DomSubtree))
 				if err != nil {
 					return goja.Undefined()
 				}

@@ -611,7 +611,8 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			}
 		}
 
-		nodes_parsed, err := html.ParseFragment(strings.NewReader(text), contextElement)
+		parseContext := cleanParseContext(contextElement)
+		nodes_parsed, err := html.ParseFragment(strings.NewReader(text), parseContext)
 		if err != nil {
 			return goja.Undefined()
 		}

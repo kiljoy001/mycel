@@ -13,6 +13,7 @@ import (
 	"github.com/psilva261/mycel/nodes"
 	"github.com/psilva261/mycel/style"
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 var unicodeEscapeRegex = regexp.MustCompile(`[\x5c]u\{([a-fA-F0-9]+)\}`)
@@ -524,4 +525,49 @@ func (js *JS) ensureLayout() {
 	if LayoutHook != nil && js.Root != nil {
 		LayoutHook(js.Root)
 	}
+}
+
+func cleanParseContext(context *html.Node) *html.Node {
+	if context == nil {
+		return nil
+	}
+	ns := context.Namespace
+	tag := strings.ToLower(context.Data)
+
+	isHTML := ns == "" || ns == "http://www.w3.org/1999/xhtml"
+	isSVG := ns == "http://www.w3.org/2000/svg" || ns == "svg"
+	isMath := ns == "http://www.w3.org/1998/Math/MathML" || ns == "math"
+
+	var newNS string
+	var newTag string
+	var newAtom atom.Atom
+
+	if isHTML {
+		newNS = ""
+		newTag = context.Data
+		newAtom = context.DataAtom
+	} else if isSVG && tag == "svg" {
+		newNS = "svg"
+		newTag = "svg"
+		newAtom = atom.Svg
+	} else if isMath && tag == "math" {
+		newNS = "math"
+		newTag = "math"
+		newAtom = atom.Math
+	} else {
+		// Treat as a generic div in the HTML namespace
+		newNS = ""
+		newTag = "div"
+		newAtom = atom.Div
+	}
+
+	if newNS == ns && newTag == context.Data && newAtom == context.DataAtom {
+		return context
+	}
+
+	copyNode := *context
+	copyNode.Namespace = newNS
+	copyNode.Data = newTag
+	copyNode.DataAtom = newAtom
+	return &copyNode
 }

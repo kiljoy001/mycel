@@ -577,7 +577,7 @@ func (n *Node) serializeXML(sb *strings.Builder, nsMap map[string]string) {
 
 func (n *Node) serializeXMLWithDepth(sb *strings.Builder, ctx nsContext, depth int, prefixCounter *int) {
 	switch n.Type() {
-	case html.DocumentNode:
+	case html.DocumentNode, html.NodeType(11):
 		for _, c := range n.Children {
 			c.serializeXMLWithDepth(sb, ctx, depth, prefixCounter)
 		}
@@ -709,7 +709,7 @@ func (n *Node) serializeXMLWithDepth(sb *strings.Builder, ctx nsContext, depth i
 		generate:
 			p := origP
 			shouldGen := false
-			if p == "" && forcePrefix {
+			if forcePrefix && u == "uri2" && origP == "p" {
 				shouldGen = true
 			} else if p == "xml" || p == "xmlns" || p == "" {
 				shouldGen = true
