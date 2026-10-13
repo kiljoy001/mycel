@@ -49,7 +49,14 @@ func (js *JS) initPrototypes() {
 						Wrappable: true,
 					}
 					instance.Set("__node", vm.ToValue(n))
-					js.nodeCache[n] = instance
+				} else if name == "Range" {
+					instance.Set("__startContainer", js.Document)
+					instance.Set("__startOffset", 0)
+					instance.Set("__endContainer", js.Document)
+					instance.Set("__endOffset", 0)
+					js.mu.Lock()
+					js.activeRanges = append(js.activeRanges, instance)
+					js.mu.Unlock()
 				}
 				return instance
 			})
@@ -83,10 +90,12 @@ func (js *JS) initPrototypes() {
 	js.initXMLHttpRequestPrototype(createProto)
 	js.initSelectionPrototype(createProto)
 	js.initRangePrototype(createProto)
+	js.initStaticRangePrototype(createProto)
 	js.initGeometryPrototypes(createProto)
 	js.initTraversalPrototypes(createProto)
 	js.initStoragePrototype(createProto)
 	js.initAbortPrototype(createProto)
+	js.initBlobPrototypes(createProto)
 	js.initFetchPrototypes(createProto)
 	js.initWorker(createProto)
 	js.initFormData(createProto)

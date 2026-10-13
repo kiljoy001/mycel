@@ -307,6 +307,11 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			panic(vm.NewTypeError("Value of 'this' is not a Document"))
 		}
 		classes := splitASCIISpaceSeparatedTokens(call.Argument(0).String())
+		if len(classes) == 0 {
+			return js.wrapLiveHTMLCollection(n, func(c *nodes.Node) bool {
+				return false
+			}, true)
+		}
 		return js.wrapLiveHTMLCollection(n, func(c *nodes.Node) bool {
 			if c.Type() != html.ElementNode {
 				return false
@@ -393,6 +398,9 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 
 	docProto.Set("createElement", func(call goja.FunctionCall) goja.Value {
 		tag := call.Argument(0).String()
+		if !js.isValidDOMName(tag) {
+			js.throwDOMException("InvalidCharacterError", "Invalid element name")
+		}
 		namespace := "http://www.w3.org/1999/xhtml"
 		docNode := js.unwrapNode(call.This)
 		if docNode != nil && !js.isHTMLDocument(docNode) {
@@ -412,24 +420,25 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 	})
 
 	docProto.Set("createElementNS", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 2 {
+			panic(vm.NewTypeError("Failed to execute 'createElementNS' on 'Document': 2 arguments required"))
+		}
 		nsArg := call.Argument(0)
 		tagArg := call.Argument(1)
-		if nsArg.Export() == nil || tagArg.Export() == nil {
-			js.throwDOMException("NamespaceError", "Invalid namespace")
-			return goja.Undefined()
+		ns := ""
+		if !goja.IsNull(nsArg) && !goja.IsUndefined(nsArg) {
+			ns = nsArg.String()
 		}
-		ns := nsArg.String()
 		tag := tagArg.String()
-		if tag == "" {
-			js.throwDOMException("InvalidCharacterError", "Invalid qualified name")
-			return goja.Undefined()
-		}
+		ns, prefix, localName := js.validateAndExtractNamespaceAndQName(ns, tag, false)
+		_ = prefix
+
 		n := &nodes.Node{
 			DomSubtree: &html.Node{
 				Type:      html.ElementNode,
 				Data:      tag,
 				Namespace: ns,
-				DataAtom:  atom.Lookup([]byte(strings.ToLower(tag))),
+				DataAtom:  atom.Lookup([]byte(strings.ToLower(localName))),
 			},
 			Wrappable: true,
 			Owner:     js.unwrapNode(call.This),
@@ -508,12 +517,22 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 
 	docProto.Set("createAttribute", func(call goja.FunctionCall) goja.Value {
 		name := call.Argument(0).String()
+		if !js.isValidAttributeName(name) {
+			js.throwDOMException("InvalidCharacterError", "Invalid attribute name")
+		}
 		return js.wrapAttr(html.Attribute{Key: name}, nil)
 	})
 
 	docProto.Set("createAttributeNS", func(call goja.FunctionCall) goja.Value {
-		ns := call.Argument(0).String()
+		nsVal := call.Argument(0)
+		ns := ""
+		if !goja.IsNull(nsVal) && !goja.IsUndefined(nsVal) {
+			ns = nsVal.String()
+		}
 		name := call.Argument(1).String()
+		ns, prefix, localName := js.validateAndExtractNamespaceAndQName(ns, name, true)
+		_ = prefix
+		_ = localName
 		return js.wrapAttr(html.Attribute{Namespace: ns, Key: name}, nil)
 	})
 
@@ -613,9 +632,13 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		if proto, ok := js.protos["Range"]; ok {
 			r.SetPrototype(proto)
 		}
-		r.Set("__startContainer", js.Document)
+		this := call.This
+		if this == nil || goja.IsNull(this) || goja.IsUndefined(this) {
+			this = js.Document
+		}
+		r.Set("__startContainer", this)
 		r.Set("__startOffset", 0)
-		r.Set("__endContainer", js.Document)
+		r.Set("__endContainer", this)
 		r.Set("__endOffset", 0)
 
 		js.mu.Lock()
@@ -805,6 +828,63 @@ func compareBoundaryPoint(aNode *nodes.Node, aOffset int, bNode *nodes.Node, bOf
 		return 1
 	}
 	return 0
+}
+
+func (js *JS) initStaticRangePrototype(createProto func(string, *goja.Object) *goja.Object) {
+	vm := js.Runtime
+	staticRangeProto := createProto("StaticRange", nil)
+
+	staticRangeCtor := vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
+		if len(call.Arguments) == 0 || goja.IsNull(call.Argument(0)) || goja.IsUndefined(call.Argument(0)) {
+			panic(vm.NewTypeError("Failed to construct StaticRange: 1 argument required"))
+		}
+
+		initObj := call.Argument(0).ToObject(vm)
+		scVal := initObj.Get("startContainer")
+		soVal := initObj.Get("startOffset")
+		ecVal := initObj.Get("endContainer")
+		eoVal := initObj.Get("endOffset")
+
+		if scVal == nil || goja.IsUndefined(scVal) || goja.IsNull(scVal) ||
+			soVal == nil || goja.IsUndefined(soVal) || goja.IsNull(soVal) ||
+			ecVal == nil || goja.IsUndefined(ecVal) || goja.IsNull(ecVal) ||
+			eoVal == nil || goja.IsUndefined(eoVal) || goja.IsNull(eoVal) {
+			panic(vm.NewTypeError("missing required argument"))
+		}
+
+		startNode := js.unwrapNode(scVal)
+		endNode := js.unwrapNode(ecVal)
+
+		if startNode == nil || endNode == nil ||
+			startNode.Type() == html.DoctypeNode || endNode.Type() == html.DoctypeNode ||
+			scVal.ToObject(vm).Get("nodeType").ToInteger() == 2 ||
+			ecVal.ToObject(vm).Get("nodeType").ToInteger() == 2 {
+			js.throwDOMException("InvalidNodeTypeError", "Invalid node type")
+			return nil
+		}
+
+		obj := call.This.ToObject(vm)
+		obj.SetPrototype(staticRangeProto)
+		obj.Set("startContainer", scVal)
+		obj.Set("startOffset", soVal.ToInteger())
+		obj.Set("endContainer", ecVal)
+		obj.Set("endOffset", eoVal.ToInteger())
+		obj.DefineAccessorProperty("collapsed", vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			this := call.This.ToObject(vm)
+			sC := this.Get("startContainer")
+			eC := this.Get("endContainer")
+			sO := this.Get("startOffset").ToInteger()
+			eO := this.Get("endOffset").ToInteger()
+			return vm.ToValue(sC.SameAs(eC) && sO == eO)
+		}), nil, goja.FLAG_FALSE, goja.FLAG_TRUE)
+
+		return obj
+	}).ToObject(vm)
+
+	staticRangeCtor.Set("prototype", staticRangeProto)
+	staticRangeProto.Set("constructor", staticRangeCtor)
+
+	vm.Set("StaticRange", staticRangeCtor)
 }
 
 func (js *JS) initRangePrototype(createProto func(string, *goja.Object) *goja.Object) {
@@ -1441,7 +1521,7 @@ func (js *JS) initRangePrototype(createProto func(string, *goja.Object) *goja.Ob
 
 		fragNode := &nodes.Node{
 			DomSubtree: &html.Node{Type: html.NodeType(11), Data: "#document-fragment"},
-			Wrappable: true,
+			Wrappable:  true,
 		}
 
 		for _, n := range extracted {
@@ -1535,10 +1615,6 @@ func (js *JS) initDOMImplementation(vm *goja.Runtime) {
 		if !goja.IsNull(nsVal) && !goja.IsUndefined(nsVal) {
 			ns = nsVal.String()
 		}
-		qname := ""
-		if !goja.IsNull(qnameVal) && !goja.IsUndefined(qnameVal) {
-			qname = qnameVal.String()
-		}
 
 		doc := &nodes.Node{
 			DomSubtree:  &html.Node{Type: html.DocumentNode},
@@ -1546,22 +1622,12 @@ func (js *JS) initDOMImplementation(vm *goja.Runtime) {
 			IsSecondary: true,
 		}
 		doc.Listener = js
-		if qname != "" && qname != "null" {
-			// QName validation
-			if !js.isValidXMLName(qname) || strings.Contains(qname, " ") || strings.HasPrefix(qname, ":") || strings.HasSuffix(qname, ":") || strings.Count(qname, ":") > 1 {
-				js.throwDOMException("InvalidCharacterError", "Invalid QName")
-			}
-			parts := strings.Split(qname, ":")
-			prefix := ""
-			if len(parts) == 2 {
-				prefix = parts[0]
-				if ns == "" {
-					js.throwDOMException("NamespaceError", "Prefix with null namespace")
-				}
-				if prefix == "xml" && ns != "http://www.w3.org/XML/1998/namespace" {
-					js.throwDOMException("NamespaceError", "xml prefix with wrong namespace")
-				}
-			}
+		hasQname := qnameVal != nil && !goja.IsNull(qnameVal) && !goja.IsUndefined(qnameVal) && qnameVal.String() != ""
+		if hasQname {
+			qname := qnameVal.String()
+			ns, prefix, localName := js.validateAndExtractNamespaceAndQName(ns, qname, false)
+			_ = prefix
+			_ = localName
 
 			el := &nodes.Node{
 				DomSubtree: &html.Node{
