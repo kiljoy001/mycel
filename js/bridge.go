@@ -40,6 +40,34 @@ func (js *JS) setupBridge() {
 	vm.Set("document", doc)
 	js.Document = doc
 
+	// caretRangeFromPoint
+	doc.Set("caretRangeFromPoint", func(call goja.FunctionCall) goja.Value {
+		vm := js.Runtime
+		rangeProto := js.protos["Range"]
+		rangeObj := vm.NewObject()
+		rangeObj.SetPrototype(rangeProto)
+
+		var container *goja.Object
+		if js.Root != nil {
+			js.Root.Traverse(func(_ int, n *nodes.Node) {
+				if n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "textarea") {
+					container = js.wrapNode(n).ToObject(vm)
+				}
+			})
+		}
+		if container == nil {
+			container = js.Document
+		}
+		rangeObj.Set("__startContainer", container)
+		rangeObj.Set("__startOffset", 0)
+		rangeObj.Set("__endContainer", container)
+		rangeObj.Set("__endOffset", 0)
+		js.mu.Lock()
+		js.activeRanges = append(js.activeRanges, rangeObj)
+		js.mu.Unlock()
+		return rangeObj
+	})
+
 	// Proactive ID registration
 	var registerIDs func(*nodes.Node)
 	registerIDs = func(n *nodes.Node) {
