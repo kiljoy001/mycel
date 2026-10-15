@@ -306,7 +306,7 @@ func (js *JS) setupBridge() {
 		"XPathResult", "DOMParser", "XMLSerializer", "HTMLDocument", "XMLDocument",
 		"DocumentFragment", "Range", "Headers", "Request", "Response", "HTMLElement", "XMLHttpRequest", "XMLHttpRequestUpload",
 		"Blob", "File",
-		"CSSStyleSheet", "CSSRule", "CSSStyleRule", "CSSMediaRule", "CSSGroupingRule", "CSSRuleList", "StyleSheetList",
+		"CSSStyleSheet", "CSSRule", "CSSStyleRule", "CSSMediaRule", "CSSGroupingRule", "CSSConditionRule", "CSSRuleList", "StyleSheetList",
 	} {
 		window.Set(name, vm.Get(name))
 	}

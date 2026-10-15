@@ -570,7 +570,7 @@ func (js *JS) wrapCSSRuleFromText(ruleText string, parentSheet *goja.Object) *go
 		defineRO(obj, "parentRule", goja.Null())
 		defineRO(obj, "parentStyleSheet", pt)
 		condition := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(r.Prelude), "@media"))
-		obj.Set("conditionText", condition)
+		defineRO(obj, "conditionText", vm.ToValue(condition))
 		nested := make([]string, 0, len(r.Rules))
 		for _, child := range r.Rules {
 			if t := strings.TrimSpace(serializeParsedRule(child)); t != "" {
@@ -827,9 +827,10 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 
 	cssStyleDeclProto := createProto("CSSStyleDeclaration", nil)
 	cssRuleProto := createProto("CSSRule", nil)
+	cssConditionRuleProto := createProto("CSSConditionRule", cssRuleProto)
 	cssGroupingRuleProto := createProto("CSSGroupingRule", cssRuleProto)
 	_ = createProto("CSSStyleRule", cssRuleProto)
-	_ = createProto("CSSMediaRule", cssGroupingRuleProto)
+	_ = createProto("CSSMediaRule", cssConditionRuleProto)
 	cssRuleListProto := createProto("CSSRuleList", nil)
 	styleSheetListProto := createProto("StyleSheetList", nil)
 
