@@ -97,7 +97,6 @@ var wptExpectedFailures = map[string]string{
 	"css/cssom/caretPositionFromPoint-audioVideo.html":                            "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/caretPositionFromPoint.html":                                       "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/caretRangeFromPoint-replace-document.tentative.html":               "CSSOM surface is not implemented in the light WPT runner",
-	"css/cssom/caretRangeFromPoint-textarea-transform.tentative.html":             "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/caretRangeFromPoint.tentative.html":                                "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/change-rule-with-layers-crash.html":                                "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/computed-style-001.html":                                           "CSSOM surface is not implemented in the light WPT runner",
