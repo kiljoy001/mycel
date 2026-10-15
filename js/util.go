@@ -442,10 +442,6 @@ func (js *JS) isValidXMLName(name string) bool {
 	if name == "" {
 		return false
 	}
-	// Simplified XML Name validation:
-	// - Must start with a letter, underscore, or colon
-	// - Subsequent characters can be letters, digits, hyphens, underscores, dots, or colons
-	// Note: colons are handled specially by QName validation usually.
 	first := rune(name[0])
 	if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || first == '_' || first == ':') {
 		return false
@@ -457,6 +453,143 @@ func (js *JS) isValidXMLName(name string) bool {
 	}
 	return true
 }
+
+func (js *JS) isValidDOMName(name string) bool {
+	if name == "" {
+		return false
+	}
+	runes := []rune(name)
+	first := runes[0]
+
+	// Branch 1: [A-Za-z][^\0\t\n\f\r\u0020/>]*
+	if (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') {
+		for _, r := range runes[1:] {
+			if r == 0 || r == '\t' || r == '\n' || r == '\f' || r == '\r' || r == ' ' || r == '/' || r == '>' {
+				return false
+			}
+		}
+		return true
+	}
+
+	// Branch 2: [:_\u0080-\u{10FFFF}][A-Za-z0-9-.:_\u0080-\u{10FFFF}]*
+	if first == ':' || first == '_' || first >= 0x80 {
+		for _, r := range runes[1:] {
+			valid := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '.' || r == ':' || r == '_' || r >= 0x80
+			if !valid {
+				return false
+			}
+		}
+		return true
+	}
+
+	return false
+}
+
+func (js *JS) isValidQName(name string) bool {
+	if name == "" {
+		return false
+	}
+	parts := strings.Split(name, ":")
+	if len(parts) == 1 {
+		return js.isValidDOMName(parts[0]) && !strings.Contains(parts[0], ":")
+	}
+	if len(parts) == 2 {
+		prefix := parts[0]
+		localPart := parts[1]
+		if prefix == "" || localPart == "" {
+			return false
+		}
+		return js.isValidDOMName(prefix) && !strings.Contains(prefix, ":") && js.isValidDOMName(localPart) && !strings.Contains(localPart, ":")
+	}
+	return false
+}
+
+func (js *JS) isValidAttributeName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for _, r := range name {
+		if r == 0 || r == '\t' || r == '\n' || r == '\f' || r == '\r' || r == ' ' || r == '/' || r == '>' || r == '=' {
+			return false
+		}
+	}
+	return true
+}
+
+func (js *JS) isValidDoctypeName(name string) bool {
+	for _, r := range name {
+		if r == 0 || r == '\t' || r == '\n' || r == '\f' || r == '\r' || r == ' ' || r == '>' {
+			return false
+		}
+	}
+	return true
+}
+
+func (js *JS) isValidPrefix(prefix string) bool {
+	if prefix == "" {
+		return false
+	}
+	for _, r := range prefix {
+		if r == 0 || r == '\t' || r == '\n' || r == '\f' || r == '\r' || r == ' ' || r == '/' || r == '>' || r == ':' {
+			return false
+		}
+	}
+	return true
+}
+
+func (js *JS) validateAndExtractNamespaceAndQName(ns string, qname string, isAttr bool) (string, string, string) {
+	if qname == "" {
+		js.throwDOMException("InvalidCharacterError", "The qualified name cannot be empty")
+	}
+	idx := strings.Index(qname, ":")
+	prefix := ""
+	localName := qname
+	if idx >= 0 {
+		prefix = qname[:idx]
+		localName = qname[idx+1:]
+		if prefix == "" || localName == "" {
+			js.throwDOMException("InvalidCharacterError", "The prefix or local name cannot be empty")
+		}
+		if !js.isValidPrefix(prefix) {
+			js.throwDOMException("InvalidCharacterError", "Invalid prefix")
+		}
+	}
+
+	if isAttr {
+		if !js.isValidAttributeName(localName) {
+			js.throwDOMException("InvalidCharacterError", "Invalid attribute local name")
+		}
+	} else {
+		if !js.isValidDOMName(localName) {
+			js.throwDOMException("InvalidCharacterError", "Invalid element local name")
+		}
+	}
+
+	if prefix != "" {
+		if ns == "" {
+			js.throwDOMException("NamespaceError", "Namespace is required when a prefix is specified")
+		}
+		if prefix == "xml" && ns != "http://www.w3.org/XML/1998/namespace" {
+			js.throwDOMException("NamespaceError", "The xml prefix must be bound to the XML namespace")
+		}
+		if (prefix == "xmlns" || qname == "xmlns") && ns != "http://www.w3.org/2000/xmlns/" {
+			js.throwDOMException("NamespaceError", "The xmlns prefix or name must be bound to the XMLNS namespace")
+		}
+		if ns == "http://www.w3.org/2000/xmlns/" && prefix != "xmlns" && qname != "xmlns" {
+			js.throwDOMException("NamespaceError", "Only the xmlns prefix or name can be bound to the XMLNS namespace")
+		}
+	} else {
+		if qname == "xmlns" && ns != "http://www.w3.org/2000/xmlns/" {
+			js.throwDOMException("NamespaceError", "The xmlns name must be bound to the XMLNS namespace")
+		}
+		if ns == "http://www.w3.org/2000/xmlns/" && qname != "xmlns" {
+			js.throwDOMException("NamespaceError", "Only the xmlns name can be bound to the XMLNS namespace")
+		}
+	}
+	return ns, prefix, localName
+}
+
+
 
 func (js *JS) UnwrapAs(v goja.Value, protoName string) *goja.Object {
 	if v == nil || goja.IsNull(v) || goja.IsUndefined(v) {

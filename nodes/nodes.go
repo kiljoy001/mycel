@@ -46,6 +46,7 @@ type Node struct {
 	Owner       *Node            `json:"-"`
 	Listener    MutationListener `json:"-"`
 	IsSecondary bool
+	IsXMLDocument bool
 }
 
 func (n *Node) SetParent(p *Node) {
@@ -422,8 +423,31 @@ func (n *Node) HasAttribute(k string) bool {
 	return n.HasAttr(k)
 }
 
+func splitASCIIWhitespace(s string) []string {
+	var tokens []string
+	start := -1
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		isSpace := c == '\t' || c == '\n' || c == '\f' || c == '\r' || c == ' '
+		if isSpace {
+			if start >= 0 {
+				tokens = append(tokens, s[start:i])
+				start = -1
+			}
+		} else {
+			if start < 0 {
+				start = i
+			}
+		}
+	}
+	if start >= 0 {
+		tokens = append(tokens, s[start:])
+	}
+	return tokens
+}
+
 func (n *Node) HasClass(c string) bool {
-	classes := strings.Fields(n.Attr("class"))
+	classes := splitASCIIWhitespace(n.Attr("class"))
 	for _, cls := range classes {
 		if cls == c {
 			return true

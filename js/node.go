@@ -27,6 +27,9 @@ func (js *JS) isHTMLDocument(n *nodes.Node) bool {
 		}
 	}
 	if doc != nil {
+		if doc.IsXMLDocument {
+			return false
+		}
 		if obj, ok := js.nodeCache[doc]; ok {
 			if isXML := obj.Get("_isXMLDocument"); isXML != nil && isXML.ToBoolean() {
 				return false
@@ -199,9 +202,11 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 		case "h1", "h2", "h3", "h4", "h5", "h6":
 			pName = "HTMLHeadingElement"
 		default:
-			betterName := "HTML" + strings.ToUpper(tagName[:1]) + tagName[1:] + "Element"
-			if _, ok := js.protos[betterName]; ok {
-				pName = betterName
+			if len(tagName) > 0 {
+				betterName := "HTML" + strings.ToUpper(tagName[:1]) + tagName[1:] + "Element"
+				if _, ok := js.protos[betterName]; ok {
+					pName = betterName
+				}
 			}
 		}
 
@@ -268,7 +273,11 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 		if n.Data() == "#document-fragment" || n.Type() == html.NodeType(11) {
 			obj.SetPrototype(js.protos["DocumentFragment"])
 		} else {
-			obj.SetPrototype(js.protos["Document"])
+			if n.IsXMLDocument {
+				obj.SetPrototype(js.protos["XMLDocument"])
+			} else {
+				obj.SetPrototype(js.protos["Document"])
+			}
 		}
 	case n.Type() == html.NodeType(12):
 		obj.SetPrototype(js.protos["CDATASection"])
@@ -313,10 +322,26 @@ func (js *JS) wrapNodeList(ns []*nodes.Node) *goja.Object {
 	return js.wrapStaticNodeList(ns)
 }
 
-func (js *JS) checkPreInsertionValidity(parent, node, child *nodes.Node, isReplace bool) {
+func (js *JS) isChildInViableNodes(c, node *nodes.Node) bool {
+	if c == node {
+		return true
+	}
+	if node.Type() == html.NodeType(11) { // DocumentFragment
+		for _, child := range node.Children {
+			if c == child {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (js *JS) checkPreInsertionValidity(parent, node, child *nodes.Node, isReplace bool, isReplaceAll bool) {
 	if parent == nil || node == nil {
 		return
 	}
+
+
 
 	// 1. If parent is not a Document, DocumentFragment, or Element node, throw a HierarchyRequestError.
 	if parent.Type() != html.DocumentNode && parent.Type() != html.NodeType(11) && parent.Type() != html.ElementNode {
@@ -360,7 +385,7 @@ func (js *JS) checkPreInsertionValidity(parent, node, child *nodes.Node, isRepla
 			if elementCount == 1 {
 				hasElement := false
 				for _, c := range parent.Children {
-					if c.Type() == html.ElementNode && c != child {
+					if c.Type() == html.ElementNode && (!isReplace || c != child) && !js.isChildInViableNodes(c, node) {
 						hasElement = true
 					}
 				}
@@ -386,7 +411,7 @@ func (js *JS) checkPreInsertionValidity(parent, node, child *nodes.Node, isRepla
 		} else if node.Type() == html.ElementNode {
 			hasElement := false
 			for _, c := range parent.Children {
-				if c.Type() == html.ElementNode && c != child {
+				if c.Type() == html.ElementNode && (!isReplace || c != child) && !js.isChildInViableNodes(c, node) {
 					hasElement = true
 				}
 			}
@@ -409,7 +434,7 @@ func (js *JS) checkPreInsertionValidity(parent, node, child *nodes.Node, isRepla
 			}
 		} else if node.Type() == html.DoctypeNode {
 			for _, c := range parent.Children {
-				if c.Type() == html.DoctypeNode && (!isReplace || c != child) {
+				if c.Type() == html.DoctypeNode && (!isReplace || c != child) && !js.isChildInViableNodes(c, node) {
 					js.throwDOMException("HierarchyRequestError", "Document already has a doctype")
 				}
 			}
@@ -420,7 +445,7 @@ func (js *JS) checkPreInsertionValidity(parent, node, child *nodes.Node, isRepla
 					if c == child {
 						break
 					}
-					if c.Type() == html.ElementNode {
+					if c.Type() == html.ElementNode && !js.isChildInViableNodes(c, node) {
 						elementBefore = true
 						break
 					}
@@ -431,7 +456,7 @@ func (js *JS) checkPreInsertionValidity(parent, node, child *nodes.Node, isRepla
 			} else {
 				// if parent has an element child
 				for _, c := range parent.Children {
-					if c.Type() == html.ElementNode {
+					if c.Type() == html.ElementNode && !js.isChildInViableNodes(c, node) {
 						js.throwDOMException("HierarchyRequestError", "Cannot insert doctype after element")
 					}
 				}
@@ -529,7 +554,7 @@ func (js *JS) addChildNodeMethods(proto *goja.Object) {
 		}
 		node := js.convertNodesToNode(call.Arguments, n.OwnerDocument())
 		if node != nil {
-			js.checkPreInsertionValidity(parent, node, viableNextSibling, false)
+			js.checkPreInsertionValidity(parent, node, viableNextSibling, false, false)
 			if viableNextSibling == nil {
 				parent.AppendChild(node)
 			} else {
@@ -562,7 +587,7 @@ func (js *JS) addChildNodeMethods(proto *goja.Object) {
 			} else {
 				refNode = viablePreviousSibling.NextSibling()
 			}
-			js.checkPreInsertionValidity(parent, node, refNode, false)
+			js.checkPreInsertionValidity(parent, node, refNode, false, false)
 			if refNode == nil {
 				parent.AppendChild(node)
 			} else {
@@ -590,7 +615,7 @@ func (js *JS) addChildNodeMethods(proto *goja.Object) {
 		node := js.convertNodesToNode(call.Arguments, n.OwnerDocument())
 		if n.ParentNode() == parent {
 			if node != nil {
-				js.checkPreInsertionValidity(parent, node, viableNextSibling, true)
+				js.checkPreInsertionValidity(parent, node, viableNextSibling, true, false)
 				parent.ReplaceChild(node, n)
 			} else {
 				parent.RemoveChild(n)
@@ -651,7 +676,7 @@ func (js *JS) addParentNodeMethods(proto *goja.Object) {
 		}
 		node := js.convertNodesToNode(call.Arguments, n.OwnerDocument())
 		if node != nil {
-			js.checkPreInsertionValidity(n, node, nil, false)
+			js.checkPreInsertionValidity(n, node, nil, false, false)
 			n.AppendChild(node)
 		}
 		return goja.Undefined()
@@ -665,7 +690,7 @@ func (js *JS) addParentNodeMethods(proto *goja.Object) {
 		first := n.FirstChild()
 		node := js.convertNodesToNode(call.Arguments, n.OwnerDocument())
 		if node != nil {
-			js.checkPreInsertionValidity(n, node, first, false)
+			js.checkPreInsertionValidity(n, node, first, false, false)
 			if first == nil {
 				n.AppendChild(node)
 			} else {
@@ -680,14 +705,40 @@ func (js *JS) addParentNodeMethods(proto *goja.Object) {
 		if n == nil {
 			return goja.Undefined()
 		}
-		node := js.convertNodesToNode(call.Arguments, n.OwnerDocument())
+
+		newNode := js.convertNodesToNode(call.Arguments, n.OwnerDocument())
+
+		removedNodes := make([]*nodes.Node, len(n.Children))
+		copy(removedNodes, n.Children)
+
+		var addedNodes []*nodes.Node
+		if newNode != nil {
+			if newNode.Type() == html.NodeType(11) { // DocumentFragment
+				addedNodes = make([]*nodes.Node, len(newNode.Children))
+				copy(addedNodes, newNode.Children)
+			} else {
+				addedNodes = []*nodes.Node{newNode}
+			}
+		}
+
+		if newNode != nil {
+			js.checkPreInsertionValidity(n, newNode, nil, false, true)
+		}
+
+		js.suppressMutationObservers()
+
 		for len(n.Children) > 0 {
 			n.RemoveChild(n.Children[0])
 		}
-		if node != nil {
-			js.checkPreInsertionValidity(n, node, nil, false)
-			n.AppendChild(node)
+
+		if newNode != nil {
+			n.AppendChild(newNode)
 		}
+
+		js.unsuppressMutationObservers()
+
+		js.queueReplacementMutation(n, addedNodes, removedNodes)
+
 		return goja.Undefined()
 	})
 
@@ -854,7 +905,7 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			panic(vm.NewTypeError("Argument 1 of Node.appendChild is not a Node"))
 		}
 
-		js.checkPreInsertionValidity(n, other, nil, false)
+		js.checkPreInsertionValidity(n, other, nil, false, false)
 
 		n.AppendChild(other)
 		js.maybeExecuteInsertedNode(other)
@@ -902,7 +953,7 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			js.throwDOMException("NotFoundError", "Reference node not found in parent")
 		}
 
-		js.checkPreInsertionValidity(n, newNode, refNode, false)
+		js.checkPreInsertionValidity(n, newNode, refNode, false, false)
 
 		n.InsertBefore(newNode, refNode)
 		js.maybeExecuteInsertedNode(newNode)
@@ -932,7 +983,7 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			js.throwDOMException("NotFoundError", "Old child not found in parent")
 		}
 
-		js.checkPreInsertionValidity(n, newChild, oldChild, true)
+		js.checkPreInsertionValidity(n, newChild, oldChild, true, false)
 
 		n.ReplaceChild(newChild, oldChild)
 		js.maybeExecuteInsertedNode(newChild)
@@ -1466,6 +1517,23 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 
 		return js.wrapNode(newNode)
 	})
+
+	textProto.DefineAccessorProperty("wholeText",
+		js.Runtime.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil || n.Type() != html.TextNode {
+				panic(vm.NewTypeError("wholeText called on non-Text node"))
+			}
+			startNode := n
+			for prev := startNode.PrevSibling(); prev != nil && prev.Type() == html.TextNode; prev = prev.PrevSibling() {
+				startNode = prev
+			}
+			var sb strings.Builder
+			for curr := startNode; curr != nil && curr.Type() == html.TextNode; curr = curr.NextSibling() {
+				sb.WriteString(curr.Data())
+			}
+			return js.utf16ToValue(js.goStrToUtf16(sb.String()))
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	vm.RunString(`
 		Comment = function(data) {

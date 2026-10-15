@@ -1,12 +1,22 @@
 #!/bin/bash
 
-LOGFILE="/home/scott/Repo/mycel/full_wpt_results.log"
-STATSFILE="/home/scott/Repo/mycel/wpt_run_stats.txt"
+REPORT_DIR="${MYCEL_WPT_REPORT_DIR:-/home/scott/Repo/mycel/wpt-reports/latest}"
+LOGFILE="${MYCEL_WPT_LEGACY_LOG:-${REPORT_DIR}/full_wpt_results.log}"
+REPORT_MD="${REPORT_DIR}/report.md"
+SUMMARY_JSON="${REPORT_DIR}/summary.json"
 
 echo "=========================================="
 echo "WPT Test Run - Category Analysis"
 echo "=========================================="
 echo ""
+
+if [ -f "$REPORT_MD" ]; then
+    echo "Structured report: $REPORT_MD"
+    echo "Summary JSON: $SUMMARY_JSON"
+    echo ""
+    sed -n '/^## By Category/,$p' "$REPORT_MD" | sed -n '1,80p'
+    exit 0
+fi
 
 # Get all unique test categories from completed tests
 if [ -f "$LOGFILE" ]; then

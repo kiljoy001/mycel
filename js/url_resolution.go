@@ -35,7 +35,13 @@ func (js *JS) documentNodeForURL(n *nodes.Node) *nodes.Node {
 	return nil
 }
 
-func (js *JS) fallbackDocumentURL(_ *nodes.Node) *url.URL {
+func (js *JS) fallbackDocumentURL(n *nodes.Node) *url.URL {
+	doc := js.documentNodeForURL(n)
+	if doc != nil && js.documentURLs != nil {
+		if u := js.documentURLs[doc]; u != nil {
+			return cloneURL(u)
+		}
+	}
 	if js.Fetcher != nil && js.Fetcher.Origin() != nil {
 		return cloneURL(js.Fetcher.Origin())
 	}

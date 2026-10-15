@@ -1,5 +1,12 @@
 #!/bin/bash
-LOG_FILE="/home/scott/Repo/mycel/full_wpt_results.log"
+REPORT_DIR="${MYCEL_WPT_REPORT_DIR:-/home/scott/Repo/mycel/wpt-reports/latest}"
+LOG_FILE="${MYCEL_WPT_LEGACY_LOG:-${REPORT_DIR}/full_wpt_results.log}"
+REPORT_MD="${REPORT_DIR}/report.md"
+
+if [ -f "$REPORT_MD" ]; then
+    sed -n '1,120p' "$REPORT_MD"
+    exit 0
+fi
 
 if [ ! -f "$LOG_FILE" ]; then
     echo "Log file not found."

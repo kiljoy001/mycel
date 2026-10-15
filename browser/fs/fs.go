@@ -34,9 +34,9 @@ type FS struct {
 	Fetcher     mycel.Fetcher
 	ServiceName string
 
-	workersDir  *go9pfs.StaticDir
-	workers     map[int]*WorkerFS
-	workersMu   sync.Mutex
+	workersDir *go9pfs.StaticDir
+	workers    map[int]*WorkerFS
+	workersMu  sync.Mutex
 }
 
 func New() *FS {
@@ -105,12 +105,14 @@ func (f *WorkerFactoryImpl) Create(scriptPath string) int {
 	return id
 }
 
-func (f *WorkerFactoryImpl) SetMessageCallback(id int, cb func(string)) {
+func (f *WorkerFactoryImpl) SetMessageCallback(id int, cb func(interface{})) {
 	f.mu.Lock()
 	w, ok := f.workers[id]
 	f.mu.Unlock()
 	if ok {
-		w.SetMessageCallback(cb)
+		w.SetMessageCallback(func(data string) {
+			cb(data)
+		})
 	}
 }
 
@@ -142,16 +144,16 @@ func (f *WorkerFactoryImpl) TerminateAll() {
 	}
 }
 
-func (f *WorkerFactoryImpl) PostMessageToWorker(id int, data string) error {
+func (f *WorkerFactoryImpl) PostMessageToWorker(id int, data interface{}) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if w, ok := f.workers[id]; ok {
-		return w.WritePostMsg(data)
+		return w.WritePostMsg(fmt.Sprint(data))
 	}
 	return fmt.Errorf("worker %d not found", id)
 }
 
-func (f *WorkerFactoryImpl) WorkerPostMessage(fromID, toID int, data string) error {
+func (f *WorkerFactoryImpl) WorkerPostMessage(fromID, toID int, data interface{}) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	fromW, ok := f.workers[fromID]
@@ -162,7 +164,7 @@ func (f *WorkerFactoryImpl) WorkerPostMessage(fromID, toID int, data string) err
 	if !ok {
 		return fmt.Errorf("target worker %d not found", toID)
 	}
-	toW.PostMessage(data)
+	toW.PostMessage(fmt.Sprint(data))
 	fromW.PostMessage(fmt.Sprintf("sent to %d", toID))
 	return nil
 }

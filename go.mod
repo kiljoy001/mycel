@@ -26,6 +26,7 @@ require (
 	github.com/srwiley/oksvg v0.0.0-20220731023508-a61f04f16b76
 	github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef
 	github.com/tdewolff/parse/v2 v2.5.26
+	github.com/tetratelabs/wazero v1.12.0
 	golang.org/x/image v0.25.0
 	golang.org/x/net v0.55.0
 	golang.org/x/text v0.38.0

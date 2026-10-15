@@ -1126,8 +1126,20 @@ func (cs Map) FontSize() float64 {
 func (cs Map) Color() draw.Color {
 	if d, ok := cs.Declarations["color"]; ok {
 		val := cs.ResolveVars(d.Val)
+		if strings.EqualFold(strings.TrimSpace(val), "currentcolor") {
+			return cs.inheritedColor()
+		}
 		if h, ok := ColorHex(&cs, val); ok {
 			return h
+		}
+	}
+	return draw.Black
+}
+
+func (cs Map) inheritedColor() draw.Color {
+	if cs.DomTree != nil {
+		if p, ok := cs.DomTree.Parent(); ok {
+			return p.Style().Color()
 		}
 	}
 	return draw.Black

@@ -14,7 +14,6 @@ import (
 	"golang.org/x/net/html/atom"
 )
 
-
 func (js *JS) isDisabledFocusableElement(n *nodes.Node) bool {
 	if n == nil || n.Type() != html.ElementNode {
 		return false
@@ -92,9 +91,16 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if n == nil {
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
-		ns := call.Argument(0).String()
+		nsVal := call.Argument(0)
+		ns := ""
+		if !goja.IsNull(nsVal) && !goja.IsUndefined(nsVal) {
+			ns = nsVal.String()
+		}
 		name := call.Argument(1).String()
 		val := call.Argument(2).String()
+		ns, prefix, localName := js.validateAndExtractNamespaceAndQName(ns, name, true)
+		_ = prefix
+		_ = localName
 		n.SetAttrNS(ns, name, val)
 		js.handleElementAttributeMutation(n, name)
 		return goja.Undefined()
@@ -264,6 +270,9 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
 		name := call.Argument(0).String()
+		if !js.isValidAttributeName(name) {
+			js.throwDOMException("InvalidCharacterError", "Invalid attribute name")
+		}
 		val := call.Argument(1).String()
 		// HTML spec: attribute names should be ASCII lowercase in HTML documents
 		if js.isHTMLDocument(n.OwnerDocument()) {
@@ -273,6 +282,58 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		js.handleElementAttributeMutation(n, name)
 		js.markDirty()
 		return goja.Undefined()
+	})
+
+	elementProto.Set("toggleAttribute", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			panic(vm.NewTypeError("Value of 'this' is not an Element"))
+		}
+		if len(call.Arguments) == 0 {
+			panic(vm.NewTypeError("Failed to execute 'toggleAttribute' on 'Element': 1 argument required"))
+		}
+		name := call.Argument(0).String()
+		if !js.isValidAttributeName(name) {
+			js.throwDOMException("InvalidCharacterError", "Invalid attribute name")
+		}
+		if js.isHTMLDocument(n.OwnerDocument()) {
+			name = strings.ToLower(name)
+		}
+
+		hasAttr := n.HasAttr(name)
+
+		if len(call.Arguments) > 1 {
+			force := call.Argument(1).ToBoolean()
+			if hasAttr {
+				if !force {
+					n.RemoveAttribute(name)
+					js.handleElementAttributeMutation(n, name)
+					js.markDirty()
+					return vm.ToValue(false)
+				}
+				return vm.ToValue(true)
+			} else {
+				if !force {
+					return vm.ToValue(false)
+				}
+				n.SetAttr(name, "")
+				js.handleElementAttributeMutation(n, name)
+				js.markDirty()
+				return vm.ToValue(true)
+			}
+		}
+
+		if hasAttr {
+			n.RemoveAttribute(name)
+			js.handleElementAttributeMutation(n, name)
+			js.markDirty()
+			return vm.ToValue(false)
+		} else {
+			n.SetAttr(name, "")
+			js.handleElementAttributeMutation(n, name)
+			js.markDirty()
+			return vm.ToValue(true)
+		}
 	})
 
 	elementProto.Set("getBoundingClientRect", func(call goja.FunctionCall) goja.Value {
@@ -380,6 +441,11 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
 		classes := splitASCIISpaceSeparatedTokens(call.Argument(0).String())
+		if len(classes) == 0 {
+			return js.wrapLiveHTMLCollection(n, func(c *nodes.Node) bool {
+				return false
+			}, true)
+		}
 		return js.wrapLiveHTMLCollection(n, func(c *nodes.Node) bool {
 			if c.Type() != html.ElementNode {
 				return false
@@ -464,7 +530,6 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		}
 		return goja.Undefined()
 	})
-
 
 	elementProto.Set("removeAttributeNode", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
@@ -1814,11 +1879,53 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 
 					win := vm.NewObject()
 					global := vm.GlobalObject()
+					if proto := js.protos["EventTarget"]; proto != nil {
+						win.SetPrototype(proto)
+					}
 					win.Set("window", win)
 					win.Set("self", win)
 					win.Set("parent", global)
 					win.Set("top", global.Get("top"))
 					win.Set("document", vm.Get("document"))
+					for _, name := range []string{
+						"Object", "Array", "Promise", "Symbol", "Proxy", "Reflect",
+						"Error", "TypeError", "RangeError", "Number", "String", "Boolean", "BigInt",
+						"Math", "JSON", "URL", "Event", "CustomEvent", "WebAssembly",
+					} {
+						if v := global.Get(name); v != nil && !goja.IsUndefined(v) {
+							win.Set(name, v)
+						}
+					}
+					if open := global.Get("open"); open != nil && !goja.IsUndefined(open) {
+						win.Set("open", open)
+					}
+					if factory, err := vm.RunString(`(function(realmWindow, NativeFunction) {
+						function RealmFunction() {
+							var parts = Array.prototype.slice.call(arguments);
+							var body = parts.length ? String(parts.pop()) : "";
+							var params = parts.map(String).join(",");
+							var source = "with (this) {\n" + body + "\n}";
+							var fn = params === "" ? NativeFunction(source) : NativeFunction(params, source);
+							return function() {
+								return fn.apply(realmWindow, arguments);
+							};
+						}
+						RealmFunction.prototype = NativeFunction.prototype;
+						return RealmFunction;
+					})`); err == nil {
+						if call, ok := goja.AssertFunction(factory); ok {
+							if realmFunction, err := call(goja.Undefined(), win, global.Get("Function")); err == nil {
+								win.Set("Function", realmFunction)
+							}
+						}
+					}
+
+					var frameURL *url.URL
+					if raw := js.stripURLChars(n.Attr("src")); raw != "" {
+						if u, err := js.resolveURLForNode(n, raw); err == nil {
+							frameURL = u
+						}
+					}
 
 					loc := vm.NewObject()
 					loc.DefineAccessorProperty("href",
@@ -1860,6 +1967,8 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 						})
 						return goja.Undefined()
 					})
+
+					js.populateIFrameWindow(win, n, frameURL)
 
 					thisObj.Set("__contentWindow", win)
 					return win
@@ -3074,6 +3183,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		if e == "HTMLFormElement" {
 			proto.Set("submit", func(call goja.FunctionCall) goja.Value {
 				n := js.unwrapNode(call.This)
+				if n != nil {
+					js.dispatchFormDataEvent(n, js.constructFormDataSet(n, nil))
+				}
 				if n != nil && js.OnSubmit != nil {
 					js.OnSubmit(n, nil)
 				}
@@ -3153,6 +3265,10 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		if e == "HTMLInputElement" || e == "HTMLButtonElement" || e == "HTMLTextAreaElement" || e == "HTMLSelectElement" {
 			proto.DefineAccessorProperty("name",
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					this := call.This.ToObject(vm)
+					if raw := this.Get("__idlName"); raw != nil && !goja.IsUndefined(raw) && !goja.IsNull(raw) {
+						return raw
+					}
 					n := js.unwrapNode(call.This)
 					if n != nil {
 						return vm.ToValue(n.Attr("name"))
@@ -3160,15 +3276,19 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					return vm.ToValue("")
 				}),
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					this := call.This.ToObject(vm)
 					n := js.unwrapNode(call.This)
 					if n != nil {
-						n.SetAttr("name", call.Argument(0).String())
+						arg := call.Argument(0)
+						n.SetAttr("name", arg.String())
+						this.Set("__idlName", arg)
 					}
 					return goja.Undefined()
 				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 			proto.DefineAccessorProperty("value",
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					this := call.This.ToObject(vm)
 					n := js.unwrapNode(call.This)
 					if n == nil {
 						return vm.ToValue("")
@@ -3194,14 +3314,22 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 						}
 						return vm.ToValue("")
 					}
+					if raw := this.Get("__idlValue"); raw != nil && !goja.IsUndefined(raw) && !goja.IsNull(raw) {
+						return raw
+					}
+					if e == "HTMLInputElement" && inputValueSanitizesNewlines(inputType(n)) {
+						return vm.ToValue(normalizeInputValue(n.Attr("value")))
+					}
 					return vm.ToValue(n.Attr("value"))
 				}),
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					this := call.This.ToObject(vm)
 					n := js.unwrapNode(call.This)
 					if n == nil {
 						return goja.Undefined()
 					}
-					val := call.Argument(0).String()
+					arg := call.Argument(0)
+					val := arg.String()
 					if e == "HTMLSelectElement" {
 						for _, c := range n.Children {
 							if c.Data() == "option" {
@@ -3213,6 +3341,17 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 							}
 						}
 					} else {
+						if e == "HTMLInputElement" && inputValueSanitizesNewlines(inputType(n)) {
+							original := val
+							val = normalizeInputValue(val)
+							if val == original {
+								this.Set("__idlValue", arg)
+							} else {
+								this.Set("__idlValue", vm.ToValue(val))
+							}
+						} else {
+							this.Set("__idlValue", arg)
+						}
 						n.SetAttr("value", val)
 					}
 					return goja.Undefined()

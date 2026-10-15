@@ -344,6 +344,11 @@ func (js *JS) eventConstructor(name string, proto *goja.Object) func(goja.Constr
 		ns := time.Now().UnixNano()
 		coarseNs := (ns / 5000) * 5000
 		obj.Set("_timeStamp", float64(coarseNs)/1e6)
+		if name == "ProgressEvent" {
+			obj.Set("_lengthComputable", false)
+			obj.Set("_loaded", 0)
+			obj.Set("_total", 0)
+		}
 
 		if len(call.Arguments) > 1 {
 			dictVal := call.Arguments[1]
@@ -356,6 +361,12 @@ func (js *JS) eventConstructor(name string, proto *goja.Object) func(goja.Constr
 							obj.Set("_bubbles", v.ToBoolean())
 						} else if k == "cancelable" {
 							obj.Set("_cancelable", v.ToBoolean())
+						} else if name == "ProgressEvent" && k == "lengthComputable" {
+							obj.Set("_lengthComputable", v.ToBoolean())
+						} else if name == "ProgressEvent" && k == "loaded" {
+							obj.Set("_loaded", v.ToNumber())
+						} else if name == "ProgressEvent" && k == "total" {
+							obj.Set("_total", v.ToNumber())
 						} else {
 							obj.Set(k, v)
 						}
@@ -379,7 +390,7 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 	_ = createProto("InputEvent", uiEventProto)
 	_ = createProto("KeyboardEvent", uiEventProto)
 	_ = createProto("WheelEvent", mouseEventProto)
-	_ = createProto("ProgressEvent", eventProto)
+	progressEventProto := createProto("ProgressEvent", eventProto)
 
 	eventProto.Set("preventDefault", func(call goja.FunctionCall) goja.Value {
 		this := call.This.ToObject(vm)
@@ -605,6 +616,26 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 		return goja.Undefined()
 	})
 
+	progressGetter := func(prop string, fallback goja.Value) goja.Value {
+		return vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			this := call.This.ToObject(vm)
+			if this == progressEventProto {
+				panic(vm.NewTypeError("Illegal invocation"))
+			}
+			val := this.Get(prop)
+			if val == nil || goja.IsUndefined(val) || goja.IsNull(val) {
+				return fallback
+			}
+			return val
+		})
+	}
+	progressEventProto.DefineAccessorProperty("lengthComputable",
+		progressGetter("_lengthComputable", vm.ToValue(false)), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	progressEventProto.DefineAccessorProperty("loaded",
+		progressGetter("_loaded", vm.ToValue(0)), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	progressEventProto.DefineAccessorProperty("total",
+		progressGetter("_total", vm.ToValue(0)), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
 	setupCtor := func(name string, proto *goja.Object) {
 		ctor := vm.ToValue(js.eventConstructor(name, proto)).ToObject(vm)
 		ctor.Set("prototype", proto)
@@ -623,14 +654,22 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 	setupCtor("InputEvent", js.protos["InputEvent"])
 	setupCtor("KeyboardEvent", js.protos["KeyboardEvent"])
 	setupCtor("WheelEvent", js.protos["WheelEvent"])
+	setupCtor("ProgressEvent", progressEventProto)
 
 	// Add constants to constructors too
-	for _, name := range []string{"Event", "CustomEvent", "UIEvent", "MouseEvent", "PointerEvent", "TouchEvent", "FocusEvent", "InputEvent", "KeyboardEvent", "WheelEvent"} {
+	for _, name := range []string{"Event", "CustomEvent", "UIEvent", "MouseEvent", "PointerEvent", "TouchEvent", "FocusEvent", "InputEvent", "KeyboardEvent", "WheelEvent", "ProgressEvent"} {
 		ctor := vm.Get(name).ToObject(vm)
 		ctor.Set("NONE", 0)
 		ctor.Set("CAPTURING_PHASE", 1)
 		ctor.Set("AT_TARGET", 2)
 		ctor.Set("BUBBLING_PHASE", 3)
+	}
+	if _, err := vm.RunString(`
+		Object.defineProperty(ProgressEvent, "length", { value: 1, writable: false, enumerable: false, configurable: true });
+		Object.defineProperty(ProgressEvent, "prototype", { value: ProgressEvent.prototype, writable: false, enumerable: false, configurable: false });
+		Object.defineProperty(this, "ProgressEvent", { value: ProgressEvent, writable: true, enumerable: false, configurable: true });
+	`); err != nil {
+		log.Errorf("ProgressEvent descriptor setup failed: %v", err)
 	}
 
 	errorProto := vm.Get("Error").ToObject(vm).Get("prototype").ToObject(vm)

@@ -61,6 +61,21 @@ func TestColorHex3(t *testing.T) {
 	}
 }
 
+func TestColorCurrentColorOnColorPropertyUsesInheritedInitial(t *testing.T) {
+	cs := Map{
+		Declarations: map[string]Declaration{
+			"color": {Prop: "color", Val: "currentColor"},
+		},
+	}
+
+	if got := uint32(cs.Color()); got != 0x000000ff {
+		t.Fatalf("Color() = %#x, want black", got)
+	}
+	if got := CanonicalizeColor(&cs, "currentColor"); got != "rgb(0 0 0)" {
+		t.Fatalf("CanonicalizeColor(currentColor) = %q, want rgb(0 0 0)", got)
+	}
+}
+
 func TestFetchNodeRules(t *testing.T) {
 	data := `<body>
       		<h2 id="foo">a header</h2>

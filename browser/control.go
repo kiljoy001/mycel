@@ -1,14 +1,19 @@
 package browser
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"log"
 	"net/http"
 	"net/url"
 	"sync"
 	"time"
 
+	"9fans.net/go/draw"
 	"github.com/dop251/goja"
 	"github.com/mjl-/duit"
 	"github.com/psilva261/mycel/nodes"
@@ -75,11 +80,70 @@ func (b *Browser) handleRefresh(w http.ResponseWriter, r *http.Request) {
 }
 
 func (b *Browser) handleScreenshot(w http.ResponseWriter, r *http.Request) {
-	// TODO: Implement actual screenshot
-	// Return empty base64 png
-	emptyPng := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
-	w.WriteHeader(http.StatusOK)
-	json.NewEncoder(w).Encode(map[string]string{"value": emptyPng})
+	if b.dui == nil || b.dui.Display == nil || b.dui.Display.ScreenImage == nil {
+		http.Error(w, "screenshot requires a display", http.StatusServiceUnavailable)
+		return
+	}
+	img, err := screenImage(b.dui.Display.ScreenImage)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	var encoded bytes.Buffer
+	if err := png.Encode(&encoded, img); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"value": base64.StdEncoding.EncodeToString(encoded.Bytes())})
+}
+
+func screenImage(src *draw.Image) (*image.RGBA, error) {
+	r := src.R
+	if r.Empty() || (src.Depth != 24 && src.Depth != 32) {
+		return nil, fmt.Errorf("unsupported screenshot image depth %d", src.Depth)
+	}
+	bpp := src.Depth / 8
+	stride := draw.BytesPerLine(r, src.Depth)
+	raw := make([]byte, stride*r.Dy())
+	if _, err := src.Unload(r, raw); err != nil {
+		return nil, err
+	}
+	var red, green, blue, alpha int
+	alpha = -1
+	switch src.Pix {
+	case draw.RGB24:
+		red, green, blue = 2, 1, 0
+	case draw.BGR24:
+		red, green, blue = 0, 1, 2
+	case draw.RGBA32:
+		red, green, blue, alpha = 3, 2, 1, 0
+	case draw.ARGB32:
+		red, green, blue, alpha = 2, 1, 0, 3
+	case draw.ABGR32:
+		red, green, blue, alpha = 0, 1, 2, 3
+	case draw.XRGB32:
+		red, green, blue = 2, 1, 0
+	case draw.XBGR32:
+		red, green, blue = 0, 1, 2
+	default:
+		return nil, fmt.Errorf("unsupported screenshot pixel format %s", src.Pix)
+	}
+	img := image.NewRGBA(image.Rect(0, 0, r.Dx(), r.Dy()))
+	for y := 0; y < r.Dy(); y++ {
+		for x := 0; x < r.Dx(); x++ {
+			s := y*stride + x*bpp
+			d := y*img.Stride + x*4
+			img.Pix[d+0] = raw[s+red]
+			img.Pix[d+1] = raw[s+green]
+			img.Pix[d+2] = raw[s+blue]
+			img.Pix[d+3] = 255
+			if alpha >= 0 {
+				img.Pix[d+3] = raw[s+alpha]
+			}
+		}
+	}
+	return img, nil
 }
 
 // ...

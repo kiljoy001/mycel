@@ -19,40 +19,53 @@ var (
 	LayoutHook func(root *nodes.Node)
 )
 
+type observation struct {
+	target        *nodes.Node
+	childList     bool
+	subtree       bool
+	attributes    bool
+	characterData bool
+}
+
 type JS struct {
-	Runtime   *goja.Runtime
-	Root      *nodes.Node
-	Document  *goja.Object
-	nodeCache map[*nodes.Node]*goja.Object
-	listeners map[*goja.Object]map[string][]EventListener
-	protos    map[string]*goja.Object
+	Runtime      *goja.Runtime
+	Root         *nodes.Node
+	Document     *goja.Object
+	nodeCache    map[*nodes.Node]*goja.Object
+	documentURLs map[*nodes.Node]*url.URL
+	listeners    map[*goja.Object]map[string][]EventListener
+	protos       map[string]*goja.Object
 
 	jobQueue chan func()
 	timers   map[int]*time.Timer
 	timerID  int
 	mu       sync.Mutex
 
-	stopped         bool
-	Fetcher         mycel.Fetcher
-	selection       *goja.Object
-	activeRanges    []*goja.Object
-	OnSubmit        func(form, submitter *nodes.Node)
-	Width           int
-	Height          int
-	ReadyState      string // "loading", "interactive", "complete"
-	Referrer        string
-	activeElement   *goja.Object
-	activeObservers []*goja.Object
-	localStorage    map[string]string
-	sessionStorage  map[string]string
-	executedScripts map[*nodes.Node]bool
-	deferredScripts []func()
-	eventLoopActive bool
-	microtasks      []func()
-	scriptSuppress  int
-	initialNodes    map[*nodes.Node]bool
-	shadowRoots     []*nodes.Node
-	linkEventState  map[*nodes.Node]string
+	stopped                   bool
+	Fetcher                   mycel.Fetcher
+	selection                 *goja.Object
+	activeRanges              []*goja.Object
+	OnSubmit                  func(form, submitter *nodes.Node)
+	Width                     int
+	Height                    int
+	ReadyState                string // "loading", "interactive", "complete"
+	Referrer                  string
+	activeElement             *goja.Object
+	activeObservers           []*goja.Object
+	mutationQueues            map[*goja.Object][]*goja.Object
+	observerTargets           map[*goja.Object][]observation
+	mutationMicrotaskQueued   bool
+	mutationObserversSuppress int
+	localStorage              map[string]string
+	sessionStorage            map[string]string
+	executedScripts           map[*nodes.Node]bool
+	deferredScripts           []func()
+	eventLoopActive           bool
+	microtasks                []func()
+	scriptSuppress            int
+	initialNodes              map[*nodes.Node]bool
+	shadowRoots               []*nodes.Node
+	linkEventState            map[*nodes.Node]string
 
 	// Tracks nullable IDL attributes that have been explicitly set to null
 	// Key: *nodes.Node pointer cast to uintptr, Value: map[attrName]isNull
@@ -67,9 +80,9 @@ type JS struct {
 	WorkerFactory interface {
 		Create(scriptPath string) int
 		Destroy(id int)
-		PostMessageToWorker(id int, data string) error
-		WorkerPostMessage(fromID, toID int, data string) error
-		SetMessageCallback(id int, cb func(string))
+		PostMessageToWorker(id int, data interface{}) error
+		WorkerPostMessage(fromID, toID int, data interface{}) error
+		SetMessageCallback(id int, cb func(interface{}))
 	}
 
 	// Live layout: non-blocking signal channel for DOM mutations
@@ -142,6 +155,7 @@ func Start(f mycel.Fetcher, nt *nodes.Node, scripts ...string) (js *JS, resHtm s
 		Runtime:           goja.New(),
 		Root:              nt,
 		nodeCache:         make(map[*nodes.Node]*goja.Object),
+		documentURLs:      make(map[*nodes.Node]*url.URL),
 		listeners:         make(map[*goja.Object]map[string][]EventListener),
 		protos:            make(map[string]*goja.Object),
 		jobQueue:          make(chan func(), 1024),
@@ -159,6 +173,8 @@ func Start(f mycel.Fetcher, nt *nodes.Node, scripts ...string) (js *JS, resHtm s
 		linkEventState:    make(map[*nodes.Node]string),
 		nullableNullAttrs: make(map[uintptr]map[string]bool),
 		RelayoutChan:      make(chan struct{}, 1),
+		mutationQueues:    make(map[*goja.Object][]*goja.Object),
+		observerTargets:   make(map[*goja.Object][]observation),
 		historyStack: []historyEntry{
 			{state: goja.Null(), title: "", url: originURL},
 		},
@@ -167,6 +183,9 @@ func Start(f mycel.Fetcher, nt *nodes.Node, scripts ...string) (js *JS, resHtm s
 
 	js.initPrototypes()
 	js.setupBridge()
+	if js.WorkerFactory == nil {
+		js.WorkerFactory = NewInProcessWorkerFactory(js)
+	}
 
 	if nt != nil {
 		js.markInitialNodeTree(nt)
@@ -438,8 +457,12 @@ func (js *JS) OnMutation(parent, child *nodes.Node, offset int, removal bool) {
 		js.adjustRange(r, parent, child, offset, removal)
 	}
 
-	for _, obs := range observers {
-		js.notifyMutation(obs, parent, child, offset, removal)
+	if !js.isMutationObserversSuppressed() {
+		for _, obs := range observers {
+			if js.isObserving(obs, parent, "childList") {
+				js.queueMutation(obs, parent, child, offset, removal)
+			}
+		}
 	}
 
 	if !removal {
@@ -449,16 +472,78 @@ func (js *JS) OnMutation(parent, child *nodes.Node, offset int, removal bool) {
 	js.maybeRefreshStylesForMutation(parent)
 }
 
-func (js *JS) notifyMutation(obs *goja.Object, parent, child *nodes.Node, offset int, removal bool) {
-	callback := obs.Get("__callback")
-	if callback == nil {
-		return
+func (js *JS) OnCharacterDataModified(node *nodes.Node) {
+	js.mu.Lock()
+	observers := make([]*goja.Object, len(js.activeObservers))
+	copy(observers, js.activeObservers)
+	js.mu.Unlock()
+
+	if !js.isMutationObserversSuppressed() {
+		for _, obs := range observers {
+			if js.isObserving(obs, node, "characterData") {
+				js.queueCharacterDataMutation(obs, node)
+			}
+		}
 	}
-	call, ok := goja.AssertFunction(callback)
+}
+
+func (js *JS) isMutationObserversSuppressed() bool {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	return js.mutationObserversSuppress > 0
+}
+
+func (js *JS) suppressMutationObservers() {
+	js.mu.Lock()
+	js.mutationObserversSuppress++
+	js.mu.Unlock()
+}
+
+func (js *JS) unsuppressMutationObservers() {
+	js.mu.Lock()
+	if js.mutationObserversSuppress > 0 {
+		js.mutationObserversSuppress--
+	}
+	js.mu.Unlock()
+}
+
+func (js *JS) isObserving(obs *goja.Object, node *nodes.Node, mType string) bool {
+	js.mu.Lock()
+	targets, ok := js.observerTargets[obs]
+	js.mu.Unlock()
 	if !ok {
-		return
+		return false
 	}
 
+	for _, o := range targets {
+		match := false
+		if o.subtree {
+			match = js.isDescendantOrSelf(node, o.target)
+		} else {
+			match = (node == o.target)
+		}
+
+		if match {
+			switch mType {
+			case "childList":
+				if o.childList {
+					return true
+				}
+			case "attributes":
+				if o.attributes {
+					return true
+				}
+			case "characterData":
+				if o.characterData {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (js *JS) queueMutation(obs *goja.Object, parent, child *nodes.Node, offset int, removal bool) {
 	record := js.Runtime.NewObject()
 	record.Set("type", "childList")
 	record.Set("target", js.wrapNode(parent))
@@ -470,55 +555,137 @@ func (js *JS) notifyMutation(obs *goja.Object, parent, child *nodes.Node, offset
 		record.Set("removedNodes", js.wrapNodeList(nil))
 	}
 
-	// Call synchronously. We are already in a JS execution context
-	// (called from DOM mutation methods invoked by running JS).
-	// Deferring to the event loop goroutine causes two goroutines
-	// to touch goja.Runtime simultaneously — a data race.
-	defer func() {
-		if r := recover(); r != nil {
-			log.Errorf("MutationObserver callback panic (recovered): %v", r)
+	js.mu.Lock()
+	var prevSib, nextSib *nodes.Node
+	if removal {
+		if offset > 0 && offset-1 < len(parent.Children) {
+			prevSib = parent.Children[offset-1]
 		}
-	}()
-	_, err := call(goja.Undefined(), js.Runtime.ToValue([]any{record}), js.Runtime.ToValue(obs))
-	if err != nil {
-		log.Errorf("MutationObserver callback error: %v", err)
+		if offset < len(parent.Children) {
+			nextSib = parent.Children[offset]
+		}
+	} else {
+		if offset > 0 && offset-1 < len(parent.Children) {
+			prevSib = parent.Children[offset-1]
+		}
+		if offset+1 < len(parent.Children) {
+			nextSib = parent.Children[offset+1]
+		}
 	}
+	js.mu.Unlock()
+
+	if prevSib != nil {
+		record.Set("previousSibling", js.wrapNode(prevSib))
+	} else {
+		record.Set("previousSibling", goja.Null())
+	}
+	if nextSib != nil {
+		record.Set("nextSibling", js.wrapNode(nextSib))
+	} else {
+		record.Set("nextSibling", goja.Null())
+	}
+
+	js.mu.Lock()
+	js.mutationQueues[obs] = append(js.mutationQueues[obs], record)
+	js.mu.Unlock()
+
+	js.triggerMutationMicrotask()
 }
 
-func (js *JS) OnCharacterDataModified(node *nodes.Node) {
+func (js *JS) queueReplacementMutation(parent *nodes.Node, addedNodes, removedNodes []*nodes.Node) {
 	js.mu.Lock()
 	observers := make([]*goja.Object, len(js.activeObservers))
 	copy(observers, js.activeObservers)
 	js.mu.Unlock()
 
-	for _, obs := range observers {
-		js.notifyCharacterDataMutation(obs, node)
+	if !js.isMutationObserversSuppressed() {
+		for _, obs := range observers {
+			if js.isObserving(obs, parent, "childList") {
+				record := js.Runtime.NewObject()
+				record.Set("type", "childList")
+				record.Set("target", js.wrapNode(parent))
+				record.Set("addedNodes", js.wrapNodeList(addedNodes))
+				record.Set("removedNodes", js.wrapNodeList(removedNodes))
+				record.Set("previousSibling", goja.Null())
+				record.Set("nextSibling", goja.Null())
+
+				js.mu.Lock()
+				js.mutationQueues[obs] = append(js.mutationQueues[obs], record)
+				js.mu.Unlock()
+
+				js.triggerMutationMicrotask()
+			}
+		}
 	}
 }
 
-func (js *JS) notifyCharacterDataMutation(obs *goja.Object, node *nodes.Node) {
-	callback := obs.Get("__callback")
-	if callback == nil {
-		return
-	}
-	call, ok := goja.AssertFunction(callback)
-	if !ok {
-		return
-	}
-
+func (js *JS) queueCharacterDataMutation(obs *goja.Object, node *nodes.Node) {
 	record := js.Runtime.NewObject()
 	record.Set("type", "characterData")
 	record.Set("target", js.wrapNode(node))
-	record.Set("oldValue", "")
+	record.Set("oldValue", goja.Null())
 
-	defer func() {
-		if r := recover(); r != nil {
-			log.Errorf("MutationObserver callback panic (recovered): %v", r)
+	js.mu.Lock()
+	js.mutationQueues[obs] = append(js.mutationQueues[obs], record)
+	js.mu.Unlock()
+
+	js.triggerMutationMicrotask()
+}
+
+func (js *JS) triggerMutationMicrotask() {
+	js.mu.Lock()
+	if js.mutationMicrotaskQueued {
+		js.mu.Unlock()
+		return
+	}
+	js.mutationMicrotaskQueued = true
+	js.mu.Unlock()
+
+	js.QueueMicrotask(func() {
+		js.flushMutations()
+	})
+}
+
+func (js *JS) flushMutations() {
+	js.mu.Lock()
+	js.mutationMicrotaskQueued = false
+
+	type obsRun struct {
+		obs     *goja.Object
+		records []*goja.Object
+	}
+	var runs []obsRun
+	for _, obs := range js.activeObservers {
+		if records, ok := js.mutationQueues[obs]; ok && len(records) > 0 {
+			runs = append(runs, obsRun{
+				obs:     obs,
+				records: records,
+			})
+			delete(js.mutationQueues, obs)
 		}
-	}()
-	_, err := call(goja.Undefined(), js.Runtime.ToValue([]any{record}), js.Runtime.ToValue(obs))
-	if err != nil {
-		log.Errorf("MutationObserver callback error: %v", err)
+	}
+	js.mu.Unlock()
+
+	for _, run := range runs {
+		callback := run.obs.Get("__callback")
+		if callback == nil {
+			continue
+		}
+		call, ok := goja.AssertFunction(callback)
+		if !ok {
+			continue
+		}
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					log.Errorf("MutationObserver callback panic (recovered): %v", r)
+				}
+			}()
+			_, err := call(run.obs, js.Runtime.ToValue(run.records), js.Runtime.ToValue(run.obs))
+			if err != nil {
+				log.Errorf("MutationObserver callback error: %v", err)
+			}
+		}()
 	}
 }
 
@@ -693,4 +860,19 @@ func (js *JS) navigateHistory(delta int) {
 
 	js.updateLocation(resolvedURL)
 	js.triggerPopstate(state)
+}
+
+func (js *JS) queueAttributeMutation(obs *goja.Object, n *nodes.Node, attr string) {
+	record := js.Runtime.NewObject()
+	record.Set("type", "attributes")
+	record.Set("target", js.wrapNode(n))
+	record.Set("attributeName", attr)
+	record.Set("attributeNamespace", goja.Null())
+	record.Set("oldValue", goja.Null())
+
+	js.mu.Lock()
+	js.mutationQueues[obs] = append(js.mutationQueues[obs], record)
+	js.mu.Unlock()
+
+	js.triggerMutationMicrotask()
 }

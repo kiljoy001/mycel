@@ -33,6 +33,9 @@ func (js *JS) setupBridge() {
 	if js.Root == nil {
 		js.Root = &nodes.Node{DomSubtree: &html.Node{Type: html.DocumentNode}, Wrappable: true}
 	}
+	if js.documentURLs != nil && js.Fetcher != nil && js.Fetcher.Origin() != nil {
+		js.documentURLs[js.Root] = cloneURL(js.Fetcher.Origin())
+	}
 	doc := js.wrapNode(js.Root).ToObject(vm)
 	vm.Set("document", doc)
 	js.Document = doc
@@ -60,8 +63,40 @@ func (js *JS) setupBridge() {
 	window.Set("parent", window)
 
 	frames := vm.NewObject()
-	frames.Set("0", window)
-	frames.Set("length", 1)
+	getIFrames := func() []*nodes.Node {
+		var out []*nodes.Node
+		var walk func(*nodes.Node)
+		walk = func(n *nodes.Node) {
+			if n == nil {
+				return
+			}
+			if n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "iframe") {
+				out = append(out, n)
+			}
+			for _, c := range n.Children {
+				walk(c)
+			}
+		}
+		walk(js.Root)
+		return out
+	}
+	frames.DefineAccessorProperty("length",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			return vm.ToValue(len(getIFrames()))
+		}),
+		nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	for i := 0; i < 64; i++ {
+		index := i
+		frames.DefineAccessorProperty(strconv.Itoa(index),
+			vm.ToValue(func(call goja.FunctionCall) goja.Value {
+				iframes := getIFrames()
+				if index < 0 || index >= len(iframes) {
+					return goja.Undefined()
+				}
+				return js.wrapNode(iframes[index]).ToObject(vm).Get("contentWindow")
+			}),
+			nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	}
 	window.Set("frames", frames)
 
 	opener := goja.Null()
@@ -189,6 +224,26 @@ func (js *JS) setupBridge() {
 		js.OpenedWindows = append(js.OpenedWindows, win)
 		js.mu.Unlock()
 
+		js.QueueJob(func() {
+			event := vm.NewObject()
+			if proto, ok := js.protos["Event"]; ok {
+				event.SetPrototype(proto)
+			}
+			event.Set("type", "load")
+			event.Set("_type", "load")
+			if onload := win.Get("onload"); onload != nil && !goja.IsUndefined(onload) && !goja.IsNull(onload) {
+				if fn, ok := goja.AssertFunction(onload); ok {
+					if _, err := fn(win, event); err != nil {
+						log.Errorf("child window onload error: %v", err)
+					}
+				}
+			}
+			js.dispatchEventJS(goja.FunctionCall{
+				This:      win,
+				Arguments: []goja.Value{event},
+			})
+		})
+
 		return win
 	})
 
@@ -221,7 +276,8 @@ func (js *JS) setupBridge() {
 		"Attr", "DocumentType", "EventTarget", "Node", "Element", "Document",
 		"Text", "Comment", "CharacterData", "NodeList", "HTMLCollection",
 		"XPathResult", "DOMParser", "XMLSerializer", "HTMLDocument", "XMLDocument",
-		"DocumentFragment", "Range", "Headers", "Request", "Response", "HTMLElement", "XMLHttpRequest",
+		"DocumentFragment", "Range", "Headers", "Request", "Response", "HTMLElement", "XMLHttpRequest", "XMLHttpRequestUpload",
+		"Blob", "File",
 		"CSSStyleSheet", "CSSRule", "CSSStyleRule", "CSSMediaRule", "CSSGroupingRule", "CSSRuleList", "StyleSheetList",
 	} {
 		window.Set(name, vm.Get(name))
@@ -239,6 +295,9 @@ func (js *JS) setupBridge() {
 	window.Set("WheelEvent", vm.Get("WheelEvent"))
 	window.Set("InputEvent", vm.Get("InputEvent"))
 	window.Set("ProgressEvent", vm.Get("ProgressEvent"))
+	if _, err := vm.RunString(`Object.defineProperty(window, "ProgressEvent", { value: ProgressEvent, writable: true, enumerable: false, configurable: true });`); err != nil {
+		log.Errorf("window.ProgressEvent descriptor setup failed: %v", err)
+	}
 	window.Set("DOMException", vm.Get("DOMException"))
 
 	// customElements (minimal registry for compatibility)
@@ -313,16 +372,12 @@ func (js *JS) setupBridge() {
 	window.Set("removeEventListener", eventTargetProto.Get("removeEventListener"))
 	window.Set("dispatchEvent", js.dispatchEventJS)
 
-	// Blob
-	window.Set("Blob", func(call goja.ConstructorCall) *goja.Object {
-		blob := vm.NewObject()
-		blob.Set("size", 0)
-		blob.Set("type", "")
-		return blob
-	})
+	window.Set("Blob", vm.Get("Blob"))
+	window.Set("File", vm.Get("File"))
 
 	// FormData
 	window.Set("FormData", vm.Get("FormData"))
+	window.Set("FormDataEvent", vm.Get("FormDataEvent"))
 
 	// URL static methods
 	urlCtor := vm.Get("URL").ToObject(vm)
@@ -389,23 +444,77 @@ func (js *JS) setupBridge() {
 
 		obj.Set("observe", func(call goja.FunctionCall) goja.Value {
 			target := call.Argument(0)
-			_ = call.Argument(1).ToObject(vm) // options
+			options := call.Argument(1)
+			var optObj *goja.Object
+			if options != nil && !goja.IsUndefined(options) && !goja.IsNull(options) {
+				optObj = options.ToObject(vm)
+			}
 
 			n := js.unwrapNode(target)
 			if n == nil {
 				return goja.Undefined()
 			}
 
+			childList := false
+			subtree := false
+			attributes := false
+			characterData := false
+
+			if optObj != nil {
+				if val := optObj.Get("childList"); val != nil {
+					childList = val.ToBoolean()
+				}
+				if val := optObj.Get("subtree"); val != nil {
+					subtree = val.ToBoolean()
+				}
+				if val := optObj.Get("attributes"); val != nil {
+					attributes = val.ToBoolean()
+				}
+				if val := optObj.Get("characterData"); val != nil {
+					characterData = val.ToBoolean()
+				}
+			}
+
+			if !childList && !attributes && !characterData {
+				panic(vm.NewTypeError("Failed to execute 'observe' on 'MutationObserver': The options object must set at least one of 'attributes', 'characterData', or 'childList' to true."))
+			}
+
 			js.mu.Lock()
-			// Check if already observing
-			found := false
-			for _, obs := range js.activeObservers {
-				if obs == obj {
-					found = true
+			// Update or insert observation
+			targets := js.observerTargets[obj]
+			foundTarget := false
+			for i, o := range targets {
+				if o.target == n {
+					targets[i] = observation{
+						target:        n,
+						childList:     childList,
+						subtree:       subtree,
+						attributes:    attributes,
+						characterData: characterData,
+					}
+					foundTarget = true
 					break
 				}
 			}
-			if !found {
+			if !foundTarget {
+				js.observerTargets[obj] = append(targets, observation{
+					target:        n,
+					childList:     childList,
+					subtree:       subtree,
+					attributes:    attributes,
+					characterData: characterData,
+				})
+			}
+
+			// Check if already in activeObservers
+			foundObs := false
+			for _, obs := range js.activeObservers {
+				if obs == obj {
+					foundObs = true
+					break
+				}
+			}
+			if !foundObs {
 				js.activeObservers = append(js.activeObservers, obj)
 			}
 			js.mu.Unlock()
@@ -422,11 +531,20 @@ func (js *JS) setupBridge() {
 					break
 				}
 			}
+			delete(js.observerTargets, obj)
+			delete(js.mutationQueues, obj)
 			return goja.Undefined()
 		})
 
 		obj.Set("takeRecords", func(call goja.FunctionCall) goja.Value {
-			return vm.ToValue([]interface{}{})
+			js.mu.Lock()
+			defer js.mu.Unlock()
+			records := js.mutationQueues[obj]
+			delete(js.mutationQueues, obj)
+			if records == nil {
+				records = []*goja.Object{}
+			}
+			return vm.ToValue(records)
 		})
 
 		if proto, ok := js.protos["MutationObserver"]; ok {
@@ -569,9 +687,8 @@ func (js *JS) setupBridge() {
 	vm.Set("performance", performance)
 	window.Set("performance", performance)
 
-	// XMLHttpRequest
-	vm.RunString(`window.XMLHttpRequest = function() { return __XMLHttpRequestFactory(); };`)
 	window.Set("XMLHttpRequest", vm.Get("XMLHttpRequest"))
+	window.Set("XMLHttpRequestUpload", vm.Get("XMLHttpRequestUpload"))
 
 	history := vm.NewObject()
 	js.DefineAccessorProperty(history, "state", func(call goja.FunctionCall) goja.Value {
@@ -797,51 +914,8 @@ func (js *JS) setupBridge() {
 		return doc
 	})
 
-	// Fetch
-	responseProto := js.protos["Response"]
-	vm.Set("fetch", func(call goja.FunctionCall) goja.Value {
-		input := call.Argument(0).String()
-		promise, resolve, reject := vm.NewPromise()
-		go func() {
-			if js.Fetcher == nil {
-				js.QueueJob(func() { reject(vm.ToValue("Fetcher not shared")) })
-				return
-			}
-			u, err := js.Fetcher.LinkedUrl(input)
-			if err != nil {
-				js.QueueJob(func() { reject(vm.ToValue(err.Error())) })
-				return
-			}
-			data, _, err := js.Fetcher.Get(u)
-			// For now, assume success if no error
-			status := 200
-			statusText := "OK"
-			if err != nil {
-				status = 500
-				statusText = "Internal Server Error"
-				// We don't reject on 500 in fetch API, we only reject on network failure
-				// But our Fetcher.Get combines them. For now let's just treat err as failure.
-				js.QueueJob(func() { reject(vm.ToValue(err.Error())) })
-				return
-			}
-			js.QueueJob(func() {
-				resp := vm.NewObject()
-				resp.SetPrototype(responseProto)
-				resp.Set("_body", string(data))
-				resp.Set("status", status)
-				resp.Set("ok", status >= 200 && status < 300)
-				resp.Set("statusText", statusText)
-				resp.Set("text", func(call goja.FunctionCall) goja.Value {
-					p, res, _ := vm.NewPromise()
-					res(vm.ToValue(string(data)))
-					return vm.ToValue(p)
-				})
-				resolve(resp)
-			})
-		}()
-		return vm.ToValue(promise)
-	})
 	window.Set("fetch", vm.Get("fetch"))
+	js.setupWebAssembly()
 
 	// getComputedStyle
 	vm.Set("getComputedStyle", func(call goja.FunctionCall) goja.Value {
@@ -889,7 +963,6 @@ func (js *JS) setupBridge() {
 func (js *JS) initMiscPrototypes(createProto func(string, *goja.Object) *goja.Object) {
 	js.initDOMImplementationPrototype(createProto)
 
-	_ = createProto("Range", nil)
 	_ = createProto("Headers", nil)
 	_ = createProto("Request", nil)
 	_ = createProto("Response", nil)

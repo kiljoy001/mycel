@@ -21,3 +21,8 @@ func TestWPTRangeSet(t *testing.T) {
 func TestWPTRangeCompareBoundaryPoints(t *testing.T) {
 	runWPT(t, "dom/ranges/Range-compareBoundaryPoints.html", "")
 }
+
+func TestWPTRangeConstructor(t *testing.T) {
+	runWPT(t, "dom/ranges/Range-constructor.html", "")
+}
+

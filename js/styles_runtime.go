@@ -238,6 +238,19 @@ func (js *JS) handleElementAttributeMutation(n *nodes.Node, attr string) {
 			js.maybeRefreshStylesForMutation(n)
 		}
 	}
+
+	js.mu.Lock()
+	observers := make([]*goja.Object, len(js.activeObservers))
+	copy(observers, js.activeObservers)
+	js.mu.Unlock()
+
+	if !js.isMutationObserversSuppressed() {
+		for _, obs := range observers {
+			if js.isObserving(obs, n, "attributes") {
+				js.queueAttributeMutation(obs, n, attr)
+			}
+		}
+	}
 }
 
 func (js *JS) clearLinkEventState(n *nodes.Node) {

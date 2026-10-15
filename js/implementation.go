@@ -7,6 +7,7 @@ import (
 	"github.com/psilva261/mycel/nodes"
 	"github.com/psilva261/mycel/style"
 	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 )
 
 func (js *JS) initDOMImplementationPrototype(createProto func(string, *goja.Object) *goja.Object) {
@@ -15,31 +16,62 @@ func (js *JS) initDOMImplementationPrototype(createProto func(string, *goja.Obje
 	js.protos["DOMImplementation"] = proto
 
 	proto.Set("createDocument", func(call goja.FunctionCall) goja.Value {
-		namespace := call.Argument(0).String()
-		qualifiedName := call.Argument(1).String()
-		// doctype := call.Argument(2) // TODO: support doctype insertion
+		if len(call.Arguments) < 2 {
+			panic(vm.NewTypeError("Failed to execute 'createDocument' on 'DOMImplementation': 2 arguments required"))
+		}
+		nsVal := call.Argument(0)
+		ns := ""
+		if !goja.IsNull(nsVal) && !goja.IsUndefined(nsVal) {
+			ns = nsVal.String()
+		}
 
-		n := &nodes.Node{
+		qnameVal := call.Argument(1)
+		qname := ""
+		if !goja.IsNull(qnameVal) {
+			qname = qnameVal.String()
+		}
+
+		doctypeVal := call.Argument(2)
+		var doctypeNode *nodes.Node
+		if len(call.Arguments) >= 3 && !goja.IsNull(doctypeVal) && !goja.IsUndefined(doctypeVal) {
+			doctypeNode = js.unwrapNode(doctypeVal)
+		}
+
+		docNode := &nodes.Node{
 			DomSubtree: &html.Node{
 				Type: html.DocumentNode,
 			},
-			Wrappable: true,
+			Wrappable:     true,
+			IsXMLDocument: true,
 		}
-		if qualifiedName != "" && qualifiedName != "null" {
-			el := &nodes.Node{
+
+		var el *nodes.Node
+		if qname != "" {
+			normalizedNs, prefix, localName := js.validateAndExtractNamespaceAndQName(ns, qname, false)
+			_ = prefix
+			el = &nodes.Node{
 				DomSubtree: &html.Node{
 					Type:      html.ElementNode,
-					Data:      qualifiedName,
-					Namespace: namespace,
+					Data:      qname,
+					Namespace: normalizedNs,
+					DataAtom:  atom.Lookup([]byte(strings.ToLower(localName))),
 				},
 				Wrappable: true,
-				Owner:     n,
 			}
-			n.AppendChild(el)
 		}
-		doc := js.wrapNode(n).ToObject(vm)
+
+		if doctypeNode != nil {
+			docNode.AppendChild(doctypeNode)
+		}
+
+		if el != nil {
+			el.Owner = docNode
+			docNode.AppendChild(el)
+		}
+
+		doc := js.wrapNode(docNode).ToObject(vm)
 		doc.Set("__isSecondaryDocument", true)
-		n.IsSecondary = true
+		docNode.IsSecondary = true
 		return doc
 	})
 
@@ -64,15 +96,24 @@ func (js *JS) initDOMImplementationPrototype(createProto func(string, *goja.Obje
 	})
 
 	proto.Set("createDocumentType", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 3 {
+			panic(vm.NewTypeError("Failed to execute 'createDocumentType' on 'DOMImplementation': 3 arguments required"))
+		}
 		qualifiedName := call.Argument(0).String()
 		publicId := call.Argument(1).String()
 		systemId := call.Argument(2).String()
+
+		if !js.isValidDoctypeName(qualifiedName) {
+			js.throwDOMException("InvalidCharacterError", "Invalid doctype name")
+		}
 
 		n := &nodes.Node{
 			DomSubtree: &html.Node{
 				Type: html.DoctypeNode,
 				Data: qualifiedName,
 			},
+			PublicID:  publicId,
+			SystemID:  systemId,
 			Wrappable: true,
 		}
 		n.DomSubtree.Attr = []html.Attribute{

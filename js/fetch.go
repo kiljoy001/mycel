@@ -131,16 +131,27 @@ func (js *JS) initFetchPrototypes(createProto func(string, *goja.Object) *goja.O
 	})
 
 	responseProto := createProto("Response", nil)
+	responseBodyBytes := func(obj *goja.Object) []byte {
+		if v := obj.Get("__bodyBytes"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+			if b, ok := v.Export().([]byte); ok {
+				return b
+			}
+		}
+		if body := obj.Get("_body"); body != nil && !goja.IsUndefined(body) && !goja.IsNull(body) {
+			return []byte(body.String())
+		}
+		return nil
+	}
 	responseProto.Set("json", func(call goja.FunctionCall) goja.Value {
 		this := call.This.ToObject(vm)
-		body := this.Get("_body")
+		body := string(responseBodyBytes(this))
 		promise, resolve, reject := vm.NewPromise()
-		if body == nil || goja.IsUndefined(body) {
+		if body == "" {
 			resolve(goja.Null())
 		} else {
 			jsonObj := vm.Get("JSON").ToObject(vm)
 			parse, _ := goja.AssertFunction(jsonObj.Get("parse"))
-			res, err := parse(goja.Undefined(), body)
+			res, err := parse(goja.Undefined(), vm.ToValue(body))
 			if err != nil {
 				reject(err.Error())
 			} else {
@@ -151,13 +162,30 @@ func (js *JS) initFetchPrototypes(createProto func(string, *goja.Object) *goja.O
 	})
 	responseProto.Set("text", func(call goja.FunctionCall) goja.Value {
 		this := call.This.ToObject(vm)
-		body := this.Get("_body")
 		promise, resolve, _ := vm.NewPromise()
-		if body == nil || goja.IsUndefined(body) {
-			resolve("")
-		} else {
-			resolve(body.String())
+		resolve(vm.ToValue(string(responseBodyBytes(this))))
+		return vm.ToValue(promise)
+	})
+	responseProto.Set("arrayBuffer", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		promise, resolve, _ := vm.NewPromise()
+		resolve(vm.ToValue(vm.NewArrayBuffer(append([]byte(nil), responseBodyBytes(this)...))))
+		return vm.ToValue(promise)
+	})
+	responseProto.Set("blob", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		promise, resolve, _ := vm.NewPromise()
+		typ := ""
+		if headers := this.Get("headers"); headers != nil && !goja.IsUndefined(headers) && !goja.IsNull(headers) {
+			if hObj := headers.ToObject(vm); hObj != nil {
+				if get, ok := goja.AssertFunction(hObj.Get("get")); ok {
+					if ct, err := get(hObj, vm.ToValue("content-type")); err == nil && !goja.IsNull(ct) && !goja.IsUndefined(ct) {
+						typ = ct.String()
+					}
+				}
+			}
 		}
+		resolve(js.newBlobObject(responseBodyBytes(this), typ))
 		return vm.ToValue(promise)
 	})
 
@@ -167,8 +195,23 @@ func (js *JS) initFetchPrototypes(createProto func(string, *goja.Object) *goja.O
 		obj.Set("ok", true)
 		obj.Set("status", 200)
 		obj.Set("statusText", "OK")
+		obj.Set("bodyUsed", false)
+		headersObj := vm.Get("Headers").ToObject(vm)
+		headersCtor, _ := goja.AssertConstructor(headersObj)
+		h, _ := headersCtor(nil)
+		obj.Set("headers", h)
 		if len(call.Arguments) > 0 {
 			obj.Set("_body", call.Arguments[0])
+			body, err := js.serializeBody(call.Arguments[0])
+			if err != nil {
+				panic(err)
+			}
+			obj.Set("__bodyBytes", body.bytes)
+			if body.contentType != "" {
+				hMap := js.getHeadersMap(h)
+				hMap["content-type"] = []string{body.contentType}
+				h.Set("__headers", hMap)
+			}
 		}
 		if len(call.Arguments) > 1 {
 			options := call.Arguments[1].ToObject(vm)
@@ -179,6 +222,10 @@ func (js *JS) initFetchPrototypes(createProto func(string, *goja.Object) *goja.O
 			}
 			if st := options.Get("statusText"); st != nil && !goja.IsUndefined(st) {
 				obj.Set("statusText", st)
+			}
+			if headers := options.Get("headers"); headers != nil && !goja.IsUndefined(headers) && !goja.IsNull(headers) {
+				nh, _ := headersCtor(nil, headers)
+				obj.Set("headers", nh)
 			}
 		}
 		return obj
@@ -216,22 +263,27 @@ func (js *JS) initFetchPrototypes(createProto func(string, *goja.Object) *goja.O
 			return vm.ToValue(promise)
 		}
 
+		method := req.Get("method").String()
+		body, err := js.serializeBody(req.Get("_body"))
+		if err != nil {
+			reject(err.Error())
+			return vm.ToValue(promise)
+		}
+
+		headersMap := make(map[string]string)
+		hObj := req.Get("headers").ToObject(vm)
+		hMap := js.getHeadersMap(hObj)
+		for k, v := range hMap {
+			headersMap[k] = strings.Join(v, ", ")
+		}
+		if body.contentType != "" {
+			if _, ok := headersMap["content-type"]; !ok {
+				headersMap["content-type"] = body.contentType
+			}
+		}
+
 		go func() {
-			method := req.Get("method").String()
-			bodyVal := req.Get("_body")
-			var body []byte
-			if bodyVal != nil && !goja.IsUndefined(bodyVal) {
-				body = []byte(bodyVal.String())
-			}
-
-			headersMap := make(map[string]string)
-			hObj := req.Get("headers").ToObject(vm)
-			hMap := js.getHeadersMap(hObj)
-			for k, v := range hMap {
-				headersMap[k] = strings.Join(v, ", ")
-			}
-
-			buf, _, status, statusText, err := js.Fetcher.Fetch(method, u, body, headersMap)
+			buf, contentType, status, statusText, err := js.Fetcher.Fetch(method, u, body.bytes, headersMap)
 			js.QueueJob(func() {
 				if err != nil {
 					reject(err.Error())
@@ -244,8 +296,13 @@ func (js *JS) initFetchPrototypes(createProto func(string, *goja.Object) *goja.O
 				options := vm.NewObject()
 				options.Set("status", status)
 				options.Set("statusText", statusText)
+				if contentType.MediaType != "" {
+					h := vm.NewObject()
+					h.Set("content-type", contentType.MediaType)
+					options.Set("headers", h)
+				}
 
-				res, _ := ctor(nil, vm.ToValue(string(buf)), options)
+				res, _ := ctor(nil, vm.ToValue(vm.NewArrayBuffer(append([]byte(nil), buf...))), options)
 				resolve(res)
 			})
 		}()
