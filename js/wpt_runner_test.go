@@ -68,7 +68,6 @@ var wptExpectedFailures = map[string]string{
 	"css/css-color/parsing/opacity-valid.html":                          "modern CSS color/opacity parsing is not implemented in the light WPT runner",
 	"css/css-color/parsing/relative-color-out-of-gamut.html":            "modern CSS color/opacity parsing is not implemented in the light WPT runner",
 
-	"css/cssom/CSSConditionRule-conditionText.html":                               "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/CSSContainerRule.tentative.html":                                   "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/CSSFontFeatureValuesRule.html":                                     "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/CSSGroupingRule-insertRule.html":                                   "CSSOM surface is not implemented in the light WPT runner",
