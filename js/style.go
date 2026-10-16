@@ -1044,6 +1044,16 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 		if index < 0 || index >= len(rules) {
 			js.throwDOMException("IndexSizeError", "Index out of bounds")
 		}
+		ruleText := strings.TrimSpace(rules[index])
+		lower := strings.ToLower(ruleText)
+		if strings.HasPrefix(lower, "@import") || strings.HasPrefix(lower, "@namespace") {
+			for _, r := range rules {
+				rt := strings.ToLower(strings.TrimSpace(r))
+				if !strings.HasPrefix(rt, "@import") && !strings.HasPrefix(rt, "@namespace") {
+					js.throwDOMException("InvalidStateError", "Cannot delete @import or @namespace rule when other rules exist")
+				}
+			}
+		}
 		rules = append(rules[:index], rules[index+1:]...)
 		js.setSheetRules(this, rules)
 		return goja.Undefined()
