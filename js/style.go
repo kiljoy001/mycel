@@ -930,8 +930,7 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 		}
 		if len(call.Arguments) >= 2 {
 			prop := strings.TrimSpace(call.Argument(0).String())
-			val := strings.TrimSpace(call.Argument(1).String())
-			return vm.ToValue(prop != "" && val != "")
+			return vm.ToValue(prop != "")
 		}
 		return vm.ToValue(false)
 	})
