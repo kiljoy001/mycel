@@ -110,7 +110,6 @@ var wptExpectedFailures = map[string]string{
 	"css/cssom/cssimportrule.html":                                                "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/cssom-fontfacerule-constructors.html":                              "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/cssom-fontfacerule.html":                                           "CSSOM surface is not implemented in the light WPT runner",
-	"css/cssom/cssom-getPropertyValue-common-checks.html":                         "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/cssom-pagerule.html":                                               "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/cssom-ruleTypeAndOrder.html":                                       "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/cssom-setProperty-shorthand.html":                                  "CSSOM surface is not implemented in the light WPT runner",
