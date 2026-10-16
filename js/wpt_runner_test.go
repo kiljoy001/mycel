@@ -105,7 +105,6 @@ var wptExpectedFailures = map[string]string{
 	"css/cssom/computed-style-005.html":                                           "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/computed-style-set-property.html":                                  "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/css-style-attr-decl-block.html":                                    "CSSOM surface is not implemented in the light WPT runner",
-	"css/cssom/css-style-attribute-modifications.html":                            "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/css-style-declaration-modifications.html":                          "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/css-style-reparse.html":                                            "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/cssimportrule.html":                                                "CSSOM surface is not implemented in the light WPT runner",
