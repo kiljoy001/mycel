@@ -360,7 +360,54 @@ func parseInlineStyle(s string) []cssDecl {
 			}
 		}
 	}
+	for i, d := range res {
+		if d.prop == "font" {
+			res[i].val = normalizeFontValue(d.val)
+		}
+	}
 	return res
+}
+
+func normalizeFontValue(val string) string {
+	val = strings.TrimSpace(val)
+	if val == "" {
+		return val
+	}
+	depth := 0
+	inQuote := byte(0)
+	var sb strings.Builder
+	for i := 0; i < len(val); i++ {
+		ch := val[i]
+		if inQuote != 0 {
+			sb.WriteByte(ch)
+			if ch == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"':
+			sb.WriteByte(ch)
+			inQuote = ch
+		case '(':
+			sb.WriteByte(ch)
+			depth++
+		case ')':
+			sb.WriteByte(ch)
+			if depth > 0 {
+				depth--
+			}
+		case '/':
+			if depth == 0 {
+				sb.WriteString(" / ")
+			} else {
+				sb.WriteByte(ch)
+			}
+		default:
+			sb.WriteByte(ch)
+		}
+	}
+	return strings.TrimSpace(sb.String())
 }
 
 func serializeInlineStyle(decls []cssDecl) string {
