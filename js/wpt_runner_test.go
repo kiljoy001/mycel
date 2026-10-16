@@ -133,7 +133,6 @@ var wptExpectedFailures = map[string]string{
 	"css/cssom/cssstyledeclaration-setter-logical.html":                           "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/escape.html":                                                       "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/flex-serialization.html":                                           "CSSOM surface is not implemented in the light WPT runner",
-	"css/cssom/font-shorthand-serialization.html":                                 "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/font-variant-shorthand-serialization.html":                         "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/getComputedStyle-animations-replaced-into-ib-split.html":           "CSSOM surface is not implemented in the light WPT runner",
 	"css/cssom/getComputedStyle-detached-subtree.html":                            "CSSOM surface is not implemented in the light WPT runner",
