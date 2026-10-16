@@ -449,7 +449,9 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 
 	s := serializeInlineStyle(decls)
 	if s == "" {
-		n.RemoveAttribute("style")
+		if n.Attr("style") == "" {
+			n.RemoveAttribute("style")
+		}
 	} else {
 		n.SetAttr("style", s)
 	}
@@ -474,7 +476,9 @@ func (js *JS) removeInlineStyleProperty(n *nodes.Node, prop string) string {
 	}
 	s := serializeInlineStyle(nextDecls)
 	if s == "" {
-		n.RemoveAttribute("style")
+		if n.Attr("style") == "" {
+			n.RemoveAttribute("style")
+		}
 	} else {
 		n.SetAttr("style", s)
 	}
