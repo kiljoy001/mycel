@@ -19,7 +19,7 @@
 *_pid.txt
 *_stats.txt
 *.test
-/mysel_test
+/mycel_test
 /mycel
 /mycel-local
 /webdriver
