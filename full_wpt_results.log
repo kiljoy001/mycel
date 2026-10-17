@@ -1,8 +1,0 @@
-[1/8] /xhr/event-error-order.sub.html: Total: 1, Passed: 1, Failed: 0 | STATUS: pass
-[2/8] /xhr/historical.html: Total: 3, Passed: 3, Failed: 0 | STATUS: pass
-[3/8] /xhr/xmlhttprequest-timeout-simple.html: Total: 1, Passed: 1, Failed: 0 | STATUS: pass
-[4/8] /xhr/xmlhttprequest-timeout-twice.html: Total: 1, Passed: 1, Failed: 0 | STATUS: pass
-[5/8] /xhr/xmlhttprequest-timeout-aborted.html: Total: 1, Passed: 1, Failed: 0 | STATUS: pass
-[6/8] /xhr/xmlhttprequest-timeout-abortedonmain.html: Total: 1, Passed: 1, Failed: 0 | STATUS: pass
-[7/8] /xhr/xmlhttprequest-timeout-overrides.html: Total: 1, Passed: 1, Failed: 0 | STATUS: pass
-[8/8] /xhr/xmlhttprequest-timeout-overridesexpires.html: Total: 1, Passed: 1, Failed: 0 | STATUS: pass

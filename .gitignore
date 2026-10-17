@@ -13,3 +13,15 @@
 /cmd/opossum/opossum
 /cmd/gojafs/gojafs
 /wpt-reports/
+# WPT/debug run artifacts and build outputs
+*.log
+*.bak
+*_pid.txt
+*_stats.txt
+*.test
+/mysel_test
+/mycel
+/mycel-local
+/webdriver
+/wptfs
+/test262fs

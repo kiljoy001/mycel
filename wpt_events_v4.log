@@ -1,4 +1,0 @@
-# command-line-arguments [command-line-arguments.test]
-js/js.go:2753:2: syntax error: unexpected newline in argument list; possibly missing comma or )
-FAIL	command-line-arguments [build failed]
-FAIL

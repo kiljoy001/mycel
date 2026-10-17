@@ -1,5 +1,0 @@
-=== RUN   TestWPTXPathBatch
-    wpt_runner_test.go:61: WPT dom/xpath not found
---- SKIP: TestWPTXPathBatch (0.00s)
-PASS
-ok  	command-line-arguments	2.012s

@@ -1,5 +1,0 @@
-# github.com/psilva261/mycel/js [github.com/psilva261/mycel/js.test]
-./js.go:855:27: cannot use strings.ToLower(tag) (value of type string) as []byte value in argument to atom.Lookup
-./js.go:870:28: cannot use strings.ToLower(tag) (value of type string) as []byte value in argument to atom.Lookup
-FAIL	github.com/psilva261/mycel/js [build failed]
-FAIL
