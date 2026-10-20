@@ -2611,7 +2611,7 @@ func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 		return calc(cs, l)
 	}
 
-	for _, suffix := range []string{"cqmin", "cqmax", "cqw", "cqh", "cqi", "cqb", "rem", "em", "ex", "vw", "vh", "cm", "mm", "in", "pt", "pc", "px", "%"} {
+	for _, suffix := range []string{"cqmin", "cqmax", "cqw", "cqh", "cqi", "cqb", "rem", "rlh", "lh", "cap", "ic", "ch", "em", "ex", "vw", "vh", "vmin", "vmax", "cm", "mm", "in", "pt", "pc", "px", "%"} {
 		if strings.HasSuffix(l, suffix) {
 			if s = strings.TrimSuffix(l, suffix); s != "" {
 				f, err = strconv.ParseFloat(s, 64)
@@ -2631,6 +2631,36 @@ func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 			f *= cs.DomTree.Root().Style().FontHeight()
 		} else {
 			f *= FontBaseSize
+		}
+	case "ch":
+		if cs == nil {
+			f *= FontBaseSize * 0.5
+		} else {
+			f *= cs.FontHeight() * 0.5
+		}
+	case "ic", "cap":
+		if cs == nil {
+			f *= FontBaseSize
+		} else {
+			f *= cs.FontHeight()
+		}
+	case "lh", "rlh":
+		if cs == nil {
+			f *= FontBaseSize * 1.2
+		} else {
+			f *= cs.FontHeight() * 1.2
+		}
+	case "vmin":
+		if WindowWidth < WindowHeight {
+			f *= float64(WindowWidth) / 100.0
+		} else {
+			f *= float64(WindowHeight) / 100.0
+		}
+	case "vmax":
+		if WindowWidth > WindowHeight {
+			f *= float64(WindowWidth) / 100.0
+		} else {
+			f *= float64(WindowHeight) / 100.0
 		}
 	case "em", "ex":
 		// TODO: distinguish between em and ex
@@ -2831,6 +2861,10 @@ var colorProperties = map[string]bool{
 	"border-block-end-color":    true,
 	"border-inline-start-color": true,
 	"border-inline-end-color":   true,
+}
+
+func IsColorProperty(prop string) bool {
+	return isColorProperty(prop)
 }
 
 func isColorProperty(prop string) bool {

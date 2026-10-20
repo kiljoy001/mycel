@@ -874,6 +874,17 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 				if (a[i] !== b[i]) throw new Error("Assertion failed: " + (msg || "at index " + i + ": " + a[i] + " !== " + b[i]));
 			}
 		}
+		function assert_approx_equals(actual, expected, epsilon, msg) {
+			if (typeof actual !== "number" || typeof expected !== "number" || !isFinite(actual) || !isFinite(expected) || Math.abs(actual - expected) > epsilon) {
+				throw new Error("Assertion failed: " + (msg || "") + "\n  actual: " + actual + "\n  expected: " + expected);
+			}
+		}
+		function assert_array_approx_equals(a, b, epsilon, msg) {
+			if (a.length !== b.length) throw new Error("Assertion failed: " + (msg || "lengths differ: " + a.length + " !== " + b.length));
+			for (var i = 0; i < a.length; i++) {
+				assert_approx_equals(a[i], b[i], epsilon, msg || ("at index " + i));
+			}
+		}
 		function assert_not_equals(a, b, msg) {
 			if (a === b) throw new Error("Assertion failed: " + (msg || a + " === " + b));
 		}

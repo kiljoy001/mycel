@@ -480,6 +480,19 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	}
 	prop = strings.ToLower(strings.TrimSpace(prop))
 	val = strings.TrimSpace(val)
+	if prop == "display" && val != "" {
+		canon, ok := style.CanonicalDisplay(val)
+		if !ok {
+			return
+		}
+		val = canon
+	}
+	if val != "" && style.IsColorProperty(prop) && !style.ValidColor(val) {
+		return
+	}
+	if val != "" && prop == "opacity" && !style.ValidOpacity(val) {
+		return
+	}
 
 	styleAttr := n.Attr("style")
 	decls := parseInlineStyle(styleAttr)

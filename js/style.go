@@ -59,6 +59,7 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 	obj.SetPrototype(js.protos["CSSStyleDeclaration"])
 
 	obj.Set("__node", n)
+	obj.Set("__computed", computed)
 
 	// Proxy to handle dynamic property access (e.g. style.color)
 	proxyCtor, _ := goja.AssertConstructor(vm.Get("Proxy"))
@@ -91,6 +92,16 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 			val = n.Css(cssProp)
 			if cssProp == "display" && n.HasAttr("hidden") {
 				val = "none"
+			}
+			if cssProp == "display" {
+				pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
+				fl := strings.ToLower(strings.TrimSpace(n.Css("float")))
+				if pos == "absolute" || pos == "fixed" || fl == "left" || fl == "right" {
+					d := strings.ToLower(strings.TrimSpace(val))
+					if strings.Contains(d, "inline") || d == "run-in" || strings.HasPrefix(d, "run-in ") {
+						val = "block"
+					}
+				}
 			}
 			if cssProp == "direction" {
 				explicit := false
@@ -969,6 +980,18 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 		prop := strings.ToLower(strings.TrimSpace(call.Argument(0).String()))
 		n := js.unwrapNode(call.This)
 		if n != nil {
+			computed := false
+			if v := call.This.ToObject(vm).Get("__computed"); v != nil {
+				computed = v.ToBoolean()
+			}
+			if !computed {
+				for _, d := range parseInlineStyle(n.Attr("style")) {
+					if d.prop == prop {
+						return vm.ToValue(d.val)
+					}
+				}
+				return vm.ToValue("")
+			}
 			return vm.ToValue(n.Css(prop))
 		}
 		if dm := js.styleDeclMap(call.This); dm != nil {
