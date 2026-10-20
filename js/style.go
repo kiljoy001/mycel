@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/dop251/goja"
 	log "github.com/psilva261/mycel/logger"
@@ -82,9 +83,30 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 
 		// Map camelCase to kebab-case for CSS properties
 		cssProp := camelToKebab(prop)
+		if cssProp == "css-float" {
+			cssProp = "float"
+		}
 		var val string
 		if computed {
 			val = n.Css(cssProp)
+			if cssProp == "display" && n.HasAttr("hidden") {
+				val = "none"
+			}
+			if cssProp == "direction" {
+				explicit := false
+				if m := cssmodel.NewMap(n.DomSubtree); m.Declarations != nil {
+					if d, ok := m.Declarations["direction"]; ok {
+						val = strings.ToLower(strings.TrimSpace(d.Val))
+						explicit = true
+					}
+				}
+				if !explicit {
+					val = computedDirection(n)
+				}
+			}
+			if cssProp == "float" && strings.TrimSpace(val) == "" {
+				return vm.ToValue("none")
+			}
 			if cssProp == "color" && strings.TrimSpace(val) == "" {
 				return vm.ToValue("rgb(0, 0, 0)")
 			}
@@ -1093,4 +1115,76 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 			}
 			return goja.Null()
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+}
+
+func computedDirection(n *nodes.Node) string {
+	for cur := n; cur != nil; cur = cur.ParentNode() {
+		if m := cssmodel.NewMap(cur.DomSubtree); m.Declarations != nil {
+			if d, ok := m.Declarations["direction"]; ok {
+				if v := strings.ToLower(strings.TrimSpace(d.Val)); v == "rtl" || v == "ltr" {
+					return v
+				}
+			}
+		}
+		dir := strings.ToLower(strings.TrimSpace(cur.Attr("dir")))
+		if dir == "rtl" || dir == "ltr" {
+			return dir
+		}
+		if dir == "auto" || strings.EqualFold(cur.Data(), "bdi") {
+			if d := firstStrongDirection(cur); d != "" {
+				return d
+			}
+		}
+	}
+	return "ltr"
+}
+
+func firstStrongDirection(n *nodes.Node) string {
+	var walk func(*nodes.Node) string
+	walk = func(n *nodes.Node) string {
+		if n.Type() == html.TextNode {
+			for _, r := range n.Data() {
+				if isRTLRune(r) {
+					return "rtl"
+				}
+				if unicode.IsLetter(r) {
+					return "ltr"
+				}
+			}
+			return ""
+		}
+		if n.Type() == html.ElementNode {
+			switch strings.ToLower(n.Data()) {
+			case "script", "style", "textarea":
+				return ""
+			}
+		}
+		for _, c := range n.Children {
+			if d := walk(c); d != "" {
+				return d
+			}
+		}
+		return ""
+	}
+	return walk(n)
+}
+
+func isRTLRune(r rune) bool {
+	switch {
+	case r >= 0x0590 && r <= 0x05FF: // Hebrew
+		return true
+	case r >= 0x0600 && r <= 0x06FF: // Arabic
+		return true
+	case r >= 0x0700 && r <= 0x074F: // Syriac
+		return true
+	case r >= 0x0750 && r <= 0x077F: // Arabic Supplement
+		return true
+	case r >= 0x07C0 && r <= 0x08FF: // NKo, Samaritan, Arabic Extended
+		return true
+	case r >= 0xFB1D && r <= 0xFDFF: // Hebrew/Arabic presentation
+		return true
+	case r >= 0xFE70 && r <= 0xFEFF: // Arabic presentation B
+		return true
+	}
+	return false
 }

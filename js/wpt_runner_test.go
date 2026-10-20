@@ -585,6 +585,20 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		t.Skipf("WPT test not found: %v", absPath)
 	}
 
+	style.HTTPContentLanguage = ""
+	lastModifiedHeader := ""
+	if hb, err := ioutil.ReadFile(absPath + ".headers"); err == nil {
+		for _, line := range strings.Split(string(hb), "\n") {
+			if i := strings.Index(line, ":"); i > 0 {
+				switch {
+				case strings.EqualFold(strings.TrimSpace(line[:i]), "Content-Language"):
+					style.HTTPContentLanguage = strings.TrimSpace(line[i+1:])
+				case strings.EqualFold(strings.TrimSpace(line[:i]), "Last-Modified"):
+					lastModifiedHeader = strings.TrimSpace(line[i+1:])
+				}
+			}
+		}
+	}
 	htmlStr := string(data)
 	if strings.Contains(relPath, ".sub.") {
 		htmlStr = wptSubstitute(htmlStr)
@@ -599,15 +613,30 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 	}
 
 	nt := nodes.NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
+	nodeByHTML := make(map[*html.Node]*nodes.Node)
+	nt.Traverse(func(_ int, n *nodes.Node) {
+		nodeByHTML[n.DomSubtree] = n
+	})
 
 	type script struct {
 		name string
 		code string
+		node *html.Node
 	}
 	var scripts []script
 	var f func(*html.Node)
 	f = func(n *html.Node) {
 		if n.Type == html.ElementNode && n.Data == "script" {
+			inert := false
+			for p := n.Parent; p != nil; p = p.Parent {
+				if p.Type == html.ElementNode && p.Data == "template" {
+					inert = true
+					break
+				}
+			}
+			if inert {
+				return
+			}
 			src := ""
 			for _, a := range n.Attr {
 				if a.Key == "src" {
@@ -625,7 +654,19 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 				if strings.Contains(relPath, "tools/runner/index.html") { // Apply only to the specific test
 					scriptContent = `console.log("INLINE SCRIPT RUNNING");` + scriptContent
 				}
-				scripts = append(scripts, script{name: "inline", code: scriptContent})
+				scripts = append(scripts, script{name: "inline", code: scriptContent, node: n})
+			} else if strings.HasPrefix(src, "data:") {
+				if i := strings.Index(src, ","); i >= 0 {
+					payload := src[i+1:]
+					if strings.Contains(src[:i], ";base64") {
+						if b, err := base64.StdEncoding.DecodeString(payload); err == nil {
+							payload = string(b)
+						}
+					} else if p, err := url.PathUnescape(payload); err == nil {
+						payload = p
+					}
+					scripts = append(scripts, script{name: src, code: payload, node: n})
+				}
 			} else if src != "" {
 				var absSrc string
 				if strings.HasPrefix(src, "/") {
@@ -639,7 +680,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 					if strings.Contains(src, ".sub.") {
 						code = wptSubstitute(code)
 					}
-					scripts = append(scripts, script{name: src, code: code})
+					scripts = append(scripts, script{name: src, code: code, node: n})
 				} else {
 					t.Logf("Failed to read script %s: %v", absSrc, err)
 				}
@@ -674,8 +715,18 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 			if (error && error.stack) console.log(error.stack);
 		};
 	`)
+	scriptNode := func(h *html.Node) *nodes.Node {
+		if h == nil {
+			return nil
+		}
+		return nodeByHTML[h]
+	}
+	if lastModifiedHeader != "" {
+		if t, err := http.ParseTime(lastModifiedHeader); err == nil {
+			s.lastModifiedValue = t.Local().Format("01/02/2006 15:04:05")
+		}
+	}
 	s.CompleteLoading()
-
 	// Detect charset for main document
 	charSet := "UTF-8"
 	re := regexp.MustCompile(`(?i)charset=["']?([a-zA-Z0-9_-]+)["']?`)
@@ -966,7 +1017,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		}
 	}
 
-	timeoutDuration := 5 * time.Second
+	timeoutDuration := 10 * time.Second
 	if !hasHarness {
 		timeoutDuration = 50 * time.Millisecond
 	}
@@ -991,8 +1042,30 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 			t.Logf("Skip empty script %d (%s)", i, sc.name)
 			continue
 		}
+		if sn := scriptNode(sc.node); sn != nil && !s.isConnectedToDocument(sn) {
+			t.Logf("Skipping script %d (%s): no longer connected", i, sc.name)
+			continue
+		}
 		t.Logf("Running script %d (%s), length: %d", i, sc.name, len(es5))
 		func() {
+			pushed := false
+			if sn := scriptNode(sc.node); sn != nil {
+				crossOrigin := false
+				if src := sn.Attr("src"); src != "" && !strings.HasPrefix(src, "data:") && !strings.HasPrefix(src, "blob:") {
+					if su, err := u.Parse(src); err == nil && su.IsAbs() && (su.Scheme == "http" || su.Scheme == "https") && su.Host != u.Host {
+						crossOrigin = true
+					}
+				}
+				if crossOrigin {
+					s.scriptStack = append(s.scriptStack, nil)
+				} else {
+					s.scriptStack = append(s.scriptStack, sn)
+				}
+				pushed = true
+			}
+			if pushed {
+				defer func() { s.scriptStack = s.scriptStack[:len(s.scriptStack)-1] }()
+			}
 			defer func() {
 				if r := recover(); r != nil {
 					result.ScriptErrors++

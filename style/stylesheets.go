@@ -30,6 +30,7 @@ var availableFontNames []string
 const FontBaseSize = 12.0
 
 var WindowWidth = 1280
+var HTTPContentLanguage string
 var WindowHeight = 1080
 
 var MediaValues = map[string]string{
@@ -139,6 +140,16 @@ func FetchNodeMap(doc *html.Node, cssText string) (m map[*html.Node]Map, err err
 		ads := make(map[string]Declaration)
 		for _, r := range rs {
 			for _, d := range r.Declarations {
+				if r.PseudoElement == "first-line" || r.PseudoElement == "first-letter" {
+					if d.Prop == "text-transform" {
+						key := "_first_line_transform"
+						if r.PseudoElement == "first-letter" {
+							key = "_first_letter_transform"
+						}
+						ds[key] = d
+					}
+					continue
+				}
 				for _, ed := range ExpandShorthand(d) {
 					targetDs := ds
 					if r.IsHover {
@@ -719,6 +730,8 @@ func smaller(d, dd Declaration) bool {
 var reHover = regexp.MustCompile(`:hover\b`)
 var reBefore = regexp.MustCompile(`::?before\b`)
 var reAfter = regexp.MustCompile(`::?after\b`)
+var reFirstLine = regexp.MustCompile(`::first-line\b`)
+var reFirstLetter = regexp.MustCompile(`::first-letter\b`)
 
 func compile(v string) (cs cascadia.SelectorGroup, err error) {
 	return cascadia.ParseGroup(v)
@@ -748,8 +761,22 @@ func FetchNodeRules(doc *html.Node, cssText string) (m map[*html.Node][]Rule, rV
 				}
 			}
 
+			langWant, baseSel, hasLang := extractLangSelector(selVal)
+			if hasLang {
+				selVal = baseSel
+				if selVal == "" {
+					selVal = "*"
+				}
+			}
+
 			isPseudo := ""
-			if reBefore.MatchString(selVal) {
+			if reFirstLine.MatchString(selVal) {
+				isPseudo = "first-line"
+				selVal = reFirstLine.ReplaceAllString(selVal, "")
+			} else if reFirstLetter.MatchString(selVal) {
+				isPseudo = "first-letter"
+				selVal = reFirstLetter.ReplaceAllString(selVal, "")
+			} else if reBefore.MatchString(selVal) {
 				isPseudo = "before"
 				selVal = reBefore.ReplaceAllString(selVal, "")
 			} else if reAfter.MatchString(selVal) {
@@ -767,6 +794,9 @@ func FetchNodeRules(doc *html.Node, cssText string) (m map[*html.Node][]Rule, rV
 			}
 			for _, cs := range csg {
 				for _, el := range cascadia.QueryAll(doc, cs) {
+					if hasLang && !langMatches(el, langWant) {
+						continue
+					}
 					existing, ok := m[el]
 					if !ok {
 						existing = make([]Rule, 0, 3)
@@ -2722,6 +2752,9 @@ func (cs Map) width() int {
 			return int(f)
 		}
 	}
+	if cs.DomTree == nil {
+		return 0
+	}
 	if _, ok := cs.DomTree.Parent(); !ok {
 		return WindowWidth
 	}
@@ -2989,4 +3022,73 @@ func (cs Map) Length(propName string) (f float64, unit string, err error) {
 		return 0, "", fmt.Errorf("property doesn't exist")
 	}
 	return ParseLength(nil, d.Val)
+}
+
+func extractLangSelector(sel string) (want, base string, ok bool) {
+	idx := strings.Index(sel, ":lang(")
+	if idx < 0 {
+		return "", sel, false
+	}
+	end := strings.Index(sel[idx:], ")")
+	if end < 0 {
+		return "", sel, false
+	}
+	end += idx
+	want = strings.TrimSpace(sel[idx+6 : end])
+	want = strings.Trim(want, "\"'")
+	base = strings.TrimSpace(sel[:idx] + sel[end+1:])
+	return want, base, true
+}
+
+func langMatches(el *html.Node, want string) bool {
+	want = strings.ToLower(strings.TrimSpace(want))
+	if want == "" {
+		return false
+	}
+	lang := strings.ToLower(strings.TrimSpace(effectiveLang(el)))
+	if lang == "" {
+		return false
+	}
+	return lang == want || strings.HasPrefix(lang, want+"-")
+}
+
+func effectiveLang(el *html.Node) string {
+	for cur := el; cur != nil; cur = cur.Parent {
+		for _, a := range cur.Attr {
+			if strings.EqualFold(a.Key, "lang") {
+				return a.Val
+			}
+		}
+	}
+	// Fall back to a Content-Language meta element in the document.
+	var root *html.Node
+	for root = el; root.Parent != nil; root = root.Parent {
+	}
+	var find func(*html.Node) string
+	find = func(n *html.Node) string {
+		if n.Type == html.ElementNode && n.Data == "meta" {
+			var equiv, content string
+			for _, a := range n.Attr {
+				switch strings.ToLower(a.Key) {
+				case "http-equiv":
+					equiv = a.Val
+				case "content":
+					content = a.Val
+				}
+			}
+			if strings.EqualFold(strings.TrimSpace(equiv), "content-language") {
+				return content
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if v := find(c); v != "" {
+				return v
+			}
+		}
+		return ""
+	}
+	if v := find(root); v != "" {
+		return v
+	}
+	return HTTPContentLanguage
 }

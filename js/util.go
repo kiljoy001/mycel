@@ -62,23 +62,13 @@ func camelToKebab(s string) string {
 
 func kebabToCamel(s string) string {
 	var sb strings.Builder
-	nextUpper := false
-	for i, r := range s {
-		if r == '-' {
-			// If this is a trailing hyphen, preserve it
-			if i == len(s)-1 {
-				sb.WriteRune('-')
-			} else {
-				nextUpper = true
-			}
+	for i := 0; i < len(s); i++ {
+		if s[i] == '-' && i+1 < len(s) && s[i+1] >= 'a' && s[i+1] <= 'z' {
+			sb.WriteByte(s[i+1] - ('a' - 'A'))
+			i++
 			continue
 		}
-		if nextUpper {
-			sb.WriteRune(r - 32)
-			nextUpper = false
-		} else {
-			sb.WriteRune(r)
-		}
+		sb.WriteByte(s[i])
 	}
 	return sb.String()
 }
@@ -589,8 +579,6 @@ func (js *JS) validateAndExtractNamespaceAndQName(ns string, qname string, isAtt
 	return ns, prefix, localName
 }
 
-
-
 func (js *JS) UnwrapAs(v goja.Value, protoName string) *goja.Object {
 	if v == nil || goja.IsNull(v) || goja.IsUndefined(v) {
 		return nil
@@ -703,4 +691,62 @@ func cleanParseContext(context *html.Node) *html.Node {
 	copyNode.Data = newTag
 	copyNode.DataAtom = newAtom
 	return &copyNode
+}
+
+// namespaceMatches compares DOM namespaces, treating the null namespace and
+// the HTML namespace as equivalent for HTML documents.
+func namespaceMatches(actual, want string) bool {
+	if actual == want {
+		return true
+	}
+	const htmlNS = "http://www.w3.org/1999/xhtml"
+	return (actual == "" && want == htmlNS) || (actual == htmlNS && want == "")
+}
+
+func normalizeTitle(s string) string {
+	var sb strings.Builder
+	space := false
+	started := false
+	for i := 0; i < len(s); i++ {
+		if isASCIIWhitespace(s[i]) {
+			if started {
+				space = true
+			}
+			continue
+		}
+		if space {
+			sb.WriteByte(' ')
+			space = false
+		}
+		sb.WriteByte(s[i])
+		started = true
+	}
+	return sb.String()
+}
+
+func isForeignElementNode(n *nodes.Node) bool {
+	if n == nil || n.DomSubtree == nil || n.Type() != html.ElementNode {
+		return false
+	}
+	ns := n.DomSubtree.Namespace
+	return ns != "" && ns != "http://www.w3.org/1999/xhtml"
+}
+
+func toUSVString(s string) string {
+	return strings.ToValidUTF8(s, "\uFFFD")
+}
+
+func matchDirectionSelector(n *nodes.Node, sel string) (bool, bool) {
+	idx := strings.LastIndex(sel, ":dir(")
+	if idx < 0 || !strings.HasSuffix(sel, ")") {
+		return false, false
+	}
+	want := strings.ToLower(strings.TrimSpace(sel[idx+5 : len(sel)-1]))
+	base := strings.TrimSpace(sel[:idx])
+	if base != "" {
+		if ok, err := n.Matches(base); err != nil || !ok {
+			return false, true
+		}
+	}
+	return computedDirection(n) == want, true
 }

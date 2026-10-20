@@ -36,7 +36,14 @@ func (js *JS) setupBridge() {
 	if js.documentURLs != nil && js.Fetcher != nil && js.Fetcher.Origin() != nil {
 		js.documentURLs[js.Root] = cloneURL(js.Fetcher.Origin())
 	}
-	doc := js.wrapNode(js.Root).ToObject(vm)
+	doc := js.wrapDocumentNamedAccess(js.wrapNode(js.Root).ToObject(vm))
+	// HTML documents use HTMLDocument as their interface object.
+	if p := js.protos["HTMLDocument"]; p != nil {
+		doc.SetPrototype(p)
+	}
+	// Keep the wrapper cache pointing at the proxy so identity comparisons such
+	// as getRootNode() === document keep working.
+	js.nodeCache[js.Root] = doc
 	vm.Set("document", doc)
 	js.Document = doc
 
@@ -211,14 +218,21 @@ func (js *JS) setupBridge() {
 		win.Set("self", win)
 
 		childLoc := vm.NewObject()
-		childLoc.Set("__href", "")
+		childURL := func(raw string) string {
+			raw = toUSVString(raw)
+			if u, err := url.Parse(raw); err == nil {
+				return u.String()
+			}
+			return raw
+		}
+		childLoc.Set("__href", childURL(u))
 		js.DefineAccessorProperty(childLoc, "href", func(call goja.FunctionCall) goja.Value {
 			if newFetcher != nil && newFetcher.Origin() != nil {
 				return vm.ToValue(newFetcher.Origin().String())
 			}
 			return childLoc.Get("__href")
 		}, func(call goja.FunctionCall) goja.Value {
-			href := call.Argument(0).String()
+			href := childURL(call.Argument(0).String())
 			childLoc.Set("__href", href)
 			log.Infof("child window location set to: %s", href)
 			if newFetcher != nil {
@@ -226,7 +240,29 @@ func (js *JS) setupBridge() {
 			}
 			return goja.Undefined()
 		})
+		js.DefineAccessorProperty(childLoc, "hash", func(call goja.FunctionCall) goja.Value {
+			href := childLoc.Get("__href").String()
+			if u, err := url.Parse(href); err == nil {
+				return vm.ToValue("#" + u.EscapedFragment())
+			}
+			return vm.ToValue("")
+		}, func(call goja.FunctionCall) goja.Value {
+			href := childLoc.Get("__href").String()
+			if u, err := url.Parse(href); err == nil {
+				u.Fragment = strings.TrimPrefix(toUSVString(call.Argument(0).String()), "#")
+				childLoc.Set("__href", u.String())
+			}
+			return goja.Undefined()
+		})
 		win.Set("location", childLoc)
+		childDoc := vm.NewObject()
+		js.DefineAccessorProperty(childDoc, "URL", func(call goja.FunctionCall) goja.Value {
+			return childLoc.Get("__href")
+		}, nil)
+		js.DefineAccessorProperty(childDoc, "documentURI", func(call goja.FunctionCall) goja.Value {
+			return childLoc.Get("__href")
+		}, nil)
+		win.Set("document", childDoc)
 
 		win.Set("postMessage", func(call goja.FunctionCall) goja.Value {
 			msg := call.Argument(0)
@@ -416,6 +452,37 @@ func (js *JS) setupBridge() {
 		return goja.Undefined()
 	})
 
+	// EventSource
+	vm.Set("EventSource", func(call goja.ConstructorCall) *goja.Object {
+		obj := vm.NewObject()
+		raw := toUSVString(call.Argument(0).String())
+		if u, err := url.Parse(raw); err == nil {
+			if js.Fetcher != nil && js.Fetcher.Origin() != nil {
+				u = js.Fetcher.Origin().ResolveReference(u)
+			}
+			raw = u.String()
+		}
+		obj.Set("url", raw)
+		obj.Set("readyState", 0)
+		obj.Set("close", func(goja.FunctionCall) goja.Value { return goja.Undefined() })
+		return obj
+	})
+
+	// StorageEvent
+	vm.Set("StorageEvent", func(call goja.ConstructorCall) *goja.Object {
+		obj := vm.NewObject()
+		if proto := js.protos["Event"]; proto != nil {
+			obj.SetPrototype(proto)
+		}
+		obj.Set("_type", call.Argument(0).String())
+		if init := call.Argument(1); init != nil && !goja.IsUndefined(init) && !goja.IsNull(init) {
+			if v := init.ToObject(vm).Get("url"); v != nil && !goja.IsUndefined(v) {
+				obj.Set("url", toUSVString(v.String()))
+			}
+		}
+		return obj
+	})
+
 	// HTML elements
 	htmlElements := []string{
 		"HTMLHtmlElement", "HTMLHeadElement", "HTMLTitleElement", "HTMLMetaElement",
@@ -435,6 +502,9 @@ func (js *JS) setupBridge() {
 		"HTMLMeterElement", "HTMLFieldSetElement", "HTMLLegendElement", "HTMLDetailsElement",
 		"HTMLMenuElement", "HTMLMenuItemElement", "HTMLDialogElement", "HTMLScriptElement",
 		"HTMLTemplateElement", "HTMLCanvasElement", "HTMLUnknownElement",
+		"HTMLBaseFontElement", "HTMLDirectoryElement",
+		"HTMLFontElement", "HTMLFrameElement", "HTMLFrameSetElement",
+		"HTMLMarqueeElement", "HTMLPictureElement", "HTMLSlotElement",
 	}
 	for _, name := range htmlElements {
 		window.Set(name, vm.Get(name))
@@ -458,6 +528,10 @@ func (js *JS) setupBridge() {
 			return ret
 		}, nil)
 	}
+
+	// Legacy table cell interfaces were removed from the web platform.
+	window.Delete("HTMLTableDataCellElement")
+	window.Delete("HTMLTableHeaderCellElement")
 
 	window.Set("Selection", vm.Get("Selection"))
 	window.Set("Range", vm.Get("Range"))
@@ -607,6 +681,9 @@ func (js *JS) setupBridge() {
 	navigator.Set("language", "en-US")
 	navigator.Set("onLine", true)
 	navigator.Set("hardwareConcurrency", 4)
+	navigator.Set("sendBeacon", func(call goja.FunctionCall) goja.Value { return vm.ToValue(true) })
+	navigator.Set("registerProtocolHandler", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
+	navigator.Set("unregisterProtocolHandler", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
 	vm.Set("navigator", navigator)
 	window.Set("navigator", navigator)
 
@@ -698,6 +775,17 @@ func (js *JS) setupBridge() {
 		location.Set("hash", "")
 		location.Set("origin", "http://localhost")
 	}
+	js.DefineAccessorProperty(location, "hash", func(call goja.FunctionCall) goja.Value {
+		if v := location.Get("__hash"); v != nil && !goja.IsUndefined(v) {
+			return v
+		}
+		return vm.ToValue("")
+	}, func(call goja.FunctionCall) goja.Value {
+		raw := toUSVString(call.Argument(0).String())
+		raw = strings.TrimPrefix(raw, "#")
+		location.Set("__hash", "#"+url.PathEscape(raw))
+		return goja.Undefined()
+	})
 	vm.Set("location", location)
 	doc.Set("location", location)
 	window.Set("location", location)
@@ -991,6 +1079,7 @@ func (js *JS) setupBridge() {
 func (js *JS) initMiscPrototypes(createProto func(string, *goja.Object) *goja.Object) {
 	js.initDOMImplementationPrototype(createProto)
 
+	_ = createProto("DOMStringMap", nil)
 	_ = createProto("Headers", nil)
 	_ = createProto("Request", nil)
 	_ = createProto("Response", nil)

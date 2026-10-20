@@ -702,13 +702,14 @@ func (js *JS) setupURLUtils(proto *goja.Object, getter func(*goja.Object) *url.U
 	})
 
 	defineProperty("pathname", func(u *url.URL) string {
-		if u.Path == "" {
+		p := u.EscapedPath()
+		if p == "" {
 			return "/"
 		}
-		if !strings.HasPrefix(u.Path, "/") {
-			return "/" + u.Path
+		if !strings.HasPrefix(p, "/") {
+			return "/" + p
 		}
-		return u.Path
+		return p
 	}, func(u *url.URL, v string) {
 		if !strings.HasPrefix(v, "/") {
 			v = "/" + v

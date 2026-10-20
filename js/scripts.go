@@ -3,6 +3,7 @@ package js
 import (
 	"strings"
 
+	"github.com/dop251/goja"
 	"github.com/psilva261/mycel"
 	log "github.com/psilva261/mycel/logger"
 	"github.com/psilva261/mycel/nodes"
@@ -136,6 +137,11 @@ func (js *JS) maybeExecuteScript(n *nodes.Node) {
 	if n.Type() != html.ElementNode || n.Data() != "script" {
 		return
 	}
+	for p := n.ParentNode(); p != nil; p = p.ParentNode() {
+		if p.Type() == html.ElementNode && strings.EqualFold(p.Data(), "template") {
+			return // template contents are inert until instantiated
+		}
+	}
 	if js.isScriptExecutionSuppressed() {
 		return
 	}
@@ -172,6 +178,16 @@ func (js *JS) maybeExecuteScript(n *nodes.Node) {
 
 	code := n.ContentString(true)
 	runScript := func(code string) {
+		var current *nodes.Node = n
+		if src := n.Attr("src"); src != "" && js.Fetcher != nil && js.Fetcher.Origin() != nil {
+			if u, err := js.resolveURLForNode(n, src); err == nil {
+				if (u.Scheme == "http" || u.Scheme == "https") && u.Host != js.Fetcher.Origin().Host {
+					current = nil
+				}
+			}
+		}
+		js.scriptStack = append(js.scriptStack, current)
+		defer func() { js.scriptStack = js.scriptStack[:len(js.scriptStack)-1] }()
 		es5, err := transpile(code)
 		if err != nil {
 			log.Errorf("transpile error: %v", err)
@@ -179,6 +195,7 @@ func (js *JS) maybeExecuteScript(n *nodes.Node) {
 		}
 		if _, err := js.Runtime.RunString(es5); err != nil {
 			log.Errorf("Script execution error: %v", err)
+			js.reportScriptError(err)
 		}
 	}
 
@@ -254,7 +271,19 @@ func (js *JS) dispatchScriptEvent(n *nodes.Node, eventType string) {
 	if n == nil {
 		return
 	}
+	crossOrigin := false
+	if src := n.Attr("src"); src != "" && js.Fetcher != nil && js.Fetcher.Origin() != nil {
+		if u, err := js.resolveURLForNode(n, src); err == nil {
+			if (u.Scheme == "http" || u.Scheme == "https") && u.Host != js.Fetcher.Origin().Host {
+				crossOrigin = true
+			}
+		}
+	}
 	run := func() {
+		if crossOrigin {
+			js.scriptStack = append(js.scriptStack, nil)
+			defer func() { js.scriptStack = js.scriptStack[:len(js.scriptStack)-1] }()
+		}
 		js.TriggerEvent(js.wrapNode(n).ToObject(js.Runtime), eventType)
 	}
 	js.enqueueOrRun(run, true)
@@ -321,4 +350,19 @@ func (js *JS) disableScripts(n *nodes.Node) {
 		}
 	}
 	walk(n)
+}
+
+func (js *JS) reportScriptError(err error) {
+	if err == nil {
+		return
+	}
+	handler := js.Runtime.Get("window")
+	if handler == nil || goja.IsUndefined(handler) || goja.IsNull(handler) {
+		return
+	}
+	fn, ok := goja.AssertFunction(handler.ToObject(js.Runtime).Get("onerror"))
+	if !ok {
+		return
+	}
+	_, _ = fn(goja.Undefined(), js.Runtime.ToValue(err.Error()), js.Runtime.ToValue(""), js.Runtime.ToValue(0), js.Runtime.ToValue(0), js.Runtime.ToValue(err))
 }

@@ -5,11 +5,13 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"unicode"
 	"unsafe"
 
 	"github.com/dop251/goja"
 	log "github.com/psilva261/mycel/logger"
 	"github.com/psilva261/mycel/nodes"
+	"github.com/psilva261/mycel/style"
 	"golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 )
@@ -72,6 +74,54 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 	elementProto := createProto("Element", js.protos["Node"])
 	js.addChildNodeMethods(elementProto)
 	js.addNonDocumentTypeChildNodeMethods(elementProto)
+
+	// dataset is exposed on HTML and SVG elements, but not on elements in
+	// arbitrary namespaces (see the HTML standard's DOMStringMap definition).
+	elementProto.DefineAccessorProperty("dataset",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return goja.Undefined()
+			}
+			ns := n.DomSubtree.Namespace
+			if ns != "" && ns != "http://www.w3.org/1999/xhtml" && ns != "http://www.w3.org/2000/svg" {
+				return goja.Undefined()
+			}
+			return js.wrapDOMStringMap(n)
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	elementProto.DefineAccessorProperty("anchorElement",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return goja.Null()
+			}
+			id := n.Attr("anchor")
+			if id == "" {
+				return goja.Null()
+			}
+			if ref := findFirstByID(nodeTreeRoot(n), id); ref != nil {
+				return js.wrapNode(ref)
+			}
+			return goja.Null()
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return goja.Undefined()
+			}
+			arg := call.Argument(0)
+			if goja.IsNull(arg) || goja.IsUndefined(arg) {
+				n.RemoveAttribute("anchor")
+				return goja.Undefined()
+			}
+			ref := js.unwrapNode(arg)
+			if ref == nil || ref.Type() != html.ElementNode {
+				panic(vm.NewTypeError("anchorElement must be an Element"))
+			}
+			n.SetAttr("anchor", ref.Attr("id"))
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	elementProto.Set("getAttributeNS", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
@@ -394,6 +444,11 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 				js.disableScripts(n)
 				js.markDirty()
 			})
+			srs := js.applyDeclarativeShadowRoots(n)
+			js.applyPartialUpdates(n)
+			for _, sr := range srs {
+				js.applyPartialUpdates(sr)
+			}
 			return goja.Undefined()
 		}),
 		goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -424,7 +479,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 				return false
 			}
 			// Check namespace
-			if ns != "*" && c.DomSubtree.Namespace != ns {
+			if ns != "*" && !namespaceMatches(c.DomSubtree.Namespace, ns) {
 				return false
 			}
 			// Check local name
@@ -465,6 +520,9 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
 		sel := call.Argument(0).String()
+		if res, handled := matchDirectionSelector(n, sel); handled {
+			return vm.ToValue(res)
+		}
 		res, err := n.Matches(sel)
 		if err != nil {
 			return vm.ToValue(false)
@@ -575,6 +633,9 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			return vm.ToValue(false)
 		}
 		selStr := call.Argument(0).String()
+		if res, handled := matchDirectionSelector(n, selStr); handled {
+			return vm.ToValue(res)
+		}
 		match, err := n.Matches(selStr)
 		if err != nil {
 			js.throwDOMException("SyntaxError", "Invalid selector: "+selStr)
@@ -844,14 +905,56 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			if n == nil {
 				return vm.ToValue("")
 			}
-			return vm.ToValue(n.InnerText())
+			if isForeignElementNode(n) {
+				return goja.Undefined()
+			}
+			return vm.ToValue(n.RenderedText())
 		}),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
 			if n == nil {
 				return goja.Undefined()
 			}
-			n.SetInnerText(call.Argument(0).String())
+			arg := call.Argument(0)
+			text := arg.String()
+			if goja.IsNull(arg) {
+				text = ""
+			}
+			n.SetRenderedText(text)
+			return goja.Undefined()
+		}),
+		goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	htmlElementProto.DefineAccessorProperty("outerText",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return vm.ToValue("")
+			}
+			if isForeignElementNode(n) {
+				return goja.Undefined()
+			}
+			return vm.ToValue(n.RenderedText())
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return goja.Undefined()
+			}
+			arg := call.Argument(0)
+			text := arg.String()
+			if goja.IsNull(arg) {
+				text = ""
+			}
+			if isForeignElementNode(n) {
+				n.SetRenderedText("")
+				return goja.Undefined()
+			}
+			if n.ParentNode() == nil {
+				js.throwDOMException("NoModificationAllowedError", "The node has no parent.")
+				return goja.Undefined()
+			}
+			n.SetOuterRenderedText(text)
 			return goja.Undefined()
 		}),
 		goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -906,6 +1009,11 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			js.ensureLayout()
 			n := js.unwrapNode(call.This)
+			if n != nil {
+				if v, ok := js.anchorPosition(n, "top"); ok {
+					return vm.ToValue(v)
+				}
+			}
 			if n != nil && n.Rectangular != nil {
 				return vm.ToValue(n.Rectangular.Rect().Min.Y)
 			}
@@ -915,6 +1023,11 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			js.ensureLayout()
 			n := js.unwrapNode(call.This)
+			if n != nil {
+				if v, ok := js.anchorPosition(n, "left"); ok {
+					return vm.ToValue(v)
+				}
+			}
 			if n != nil && n.Rectangular != nil {
 				return vm.ToValue(n.Rectangular.Rect().Min.X)
 			}
@@ -1131,6 +1244,22 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		}),
 		goja.FLAG_TRUE, goja.FLAG_TRUE)
 
+	// accessKeyLabel - platform-specific label for the access key. Modifier
+	// names differ per platform; any non-empty value is acceptable to callers.
+	htmlElementProto.DefineAccessorProperty("accessKeyLabel",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return vm.ToValue("")
+			}
+			key := n.Attr("accesskey")
+			r := []rune(key)
+			if len(r) != 1 || unicode.IsSpace(r[0]) || unicode.IsControl(r[0]) {
+				return vm.ToValue("")
+			}
+			return vm.ToValue("Alt+" + strings.ToUpper(string(r[0])))
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
 	// draggable - boolean attribute
 	htmlElementProto.DefineAccessorProperty("draggable",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -1178,15 +1307,23 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		}),
 		goja.FLAG_TRUE, goja.FLAG_TRUE)
 
-	// translate - boolean attribute
+	// translate - enumerated attribute with inheritance
 	htmlElementProto.DefineAccessorProperty("translate",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
-			if n != nil {
-				val := n.Attr("translate")
-				// "yes" or "" means true, "no" means false
-				lval := strings.ToLower(val)
-				return vm.ToValue(lval != "no")
+			if n == nil {
+				return vm.ToValue(true)
+			}
+			for cur := n; cur != nil; cur = cur.ParentNode() {
+				if !cur.HasAttr("translate") {
+					continue
+				}
+				switch strings.ToLower(cur.Attr("translate")) {
+				case "no":
+					return vm.ToValue(false)
+				case "yes", "":
+					return vm.ToValue(true)
+				}
 			}
 			return vm.ToValue(true)
 		}),
@@ -1547,6 +1684,8 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 	defineAriaFloatAttr("ariaValueMin", "aria-valuemin")
 	defineAriaFloatAttr("ariaValueNow", "aria-valuenow")
 
+	js.initAriaElementReflection(htmlElementProto)
+
 	htmlElementProto.Set("scrollIntoView", func(call goja.FunctionCall) goja.Value {
 		return goja.Undefined()
 	})
@@ -1573,6 +1712,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		"HTMLMeterElement", "HTMLFieldSetElement", "HTMLLegendElement", "HTMLDetailsElement",
 		"HTMLMenuElement", "HTMLMenuItemElement", "HTMLDialogElement", "HTMLScriptElement",
 		"HTMLTemplateElement", "HTMLCanvasElement", "HTMLUnknownElement",
+		"HTMLBaseFontElement", "HTMLDirectoryElement",
+		"HTMLFontElement", "HTMLFrameElement", "HTMLFrameSetElement",
+		"HTMLMarqueeElement", "HTMLPictureElement", "HTMLSlotElement",
 	}
 	for _, e := range htmlElements {
 		proto := createProto(e, htmlElementProto)
@@ -1645,6 +1787,16 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					return nil
 				}
 				raw := js.stripURLChars(n.Attr("href"))
+				if raw == "" {
+					// An empty (but present) href resolves to the document URL.
+					if n.HasAttr("href") {
+						if base := js.documentBaseURL(js.documentNodeForURL(n)); base != nil {
+							return base
+						}
+					}
+					u, _ := url.Parse("")
+					return u
+				}
 				if u, err := js.resolveURLForNode(n, raw); err == nil {
 					return u
 				}
@@ -3606,4 +3758,84 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			}
 			return goja.Undefined()
 		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+}
+
+func (js *JS) initBlockingAttributes() {
+	vm := js.Runtime
+	for _, name := range []string{"HTMLLinkElement", "HTMLScriptElement", "HTMLStyleElement"} {
+		if proto := js.protos[name]; proto != nil {
+			proto.DefineAccessorProperty("blocking",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					this := call.This.ToObject(vm)
+					if cached := this.Get("__blockingList"); cached != nil && !goja.IsUndefined(cached) {
+						return cached
+					}
+					n := js.unwrapNode(call.This)
+					if n == nil {
+						return goja.Undefined()
+					}
+					v := js.wrapReflectedTokenList(n, "blocking")
+					this.Set("__blockingList", v)
+					return v
+				}),
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n != nil {
+						n.SetAttr("blocking", call.Argument(0).String())
+					}
+					return goja.Undefined()
+				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+		}
+	}
+
+}
+
+func (js *JS) anchorPosition(n *nodes.Node, prop string) (int, bool) {
+	id := n.Attr("anchor")
+	if id == "" {
+		return 0, false
+	}
+	val := strings.TrimSpace(n.Css(prop))
+	if val == "" {
+		if m := style.NewMap(n.DomSubtree); m.Declarations != nil {
+			if d, ok := m.Declarations[prop]; ok {
+				val = strings.TrimSpace(d.Val)
+			}
+		}
+	}
+	if !strings.HasPrefix(val, "anchor(") || !strings.HasSuffix(val, ")") {
+		return 0, false
+	}
+	inner := strings.TrimSpace(val[len("anchor(") : len(val)-1])
+	keyword, fallback := inner, ""
+	if i := strings.Index(inner, ","); i >= 0 {
+		keyword = strings.TrimSpace(inner[:i])
+		fallback = strings.TrimSpace(inner[i+1:])
+	}
+	ref := findFirstByID(nodeTreeRoot(n), id)
+	if ref != nil && ref.Rectangular != nil {
+		r := ref.Rectangular.Rect()
+		switch strings.ToLower(keyword) {
+		case "left":
+			return r.Min.X, true
+		case "right":
+			return r.Max.X, true
+		case "top":
+			return r.Min.Y, true
+		case "bottom":
+			return r.Max.Y, true
+		case "center":
+			if prop == "left" {
+				return r.Min.X + r.Dx()/2, true
+			}
+			return r.Min.Y + r.Dy()/2, true
+		}
+	}
+	if fallback != "" {
+		fallback = strings.TrimSuffix(fallback, "px")
+		if v, err := strconv.Atoi(strings.TrimSpace(fallback)); err == nil {
+			return v, true
+		}
+	}
+	return 0, false
 }

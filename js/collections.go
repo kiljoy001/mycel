@@ -48,6 +48,16 @@ func (js *JS) wrapLiveHTMLCollection(parent *nodes.Node, filter func(*nodes.Node
 	return js.wrapCollectionWithProxy(obj)
 }
 
+func (js *JS) wrapLiveFilteredNodeList(parent *nodes.Node, filter func(*nodes.Node) bool) goja.Value {
+	vm := js.Runtime
+	obj := vm.NewObject()
+	obj.SetPrototype(js.protos["NodeList"])
+	obj.Set("__parent", js.wrapNode(parent))
+	obj.Set("__filter", filter)
+	obj.Set("__recursive", true)
+	return js.wrapCollectionWithProxy(obj)
+}
+
 func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 	vm := js.Runtime
 	proxyCtor, _ := goja.AssertConstructor(vm.Get("Proxy"))
@@ -693,10 +703,13 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 	domTokenListProto.Set("supports", func(call goja.FunctionCall) goja.Value {
 		this := call.This.ToObject(vm)
 		attrName := tokenAttrName(this)
+		token := strings.ToLower(trimASCIIWhitespace(call.Argument(0).String()))
+		if strings.EqualFold(attrName, "blocking") {
+			return vm.ToValue(token == "render")
+		}
 		if !strings.EqualFold(attrName, "rel") {
 			panic(vm.NewTypeError("supports is only defined for relList"))
 		}
-		token := strings.ToLower(trimASCIIWhitespace(call.Argument(0).String()))
 		switch token {
 		case "stylesheet", "alternate", "preload", "modulepreload", "icon", "author", "help", "license", "next", "prev", "dns-prefetch", "preconnect", "prefetch", "prerender":
 			return vm.ToValue(true)

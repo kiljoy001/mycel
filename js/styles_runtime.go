@@ -215,6 +215,18 @@ func (js *JS) handleElementAttributeMutation(n *nodes.Node, attr string) {
 	tag := strings.ToLower(n.Data())
 	attr = strings.ToLower(attr)
 
+	if strings.HasPrefix(attr, "aria-") {
+		if m, ok := js.ariaSingle[n]; ok {
+			delete(m, attr)
+		}
+		if m, ok := js.ariaLists[n]; ok {
+			delete(m, attr)
+		}
+		if m, ok := js.ariaListCache[n]; ok {
+			delete(m, attr)
+		}
+	}
+
 	switch attr {
 	case "class", "id", "style":
 		js.refreshDocumentStyles()

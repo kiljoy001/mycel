@@ -84,6 +84,7 @@ func parseUrl(u string) string {
 }
 
 func Parse(str string, inline bool) (s Sheet, err error) {
+	str = stripStrayRuleSemicolons(str)
 	s.Rules = make([]Rule, 0, 1000)
 	stack := make([]Rule, 0, 2)
 	selectors := make([]Selector, 0, 1)
@@ -175,4 +176,69 @@ func Parse(str string, inline bool) (s Sheet, err error) {
 		case css.CommentGrammar:
 		}
 	}
+}
+
+// stripStrayRuleSemicolons removes semicolons that directly follow a closing
+// brace. They are harmless in CSS but some parsers reject them.
+func stripStrayRuleSemicolons(s string) string {
+	var sb strings.Builder
+	var quote byte
+	lineComment, blockComment, escaped := false, false, false
+	lastSig := byte(0)
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if lineComment {
+			sb.WriteByte(c)
+			if c == '\n' {
+				lineComment = false
+			}
+			continue
+		}
+		if blockComment {
+			sb.WriteByte(c)
+			if c == '*' && i+1 < len(s) && s[i+1] == '/' {
+				sb.WriteByte('/')
+				i++
+				blockComment = false
+			}
+			continue
+		}
+		if quote != 0 {
+			sb.WriteByte(c)
+			if escaped {
+				escaped = false
+			} else if c == '\\' {
+				escaped = true
+			} else if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '/' && i+1 < len(s) {
+			if s[i+1] == '/' {
+				lineComment = true
+				sb.WriteByte(c)
+				continue
+			}
+			if s[i+1] == '*' {
+				blockComment = true
+				sb.WriteByte(c)
+				continue
+			}
+		}
+		if c == '"' || c == '\'' {
+			quote = c
+			sb.WriteByte(c)
+			lastSig = c
+			continue
+		}
+		if c == ';' && lastSig == '}' {
+			continue
+		}
+		sb.WriteByte(c)
+		if c != ' ' && c != '\t' && c != '\n' && c != '\r' {
+			lastSig = c
+		}
+	}
+	return sb.String()
 }

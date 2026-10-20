@@ -65,7 +65,7 @@ func (js *JS) initPrototypes() {
 		vm.RunString(fmt.Sprintf("%s = function() { return %s(); };", name, helperName))
 		ctor := vm.Get(name).ToObject(vm)
 		ctor.Set("prototype", proto)
-		proto.Set("constructor", ctor)
+		proto.DefineDataProperty("constructor", ctor, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
 
 		return proto
 	}
@@ -75,6 +75,7 @@ func (js *JS) initPrototypes() {
 	js.initAttrPrototype(createProto)
 	js.initElementPrototype(createProto)
 	js.initHTMLElementPrototype(createProto)
+	js.initBlockingAttributes()
 	js.initDocumentPrototype(createProto)
 	js.initDocumentFragmentPrototype(createProto)
 	js.initCharacterDataPrototype(createProto)
@@ -100,6 +101,7 @@ func (js *JS) initPrototypes() {
 	js.initWorker(createProto)
 	js.initFormData(createProto)
 	js.initDOMParsingPrototypes(createProto)
+	js.initReflectedAttributes()
 }
 
 func (js *JS) DefineReadOnlyProperty(obj *goja.Object, name string, getter func(goja.FunctionCall) goja.Value) {

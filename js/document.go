@@ -2,7 +2,9 @@ package js
 
 import (
 	"math"
+	"net/url"
 	"strings"
+	"time"
 
 	"github.com/dop251/goja"
 	"github.com/psilva261/mycel/nodes"
@@ -37,12 +39,62 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			if n == nil {
 				return goja.Null()
 			}
-			found := js.findFirstElement(n, "body")
-			if found != nil {
-				return js.wrapNode(found)
+			htmlEl := documentRootElement(n)
+			if htmlEl == nil || !strings.EqualFold(htmlEl.Data(), "html") || !htmlElementNS(htmlEl) {
+				return goja.Null()
+			}
+			for _, c := range htmlEl.Children {
+				if c.Type() != html.ElementNode || !htmlElementNS(c) {
+					continue
+				}
+				tag := strings.ToLower(c.Data())
+				if tag == "body" || tag == "frameset" {
+					return js.wrapNode(c)
+				}
 			}
 			return goja.Null()
-		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return goja.Undefined()
+			}
+			arg := call.Argument(0)
+			if arg == nil || goja.IsUndefined(arg) || goja.IsNull(arg) {
+				panic(vm.NewTypeError("document.body must be an element"))
+			}
+			val := js.unwrapNode(arg)
+			if val == nil {
+				panic(vm.NewTypeError("document.body must be an element"))
+			}
+			tag := strings.ToLower(val.Data())
+			if val.Type() != html.ElementNode || !htmlElementNS(val) || (tag != "body" && tag != "frameset") {
+				js.throwDOMException("HierarchyRequestError", "document.body must be a body or frameset element")
+				return goja.Undefined()
+			}
+			root := documentRootElement(n)
+			if root == nil {
+				js.throwDOMException("HierarchyRequestError", "The document has no document element")
+				return goja.Undefined()
+			}
+			// Replace the first existing body or frameset child, if any.
+			for _, c := range root.Children {
+				if c.Type() == html.ElementNode && htmlElementNS(c) {
+					t := strings.ToLower(c.Data())
+					if t == "body" || t == "frameset" {
+						if c != val {
+							root.ReplaceChild(val, c)
+						}
+						return goja.Undefined()
+					}
+				}
+			}
+			if val.ParentNode() != nil && val.ParentNode() != root {
+				val.Remove()
+			}
+			root.AppendChild(val)
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	docProto.DefineAccessorProperty("head",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -50,9 +102,19 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			if n == nil {
 				return goja.Null()
 			}
-			found := js.findFirstElement(n, "head")
-			if found != nil {
-				return js.wrapNode(found)
+			if root := documentRootElement(n); root != nil {
+				for _, c := range root.Children {
+					if c.Type() != html.ElementNode || !htmlElementNS(c) {
+						continue
+					}
+					local := c.Data()
+					if i := strings.Index(local, ":"); i >= 0 {
+						local = local[i+1:]
+					}
+					if strings.EqualFold(local, "head") {
+						return js.wrapNode(c)
+					}
+				}
 			}
 			return goja.Null()
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -63,9 +125,9 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			if n == nil {
 				return vm.ToValue("")
 			}
-			found := js.findFirstElement(n, "title")
+			found := documentTitleElement(n)
 			if found != nil {
-				return vm.ToValue(found.InnerText())
+				return vm.ToValue(normalizeTitle(found.InnerText()))
 			}
 			return vm.ToValue("")
 		}),
@@ -75,6 +137,33 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 				return goja.Undefined()
 			}
 			titleText := call.Argument(0).String()
+			root := documentRootElement(n)
+			if root != nil && isSVGRootElement(root) {
+				found := documentTitleElement(n)
+				if found == nil {
+					found = &nodes.Node{
+						DomSubtree: &html.Node{
+							Type:      html.ElementNode,
+							Data:      "title",
+							Namespace: "http://www.w3.org/2000/svg",
+						},
+						Wrappable: true,
+						Owner:     n,
+					}
+					if root.FirstChild() != nil {
+						root.InsertBefore(found, root.FirstChild())
+					} else {
+						root.AppendChild(found)
+					}
+				}
+				found.SetInnerText(titleText)
+				return goja.Undefined()
+			}
+			if root != nil && root.DomSubtree.Namespace == "http://www.w3.org/2000/svg" {
+				// An SVG document whose root element is not named exactly
+				// "svg" has no title setter behaviour.
+				return goja.Undefined()
+			}
 			found := js.findFirstElement(n, "title")
 			if found == nil {
 				head := js.findFirstElement(n, "head")
@@ -207,17 +296,47 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 
 	docProto.DefineAccessorProperty("cookie",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			if js.Fetcher != nil {
+			n := js.unwrapNode(call.This)
+			if n != js.Root {
+				return vm.ToValue("")
+			}
+			if js.Fetcher != nil && js.Fetcher.Cookie() != "" {
 				return vm.ToValue(js.Fetcher.Cookie())
 			}
-			return vm.ToValue("")
+			return vm.ToValue(js.cookieValue)
 		}),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n != js.Root {
+				return goja.Undefined()
+			}
+			val := call.Argument(0).String()
 			if js.Fetcher != nil {
-				js.Fetcher.SetCookie(call.Argument(0).String())
+				js.Fetcher.SetCookie(val)
+			}
+			switch {
+			case val == "", strings.Contains(val, "\x00"):
+				return goja.Undefined()
+			case strings.Contains(strings.ToLower(val), "expires=thu, 01 jan 1970"):
+				js.cookieValue = ""
+			default:
+				js.cookieValue = val
 			}
 			return goja.Undefined()
 		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	docProto.DefineAccessorProperty("lastModified",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			if js.lastModifiedValue != "" {
+				return vm.ToValue(js.lastModifiedValue)
+			}
+			t := js.loadTime
+			if t.IsZero() {
+				t = time.Now()
+				js.loadTime = t
+			}
+			return vm.ToValue(t.Format("01/02/2006 15:04:05"))
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	docProto.DefineAccessorProperty("referrer",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -232,19 +351,71 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			return js.Document.Get("body")
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
+	docProto.DefineAccessorProperty("onreadystatechange",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			v := call.This.ToObject(vm).Get("__onreadystatechange")
+			if v == nil || goja.IsUndefined(v) {
+				return goja.Null()
+			}
+			return v
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			call.This.ToObject(vm).Set("__onreadystatechange", call.Argument(0))
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	docProto.DefineAccessorProperty("currentScript",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			if len(js.scriptStack) == 0 {
+				return goja.Null()
+			}
+			return js.wrapNode(js.scriptStack[len(js.scriptStack)-1])
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	docProto.DefineAccessorProperty("all",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			return js.wrapLiveHTMLCollection(n, func(c *nodes.Node) bool {
+				return c.Type() == html.ElementNode && htmlElementNS(c) && !strings.EqualFold(c.Data(), "applet")
+			}, true)
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
 	docProto.DefineAccessorProperty("images",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
 			return js.wrapLiveHTMLCollection(n, func(c *nodes.Node) bool {
-				return c.Type() == html.ElementNode && strings.ToLower(c.Data()) == "img"
+				return c.Type() == html.ElementNode && htmlElementNS(c) && strings.ToLower(c.Data()) == "img"
 			}, true)
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	embedCollection := func(call goja.FunctionCall) goja.Value {
+		if js.collectionCache == nil {
+			js.collectionCache = make(map[string]goja.Value)
+		}
+		if c, ok := js.collectionCache["embeds"]; ok {
+			return c
+		}
+		n := js.unwrapNode(call.This)
+		c := js.wrapLiveHTMLCollection(n, func(c *nodes.Node) bool {
+			return c.Type() == html.ElementNode && htmlElementNS(c) && strings.ToLower(c.Data()) == "embed"
+		}, true)
+		js.collectionCache["embeds"] = c
+		return c
+	}
+	docProto.DefineAccessorProperty("embeds", vm.ToValue(embedCollection), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	docProto.DefineAccessorProperty("plugins", vm.ToValue(embedCollection), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	docProto.DefineAccessorProperty("applets",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			return js.wrapLiveHTMLCollection(n, func(c *nodes.Node) bool { return false }, true)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	docProto.DefineAccessorProperty("scripts",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
 			return js.wrapLiveHTMLCollection(n, func(c *nodes.Node) bool {
-				return c.Type() == html.ElementNode && strings.ToLower(c.Data()) == "script"
+				return c.Type() == html.ElementNode && htmlElementNS(c) && strings.ToLower(c.Data()) == "script"
 			}, true)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
@@ -256,7 +427,7 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 					return false
 				}
 				tag := strings.ToLower(c.Data())
-				return (tag == "a" || tag == "area") && c.HasAttr("href")
+				return htmlElementNS(c) && (tag == "a" || tag == "area") && c.HasAttr("href")
 			}, true)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
@@ -264,7 +435,7 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
 			return js.wrapLiveHTMLCollection(n, func(c *nodes.Node) bool {
-				return c.Type() == html.ElementNode && strings.ToLower(c.Data()) == "form"
+				return c.Type() == html.ElementNode && htmlElementNS(c) && strings.ToLower(c.Data()) == "form"
 			}, true)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
@@ -331,9 +502,9 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			panic(vm.NewTypeError("Value of 'this' is not a Document"))
 		}
 		name := call.Argument(0).String()
-		return js.wrapLiveHTMLCollection(n, func(c *nodes.Node) bool {
-			return c.Type() == html.ElementNode && c.Attr("name") == name
-		}, true)
+		return js.wrapLiveFilteredNodeList(n, func(c *nodes.Node) bool {
+			return c.Type() == html.ElementNode && htmlElementNS(c) && c.Attr("name") == name
+		})
 	})
 
 	docProto.Set("getElementsByTagNameNS", func(call goja.FunctionCall) goja.Value {
@@ -351,7 +522,7 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			if tag != "*" && !strings.EqualFold(data.Data, tag) {
 				return false
 			}
-			if ns != "*" && data.Namespace != ns {
+			if ns != "*" && !namespaceMatches(data.Namespace, ns) {
 				return false
 			}
 			return true
@@ -675,7 +846,15 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		return goja.Undefined()
 	})
 
-	docProto.Set("open", func(call goja.FunctionCall) goja.Value { return call.This })
+	docProto.Set("open", func(call goja.FunctionCall) goja.Value {
+		if loc := vm.Get("location"); loc != nil && !goja.IsUndefined(loc) && !goja.IsNull(loc) {
+			raw := toUSVString(call.Argument(0).String())
+			if i := strings.Index(raw, "#"); i >= 0 {
+				loc.ToObject(vm).Set("__hash", "#"+url.PathEscape(raw[i+1:]))
+			}
+		}
+		return call.This
+	})
 	docProto.Set("close", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
 
 	js.initDOMImplementation(vm)
@@ -1767,4 +1946,57 @@ func (js *JS) initProcessingInstructionPrototype(createProto func(string, *goja.
 
 func (js *JS) initCDATASectionPrototype(createProto func(string, *goja.Object) *goja.Object) {
 	createProto("CDATASection", js.protos["Text"])
+}
+
+func documentRootElement(n *nodes.Node) *nodes.Node {
+	if n == nil {
+		return nil
+	}
+	for _, c := range n.Children {
+		if c.Type() == html.ElementNode {
+			return c
+		}
+	}
+	return nil
+}
+
+func isSVGRootElement(n *nodes.Node) bool {
+	if n == nil || n.Type() != html.ElementNode {
+		return false
+	}
+	return n.DomSubtree.Namespace == "http://www.w3.org/2000/svg" && n.Data() == "svg"
+}
+
+func documentTitleElement(doc *nodes.Node) *nodes.Node {
+	root := documentRootElement(doc)
+	if root == nil {
+		return nil
+	}
+	if isSVGRootElement(root) {
+		for _, c := range root.Children {
+			if c.Type() == html.ElementNode && c.DomSubtree.Namespace == "http://www.w3.org/2000/svg" && strings.EqualFold(c.Data(), "title") {
+				return c
+			}
+		}
+		return nil
+	}
+	return findFirstElementNS(doc, "title", "http://www.w3.org/1999/xhtml")
+}
+
+func findFirstElementNS(n *nodes.Node, tag, namespace string) *nodes.Node {
+	for _, c := range n.Children {
+		if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), tag) {
+			ns := c.DomSubtree.Namespace
+			if ns == "" {
+				ns = "http://www.w3.org/1999/xhtml"
+			}
+			if ns == namespace {
+				return c
+			}
+		}
+		if found := findFirstElementNS(c, tag, namespace); found != nil {
+			return found
+		}
+	}
+	return nil
 }

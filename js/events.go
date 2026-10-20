@@ -391,6 +391,7 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 	_ = createProto("KeyboardEvent", uiEventProto)
 	_ = createProto("WheelEvent", mouseEventProto)
 	progressEventProto := createProto("ProgressEvent", eventProto)
+	_ = createProto("HashChangeEvent", eventProto)
 
 	eventProto.Set("preventDefault", func(call goja.FunctionCall) goja.Value {
 		this := call.This.ToObject(vm)

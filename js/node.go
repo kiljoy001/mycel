@@ -100,6 +100,166 @@ func (js *JS) normalize(n *nodes.Node) {
 	}
 }
 
+// htmlElementInterfaceForTag returns the IDL interface name for an HTML
+// element, following the element interface table in the HTML standard.
+// Unknown tags in the HTML namespace are HTMLUnknownElement; custom elements
+// (tags containing a dash) are HTMLElement. Elements in foreign namespaces
+// (SVG, MathML, ...) are left to the generic Element interface until those
+// interfaces exist.
+func htmlElementInterfaceForTag(tagName, namespace string) string {
+	if namespace != "" && namespace != "http://www.w3.org/1999/xhtml" {
+		return "Element"
+	}
+	if name, ok := htmlElementInterfaces[tagName]; ok {
+		return name
+	}
+	if strings.Contains(tagName, "-") {
+		return "HTMLElement"
+	}
+	return "HTMLUnknownElement"
+}
+
+var htmlElementInterfaces = map[string]string{
+	"a":          "HTMLAnchorElement",
+	"abbr":       "HTMLElement",
+	"acronym":    "HTMLElement",
+	"address":    "HTMLElement",
+	"area":       "HTMLAreaElement",
+	"article":    "HTMLElement",
+	"aside":      "HTMLElement",
+	"audio":      "HTMLAudioElement",
+	"b":          "HTMLElement",
+	"base":       "HTMLBaseElement",
+	"basefont":   "HTMLBaseFontElement",
+	"bdi":        "HTMLElement",
+	"bdo":        "HTMLElement",
+	"bgsound":    "HTMLElement",
+	"big":        "HTMLElement",
+	"blink":      "HTMLElement",
+	"blockquote": "HTMLQuoteElement",
+	"body":       "HTMLBodyElement",
+	"br":         "HTMLBRElement",
+	"button":     "HTMLButtonElement",
+	"canvas":     "HTMLCanvasElement",
+	"caption":    "HTMLTableCaptionElement",
+	"center":     "HTMLElement",
+	"cite":       "HTMLElement",
+	"code":       "HTMLElement",
+	"col":        "HTMLTableColElement",
+	"colgroup":   "HTMLTableColElement",
+	"data":       "HTMLDataElement",
+	"datalist":   "HTMLDataListElement",
+	"dd":         "HTMLElement",
+	"del":        "HTMLModElement",
+	"details":    "HTMLDetailsElement",
+	"dfn":        "HTMLElement",
+	"dialog":     "HTMLDialogElement",
+	"dir":        "HTMLDirectoryElement",
+	"div":        "HTMLDivElement",
+	"dl":         "HTMLDListElement",
+	"dt":         "HTMLElement",
+	"em":         "HTMLElement",
+	"embed":      "HTMLEmbedElement",
+	"fieldset":   "HTMLFieldSetElement",
+	"figcaption": "HTMLElement",
+	"figure":     "HTMLElement",
+	"font":       "HTMLFontElement",
+	"footer":     "HTMLElement",
+	"form":       "HTMLFormElement",
+	"frame":      "HTMLFrameElement",
+	"frameset":   "HTMLFrameSetElement",
+	"h1":         "HTMLHeadingElement",
+	"h2":         "HTMLHeadingElement",
+	"h3":         "HTMLHeadingElement",
+	"h4":         "HTMLHeadingElement",
+	"h5":         "HTMLHeadingElement",
+	"h6":         "HTMLHeadingElement",
+	"head":       "HTMLHeadElement",
+	"header":     "HTMLElement",
+	"hgroup":     "HTMLElement",
+	"hr":         "HTMLHRElement",
+	"html":       "HTMLHtmlElement",
+	"i":          "HTMLElement",
+	"iframe":     "HTMLIFrameElement",
+	"img":        "HTMLImageElement",
+	"input":      "HTMLInputElement",
+	"ins":        "HTMLModElement",
+	"isindex":    "HTMLElement",
+	"kbd":        "HTMLElement",
+	"keygen":     "HTMLKeygenElement",
+	"label":      "HTMLLabelElement",
+	"legend":     "HTMLLegendElement",
+	"li":         "HTMLLIElement",
+	"link":       "HTMLLinkElement",
+	"listing":    "HTMLPreElement",
+	"main":       "HTMLElement",
+	"map":        "HTMLMapElement",
+	"mark":       "HTMLElement",
+	"marquee":    "HTMLMarqueeElement",
+	"menu":       "HTMLMenuElement",
+	"menuitem":   "HTMLMenuItemElement",
+	"meta":       "HTMLMetaElement",
+	"meter":      "HTMLMeterElement",
+	"nav":        "HTMLElement",
+	"nobr":       "HTMLElement",
+	"noembed":    "HTMLElement",
+	"noframes":   "HTMLElement",
+	"noscript":   "HTMLElement",
+	"object":     "HTMLObjectElement",
+	"ol":         "HTMLOListElement",
+	"optgroup":   "HTMLOptGroupElement",
+	"option":     "HTMLOptionElement",
+	"output":     "HTMLOutputElement",
+	"p":          "HTMLParagraphElement",
+	"param":      "HTMLParamElement",
+	"picture":    "HTMLPictureElement",
+	"plaintext":  "HTMLPreElement",
+	"pre":        "HTMLPreElement",
+	"progress":   "HTMLProgressElement",
+	"q":          "HTMLQuoteElement",
+	"rb":         "HTMLElement",
+	"rp":         "HTMLElement",
+	"rt":         "HTMLElement",
+	"rtc":        "HTMLElement",
+	"ruby":       "HTMLElement",
+	"s":          "HTMLElement",
+	"samp":       "HTMLElement",
+	"script":     "HTMLScriptElement",
+	"search":     "HTMLElement",
+	"section":    "HTMLElement",
+	"select":     "HTMLSelectElement",
+	"slot":       "HTMLSlotElement",
+	"small":      "HTMLElement",
+	"source":     "HTMLSourceElement",
+	"spacer":     "HTMLElement",
+	"span":       "HTMLSpanElement",
+	"strike":     "HTMLElement",
+	"strong":     "HTMLElement",
+	"style":      "HTMLStyleElement",
+	"sub":        "HTMLElement",
+	"summary":    "HTMLElement",
+	"sup":        "HTMLElement",
+	"table":      "HTMLTableElement",
+	"tbody":      "HTMLTableSectionElement",
+	"td":         "HTMLTableCellElement",
+	"template":   "HTMLTemplateElement",
+	"textarea":   "HTMLTextAreaElement",
+	"tfoot":      "HTMLTableSectionElement",
+	"th":         "HTMLTableHeaderCellElement",
+	"thead":      "HTMLTableSectionElement",
+	"time":       "HTMLTimeElement",
+	"title":      "HTMLTitleElement",
+	"tr":         "HTMLTableRowElement",
+	"track":      "HTMLTrackElement",
+	"tt":         "HTMLElement",
+	"u":          "HTMLElement",
+	"ul":         "HTMLUListElement",
+	"var":        "HTMLElement",
+	"video":      "HTMLVideoElement",
+	"wbr":        "HTMLElement",
+	"xmp":        "HTMLPreElement",
+}
+
 func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 	if n == nil {
 		return goja.Null()
@@ -118,9 +278,6 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 
 	isElementLike := n.Type() == html.ElementNode
 	tagName := strings.ToLower(n.Data())
-	if !isElementLike && (tagName == "html" || tagName == "head" || tagName == "body") {
-		isElementLike = true
-	}
 	switch {
 	case isElementLike:
 		if n.Data() == "#document-fragment" {
@@ -128,89 +285,15 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 			obj.Set("__node", n)
 			return obj
 		}
-		pName := "Element"
-		tagName := strings.ToLower(n.Data())
-		switch tagName {
-		case "html":
-			pName = "HTMLHtmlElement"
-		case "head":
-			pName = "HTMLHeadElement"
-		case "body":
-			pName = "HTMLBodyElement"
-		case "div":
-			pName = "HTMLDivElement"
-		case "span":
-			pName = "HTMLSpanElement"
-		case "p":
-			pName = "HTMLParagraphElement"
-		case "a":
-			pName = "HTMLAnchorElement"
-		case "img":
-			pName = "HTMLImageElement"
-		case "script":
-			pName = "HTMLScriptElement"
-		case "style":
-			pName = "HTMLStyleElement"
-		case "title":
-			pName = "HTMLTitleElement"
-		case "meta":
-			pName = "HTMLMetaElement"
-		case "link":
-			pName = "HTMLLinkElement"
-		case "tr":
-			pName = "HTMLTableRowElement"
-		case "td":
-			pName = "HTMLTableCellElement"
-		case "th":
-			pName = "HTMLTableHeaderCellElement"
-		case "caption":
-			pName = "HTMLTableCaptionElement"
-		case "col", "colgroup":
-			pName = "HTMLTableColElement"
-		case "table":
-			pName = "HTMLTableElement"
-		case "tbody", "thead", "tfoot":
-			pName = "HTMLTableSectionElement"
-		case "fieldset":
-			pName = "HTMLFieldSetElement"
-		case "datalist":
-			pName = "HTMLDataListElement"
-		case "optgroup":
-			pName = "HTMLOptGroupElement"
-		case "textarea":
-			pName = "HTMLTextAreaElement"
-		case "iframe":
-			pName = "HTMLIFrameElement"
-		case "br":
-			pName = "HTMLBRElement"
-		case "hr":
-			pName = "HTMLHRElement"
-		case "li":
-			pName = "HTMLLIElement"
-		case "ol":
-			pName = "HTMLOListElement"
-		case "ul":
-			pName = "HTMLUListElement"
-		case "dl":
-			pName = "HTMLDListElement"
-		case "blockquote", "q":
-			pName = "HTMLQuoteElement"
-		case "del", "ins":
-			pName = "HTMLModElement"
-		case "menuitem":
-			pName = "HTMLMenuItemElement"
-		case "h1", "h2", "h3", "h4", "h5", "h6":
-			pName = "HTMLHeadingElement"
-		default:
-			if len(tagName) > 0 {
-				betterName := "HTML" + strings.ToUpper(tagName[:1]) + tagName[1:] + "Element"
-				if _, ok := js.protos[betterName]; ok {
-					pName = betterName
-				}
+		pName := htmlElementInterfaceForTag(tagName, n.DomSubtree.Namespace)
+		proto, ok := js.protos[pName]
+		if !ok {
+			if pName != "Element" {
+				pName = "HTMLElement"
 			}
+			proto = js.protos[pName]
 		}
-
-		if proto, ok := js.protos[pName]; ok {
+		if proto != nil {
 			obj.SetPrototype(proto)
 		} else {
 			obj.SetPrototype(js.protos["Element"])
@@ -340,8 +423,6 @@ func (js *JS) checkPreInsertionValidity(parent, node, child *nodes.Node, isRepla
 	if parent == nil || node == nil {
 		return
 	}
-
-
 
 	// 1. If parent is not a Document, DocumentFragment, or Element node, throw a HierarchyRequestError.
 	if parent.Type() != html.DocumentNode && parent.Type() != html.NodeType(11) && parent.Type() != html.ElementNode {
@@ -1591,47 +1672,72 @@ func (js *JS) wrapDOMStringMap(n *nodes.Node) goja.Value {
 	proxyCtor, _ := goja.AssertConstructor(vm.Get("Proxy"))
 	handler := vm.NewObject()
 
-	// Helper to get all data-* attribute names as camelCase properties
-	getDataProps := func() []string {
-		var props []string
+	// dataAttr returns the value of the data-* attribute whose name maps to
+	// the given property, if any.
+	dataAttr := func(prop string) (string, bool) {
 		for _, attr := range n.DomSubtree.Attr {
-			if strings.HasPrefix(attr.Key, "data-") {
-				// Convert data-foo-bar to fooBar (camelCase)
-				name := attr.Key[5:] // Remove "data-"
-				camel := kebabToCamel(name)
-				props = append(props, camel)
+			if attr.Namespace != "" || !strings.HasPrefix(attr.Key, "data-") {
+				continue
+			}
+			if kebabToCamel(attr.Key[5:]) == prop {
+				return attr.Val, true
 			}
 		}
-		return props
+		return "", false
+	}
+
+	// propToAttr converts a DOMStringMap property name to an attribute name,
+	// replacing each ASCII upper alpha with "-" followed by its lower-case
+	// counterpart, per the HTML standard.
+	propToAttr := func(prop string) string {
+		var sb strings.Builder
+		sb.WriteString("data-")
+		for _, r := range prop {
+			if r >= 'A' && r <= 'Z' {
+				sb.WriteByte('-')
+				sb.WriteRune(r + ('a' - 'A'))
+			} else {
+				sb.WriteRune(r)
+			}
+		}
+		return sb.String()
+	}
+
+	validProp := func(prop string) bool {
+		for i := 0; i+1 < len(prop); i++ {
+			if prop[i] == '-' && prop[i+1] >= 'a' && prop[i+1] <= 'z' {
+				return false
+			}
+		}
+		return true
 	}
 
 	handler.Set("get", func(call goja.FunctionCall) goja.Value {
 		target := call.Argument(0).ToObject(vm)
 		propVal := call.Argument(1)
-		prop := propVal.String()
-
-		if _, ok := propVal.(*goja.Symbol); ok {
-			return target.GetSymbol(propVal.(*goja.Symbol))
+		if sym, ok := propVal.(*goja.Symbol); ok {
+			return target.GetSymbol(sym)
 		}
-
-		// Check for existing property on target (like __node)
+		prop := propVal.String()
+		if v, ok := dataAttr(prop); ok {
+			return vm.ToValue(v)
+		}
 		if val := target.Get(prop); val != nil && !goja.IsUndefined(val) {
 			return val
 		}
-
-		// Convert camelCase to data-kebab-case
-		attrName := "data-" + camelToKebab(prop)
-		if n.HasAttr(attrName) {
-			return vm.ToValue(n.Attr(attrName))
-		}
-
 		return goja.Undefined()
 	})
 
 	handler.Set("set", func(call goja.FunctionCall) goja.Value {
 		prop := call.Argument(1).String()
 		val := call.Argument(2)
-		attrName := "data-" + camelToKebab(prop)
+		if !validProp(prop) {
+			js.throwDOMException("SyntaxError", "The property name contains a '-' followed by a lowercase letter")
+		}
+		attrName := propToAttr(prop)
+		if !js.isValidAttributeName(attrName) {
+			js.throwDOMException("InvalidCharacterError", "Invalid attribute name")
+		}
 		if goja.IsUndefined(val) || goja.IsNull(val) {
 			n.RemoveAttribute(attrName)
 		} else {
@@ -1643,65 +1749,52 @@ func (js *JS) wrapDOMStringMap(n *nodes.Node) goja.Value {
 	handler.Set("has", func(call goja.FunctionCall) goja.Value {
 		target := call.Argument(0).ToObject(vm)
 		propVal := call.Argument(1)
-		prop := propVal.String()
-
-		if _, ok := propVal.(*goja.Symbol); ok {
-			return vm.ToValue(target.GetSymbol(propVal.(*goja.Symbol)) != nil)
+		if sym, ok := propVal.(*goja.Symbol); ok {
+			return vm.ToValue(target.GetSymbol(sym) != nil)
 		}
-
-		// Check target properties
+		prop := propVal.String()
+		if _, ok := dataAttr(prop); ok {
+			return vm.ToValue(true)
+		}
 		if val := target.Get(prop); val != nil && !goja.IsUndefined(val) {
 			return vm.ToValue(true)
 		}
-
-		// Check data attributes
-		attrName := "data-" + camelToKebab(prop)
-		return vm.ToValue(n.HasAttr(attrName))
+		return vm.ToValue(false)
 	})
 
 	handler.Set("ownKeys", func(call goja.FunctionCall) goja.Value {
 		var keys []goja.Value
-
-		// Add all data-* properties (as camelCase)
-		for _, prop := range getDataProps() {
-			keys = append(keys, vm.ToValue(prop))
+		for _, attr := range n.DomSubtree.Attr {
+			if attr.Namespace == "" && strings.HasPrefix(attr.Key, "data-") {
+				keys = append(keys, vm.ToValue(kebabToCamel(attr.Key[5:])))
+			}
 		}
-
 		return vm.ToValue(keys)
 	})
 
 	handler.Set("getOwnPropertyDescriptor", func(call goja.FunctionCall) goja.Value {
 		prop := call.Argument(1).String()
-
-		// Don't expose internal properties
-		if strings.HasPrefix(prop, "__") {
-			return goja.Undefined()
-		}
-
-		// Check if it's a data attribute
-		attrName := "data-" + camelToKebab(prop)
-		if n.HasAttr(attrName) {
+		if v, ok := dataAttr(prop); ok {
 			desc := vm.NewObject()
-			desc.Set("value", vm.ToValue(n.Attr(attrName)))
+			desc.Set("value", vm.ToValue(v))
 			desc.Set("writable", true)
 			desc.Set("enumerable", true)
 			desc.Set("configurable", true)
 			return desc
 		}
-
 		return goja.Undefined()
 	})
 
 	handler.Set("deleteProperty", func(call goja.FunctionCall) goja.Value {
 		prop := call.Argument(1).String()
-
-		// Convert camelCase to data-kebab-case
-		attrName := "data-" + camelToKebab(prop)
+		if !validProp(prop) {
+			return vm.ToValue(false)
+		}
+		attrName := propToAttr(prop)
 		if n.HasAttr(attrName) {
 			n.RemoveAttribute(attrName)
 			return vm.ToValue(true)
 		}
-
 		return vm.ToValue(false)
 	})
 
@@ -1845,21 +1938,28 @@ func (js *JS) wrapAttr(attr html.Attribute, owner *nodes.Node) *goja.Object {
 		localName = attr.Key[idx+1:]
 	}
 
-	obj.Set("name", attr.Key)
-	obj.Set("nodeName", attr.Key)
-	obj.Set("value", attr.Val)
-	obj.Set("nodeValue", attr.Val)
-	obj.Set("nodeType", 2)
-	obj.Set("textContent", attr.Val)
-	obj.Set("ownerElement", js.wrapNode(owner))
-	obj.Set("localName", localName)
-	obj.Set("prefix", prefix)
-	if attr.Namespace != "" {
-		obj.Set("namespaceURI", attr.Namespace)
-	} else {
-		obj.Set("namespaceURI", goja.Null())
+	def := func(name string, v goja.Value) {
+		obj.DefineDataProperty(name, v, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	}
-	obj.Set("specified", true)
+	def("name", vm.ToValue(attr.Key))
+	def("nodeName", vm.ToValue(attr.Key))
+	def("value", vm.ToValue(attr.Val))
+	def("nodeValue", vm.ToValue(attr.Val))
+	def("nodeType", vm.ToValue(2))
+	def("textContent", vm.ToValue(attr.Val))
+	def("ownerElement", js.wrapNode(owner))
+	def("localName", vm.ToValue(localName))
+	if prefix == "" {
+		def("prefix", goja.Null())
+	} else {
+		def("prefix", vm.ToValue(prefix))
+	}
+	if attr.Namespace != "" {
+		def("namespaceURI", vm.ToValue(attr.Namespace))
+	} else {
+		def("namespaceURI", goja.Null())
+	}
+	def("specified", vm.ToValue(true))
 	obj.Set("__node", js.wrapNode(owner))
 	obj.Set("__isAttr", true)
 	obj.Set("__attrKey", attr.Key)

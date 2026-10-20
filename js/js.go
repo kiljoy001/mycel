@@ -66,6 +66,15 @@ type JS struct {
 	initialNodes              map[*nodes.Node]bool
 	shadowRoots               []*nodes.Node
 	linkEventState            map[*nodes.Node]string
+	nonceValues               map[*nodes.Node]string
+	collectionCache           map[string]goja.Value
+	ariaSingle                map[*nodes.Node]map[string]*nodes.Node
+	ariaLists                 map[*nodes.Node]map[string][]*nodes.Node
+	ariaListCache             map[*nodes.Node]map[string]goja.Value
+	cookieValue               string
+	loadTime                  time.Time
+	lastModifiedValue         string
+	scriptStack               []*nodes.Node
 
 	// Tracks nullable IDL attributes that have been explicitly set to null
 	// Key: *nodes.Node pointer cast to uintptr, Value: map[attrName]isNull
@@ -193,6 +202,11 @@ func Start(f mycel.Fetcher, nt *nodes.Node, scripts ...string) (js *JS, resHtm s
 			doc.Listener = js
 		} else if nt.Type() == 9 { // html.DocumentNode = 9
 			nt.Listener = js
+		}
+		srs := js.applyDeclarativeShadowRoots(js.Root)
+		js.applyPartialUpdates(js.Root)
+		for _, sr := range srs {
+			js.applyPartialUpdates(sr)
 		}
 		js.refreshDocumentStyles()
 	}
@@ -464,6 +478,10 @@ func (js *JS) OnMutation(parent, child *nodes.Node, offset int, removal bool) {
 			}
 		}
 	}
+
+	// Element-reference getters cache their FrozenArray result; any tree
+	// mutation can change the visible (in-scope) members.
+	js.ariaListCache = nil
 
 	if !removal {
 		js.maybeExecuteInsertedNode(child)

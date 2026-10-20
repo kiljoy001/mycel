@@ -39,13 +39,13 @@ type Node struct {
 	style.Map
 	Hovered bool
 	Rectangular
-	PublicID    string
-	SystemID    string
-	Children    []*Node
-	parent      *Node            `json:"-"`
-	Owner       *Node            `json:"-"`
-	Listener    MutationListener `json:"-"`
-	IsSecondary bool
+	PublicID      string
+	SystemID      string
+	Children      []*Node
+	parent        *Node            `json:"-"`
+	Owner         *Node            `json:"-"`
+	Listener      MutationListener `json:"-"`
+	IsSecondary   bool
 	IsXMLDocument bool
 }
 
@@ -332,7 +332,7 @@ func (n *Node) FindAll(tag string) (cs []*Node) {
 
 func (n *Node) Attr(k string) string {
 	for _, a := range n.DomSubtree.Attr {
-		if a.Key == k {
+		if a.Namespace == "" && a.Key == k {
 			return a.Val
 		}
 	}
@@ -403,7 +403,7 @@ func (n *Node) SetAttribute(k, v string) {
 
 func (n *Node) RemoveAttribute(k string) {
 	for i, a := range n.DomSubtree.Attr {
-		if a.Key == k {
+		if a.Namespace == "" && a.Key == k {
 			n.DomSubtree.Attr = append(n.DomSubtree.Attr[:i], n.DomSubtree.Attr[i+1:]...)
 			return
 		}
@@ -412,7 +412,7 @@ func (n *Node) RemoveAttribute(k string) {
 
 func (n *Node) HasAttr(k string) bool {
 	for _, a := range n.DomSubtree.Attr {
-		if a.Key == k {
+		if a.Namespace == "" && a.Key == k {
 			return true
 		}
 	}
@@ -641,7 +641,7 @@ func (n *Node) InnerHTML() (string, error) {
 			return "", err
 		}
 	}
-	return b.String(), nil
+	return normalizeVoidElements(b.String()), nil
 }
 
 func (n *Node) SetText(t string) {
@@ -733,7 +733,17 @@ func (n *Node) OuterHTML() (string, error) {
 	if err := html.Render(&buf, n.DomSubtree); err != nil {
 		return "", err
 	}
-	return buf.String(), nil
+	return normalizeVoidElements(buf.String()), nil
+}
+
+// normalizeVoidElements serializes HTML void elements without the XHTML-style
+// trailing slash used by x/net/html, matching the HTML fragment serialization
+// algorithm.
+func normalizeVoidElements(s string) string {
+	for _, tag := range []string{"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr"} {
+		s = strings.ReplaceAll(s, "<"+tag+"/>", "<"+tag+">")
+	}
+	return s
 }
 
 func (n *Node) SetInnerHTML(h string) error {

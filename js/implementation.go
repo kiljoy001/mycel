@@ -71,6 +71,7 @@ func (js *JS) initDOMImplementationPrototype(createProto func(string, *goja.Obje
 
 		doc := js.wrapNode(docNode).ToObject(vm)
 		doc.Set("__isSecondaryDocument", true)
+		doc.Set("__contentType", "application/xml")
 		docNode.IsSecondary = true
 		return doc
 	})
