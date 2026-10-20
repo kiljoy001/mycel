@@ -709,6 +709,8 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		}
 		t.Fatalf("Start error: %v", err)
 	}
+	s.Width = style.WindowWidth
+	s.Height = style.WindowHeight
 	s.Runtime.RunString(`
 		window.onerror = function(msg, url, line, col, error) {
 			console.log("JS ERROR: " + msg + " at " + url + ":" + line + ":" + col);

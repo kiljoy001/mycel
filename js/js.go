@@ -75,6 +75,9 @@ type JS struct {
 	loadTime                  time.Time
 	lastModifiedValue         string
 	scriptStack               []*nodes.Node
+	animations                []*animation
+	transitions               map[*nodes.Node]map[string]*transition
+	keyframesCache            map[string][]animKeyframe
 
 	// Tracks nullable IDL attributes that have been explicitly set to null
 	// Key: *nodes.Node pointer cast to uintptr, Value: map[attrName]isNull

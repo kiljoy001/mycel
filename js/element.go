@@ -685,6 +685,26 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		return shadowObj
 	})
 
+	js.initAnimationSupport(elementProto)
+	elementProto.Set("computedStyleMap", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		obj := js.Runtime.NewObject()
+		obj.Set("get", func(call goja.FunctionCall) goja.Value {
+			prop := strings.ToLower(strings.TrimSpace(call.Argument(0).String()))
+			if n == nil {
+				return goja.Undefined()
+			}
+			val := n.Css(prop)
+			if av, ok := js.animatedValue(n, prop, val); ok {
+				val = av
+			}
+			if style.IsColorProperty(prop) || prop == "box-shadow" || prop == "text-shadow" {
+				val = style.ResolveSystemColorsInValue(val, effectiveDarkScheme(n))
+			}
+			return js.Runtime.ToValue(val)
+		})
+		return obj
+	})
 	js.addParentNodeMethods(elementProto)
 
 	elementProto.Set("click", func(call goja.FunctionCall) goja.Value {

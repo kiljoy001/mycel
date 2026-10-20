@@ -568,6 +568,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		}
 	}
 
+	oldVal := animationStyleValue(n, prop)
 	styleAttr := n.Attr("style")
 	decls := parseInlineStyle(styleAttr)
 
@@ -600,6 +601,13 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		}
 	} else {
 		n.SetAttr("style", s)
+	}
+	if val != "" {
+		js.recordTransition(n, prop, oldVal, val)
+	} else if strings.Contains(strings.ToLower(animationStyleValue(n, "transition-behavior")), "allow-discrete") {
+		js.refreshDocumentStyles()
+		js.recordTransition(n, prop, oldVal, n.Css(prop))
+		return
 	}
 	js.refreshDocumentStyles()
 }

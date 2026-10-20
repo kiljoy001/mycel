@@ -2890,6 +2890,17 @@ func (cs Map) RawCss(propName string) string {
 
 func (cs Map) Css(propName string) string {
 	val := cs.RawCss(propName)
+	if val == "" && strings.HasPrefix(propName, "border-") && strings.HasSuffix(propName, "-color") {
+		val = cs.BorderColor()
+	}
+
+	if propName == "position" {
+		switch strings.ToLower(strings.TrimSpace(val)) {
+		case "", "static", "relative", "absolute", "fixed", "sticky", "-webkit-sticky", "inherit", "initial", "unset", "revert", "revert-layer":
+		default:
+			val = "static"
+		}
+	}
 
 	if strings.Contains(val, "var(") {
 		val = cs.ResolveVars(val)

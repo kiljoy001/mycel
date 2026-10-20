@@ -112,6 +112,9 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 			if cssProp == "display" && n.HasAttr("hidden") {
 				val = "none"
 			}
+			if av, ok := js.animatedValue(n, cssProp, val); ok {
+				val = av
+			}
 			if cssmodel.IsColorProperty(cssProp) || cssProp == "box-shadow" || cssProp == "text-shadow" {
 				val = cssmodel.ResolveSystemColorsInValue(val, effectiveDarkScheme(n))
 			}
@@ -1028,7 +1031,11 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 				}
 				return vm.ToValue("")
 			}
-			return vm.ToValue(n.Css(prop))
+			val := n.Css(prop)
+			if av, ok := js.animatedValue(n, prop, val); ok {
+				val = av
+			}
+			return vm.ToValue(val)
 		}
 		if dm := js.styleDeclMap(call.This); dm != nil {
 			return vm.ToValue(dm[prop])
@@ -1045,6 +1052,9 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 				return goja.Undefined()
 			}
 			val := n.Css(prop)
+			if av, ok := js.animatedValue(n, prop, val); ok {
+				val = av
+			}
 			if cssmodel.IsColorProperty(prop) || prop == "box-shadow" || prop == "text-shadow" {
 				val = cssmodel.ResolveSystemColorsInValue(val, effectiveDarkScheme(n))
 			}

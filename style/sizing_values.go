@@ -20,6 +20,12 @@ func CanonicalAspectRatio(value string) (string, bool) {
 		auto = true
 		parts = parts[:len(parts)-1]
 	}
+	if len(parts) == 0 {
+		if auto {
+			return "auto", true
+		}
+		return "", false
+	}
 	num := func(s string) (float64, bool) {
 		f, err := strconv.ParseFloat(s, 64)
 		return f, err == nil && f >= 0
@@ -116,7 +122,7 @@ func CanonicalSizing(prop, value string) (string, bool) {
 		return v, !maxProp
 	case "none":
 		return v, maxProp
-	case "min-content", "max-content":
+	case "min-content", "max-content", "fit-content", "stretch":
 		return v, true
 	case "inherit", "initial", "unset", "revert":
 		return v, true
