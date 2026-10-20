@@ -193,6 +193,111 @@ func (n *Node) ParentNode() *Node {
 	return n.parent
 }
 
+func (n *Node) shadowRootOf() *Node {
+	for p := n.ParentNode(); p != nil; p = p.ParentNode() {
+		if p.IsShadowRoot() {
+			return p
+		}
+	}
+	return nil
+}
+
+// AssignedNodes returns the nodes assigned to a slot. It is used by the
+// rendering tree; the JS-facing API adds option handling on top of this.
+func (n *Node) AssignedNodes(flatten bool) []*Node {
+	if n == nil || n.Type() != html.ElementNode || !strings.EqualFold(n.Data(), "slot") {
+		return nil
+	}
+	return n.assignedNodesDepth(flatten, 0)
+}
+
+func (n *Node) assignedNodesDepth(flatten bool, depth int) []*Node {
+	if depth > 64 {
+		return nil
+	}
+	root := n.shadowRootOf()
+	if root == nil || root.ShadowHost == nil {
+		return nil
+	}
+	name := n.Attr("name")
+	var out []*Node
+	for _, c := range root.ShadowHost.Children {
+		if c.Attr("slot") != name {
+			continue
+		}
+		out = append(out, c)
+	}
+	if len(out) == 0 {
+		if !flatten {
+			return nil
+		}
+		var walk func(*Node)
+		walk = func(parent *Node) {
+			for _, c := range parent.Children {
+				if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "slot") {
+					sub := c.assignedNodesDepth(true, depth+1)
+					if len(sub) > 0 {
+						out = append(out, sub...)
+					} else {
+						walk(c)
+					}
+					continue
+				}
+				out = append(out, c)
+			}
+		}
+		if n.ParentNode() != nil {
+			walk(n)
+		}
+		return out
+	}
+	if !flatten {
+		return out
+	}
+	var flat []*Node
+	for _, c := range out {
+		if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "slot") && c.shadowRootOf() != nil {
+			flat = append(flat, c.assignedNodesDepth(true, depth+1)...)
+		} else {
+			flat = append(flat, c)
+		}
+	}
+	return flat
+}
+
+// RenderedChildren returns the flattened tree children used for layout and
+// painting. A host with a shadow root renders its shadow tree instead of its
+// light children; slots are replaced by their assigned nodes or fallback.
+func (n *Node) RenderedChildren() []*Node {
+	if n == nil {
+		return nil
+	}
+	if n.ShadowRootNode != nil {
+		return renderedChildren(n.ShadowRootNode, 0)
+	}
+	return renderedChildren(n, 0)
+}
+
+func renderedChildren(parent *Node, depth int) []*Node {
+	if parent == nil || depth > 64 {
+		return nil
+	}
+	var out []*Node
+	for _, c := range parent.Children {
+		if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "slot") && c.shadowRootOf() != nil {
+			assigned := c.assignedNodesDepth(true, depth+1)
+			if len(assigned) > 0 {
+				out = append(out, assigned...)
+			} else {
+				out = append(out, renderedChildren(c, depth+1)...)
+			}
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
 func (n *Node) Contains(other *Node) bool {
 	if other == nil {
 		return false

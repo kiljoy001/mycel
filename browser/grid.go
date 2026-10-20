@@ -44,14 +44,14 @@ type GridLayout struct {
 
 // GridItemLayout holds computed position for a grid item
 type GridItemLayout struct {
-	Item      *GridItem
-	X, Y      float64 // Position
-	Width     float64
-	Height    float64
-	ColStart  int
-	ColEnd    int
-	RowStart  int
-	RowEnd    int
+	Item     *GridItem
+	X, Y     float64 // Position
+	Width    float64
+	Height   float64
+	ColStart int
+	ColEnd   int
+	RowStart int
+	RowEnd   int
 }
 
 // parseGridLine parses a single grid line value
@@ -103,7 +103,7 @@ func parseGridLineShorthand(s string) (start, end int) {
 	// Single value - could be start line OR span
 	// "span N" means auto start, span N
 	if strings.HasPrefix(s, "span ") {
-		start = 0 // auto
+		start = 0              // auto
 		end = parseGridLine(s) // will return negative for span
 		return
 	}
@@ -177,7 +177,7 @@ func Gridify(root *nodes.Node) *GridContainer {
 	container.AlignItems = cs.AlignItems()
 
 	// Collect grid items
-	for _, child := range root.Children {
+	for _, child := range root.RenderedChildren() {
 		if child.IsDisplayNone() {
 			continue
 		}

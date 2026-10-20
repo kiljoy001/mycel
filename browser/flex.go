@@ -178,7 +178,7 @@ func createFlexNode(n *nodes.Node) *flex.Node {
 	// For explicit flex/grid containers or explicit flex-direction, the author
 	// controls the layout — just add children directly without reformatting.
 	if n.IsFlex() || n.Css("flex-direction") != "" {
-		for _, c := range n.Children {
+		for _, c := range n.RenderedChildren() {
 			if c.IsDisplayNone() {
 				continue
 			}
@@ -199,7 +199,7 @@ func createFlexNode(n *nodes.Node) *flex.Node {
 	// as a flex container — respect column (BFC) mode to honour the alignment.
 	if n.Css("align-items") != "" {
 		fn.StyleSetFlexDirection(flex.FlexDirectionColumn)
-		for _, c := range n.Children {
+		for _, c := range n.RenderedChildren() {
 			if c.IsDisplayNone() {
 				continue
 			}
@@ -274,7 +274,7 @@ func createFlexNode(n *nodes.Node) *flex.Node {
 			fn.InsertChild(anon, len(fn.Children))
 			inlineRun = nil
 		}
-		for _, c := range n.Children {
+		for _, c := range n.RenderedChildren() {
 			if c.IsDisplayNone() {
 				continue
 			}
@@ -294,7 +294,7 @@ func createFlexNode(n *nodes.Node) *flex.Node {
 	default: // ctxAllBlock
 		// Pure block formatting context — column, children stack vertically.
 		fn.StyleSetFlexDirection(flex.FlexDirectionColumn)
-		for _, c := range n.Children {
+		for _, c := range n.RenderedChildren() {
 			if c.IsDisplayNone() {
 				continue
 			}
@@ -642,8 +642,8 @@ type childContext int
 
 const (
 	ctxAllBlock  childContext = iota // all children are block-level
-	ctxAllInline                    // all children are inline-level
-	ctxMixed                        // mix of block and inline children
+	ctxAllInline                     // all children are inline-level
+	ctxMixed                         // mix of block and inline children
 )
 
 // isInlineLevel returns true if a node is inline-level per CSS spec.
@@ -680,7 +680,7 @@ func isInlineLevel(n *nodes.Node) bool {
 func classifyChildren(n *nodes.Node) childContext {
 	hasInline := false
 	hasBlock := false
-	for _, c := range n.Children {
+	for _, c := range n.RenderedChildren() {
 		if c.IsDisplayNone() {
 			continue
 		}
@@ -710,7 +710,7 @@ func classifyChildren(n *nodes.Node) childContext {
 // collectInlineChildren returns all visible inline children of n in order.
 func collectInlineChildren(n *nodes.Node) []*nodes.Node {
 	result := make([]*nodes.Node, 0, len(n.Children))
-	for _, c := range n.Children {
+	for _, c := range n.RenderedChildren() {
 		if c.IsDisplayNone() {
 			continue
 		}
@@ -745,4 +745,3 @@ func getMarginEdge(n *nodes.Node, edge flex.Edge) float32 {
 	}
 	return 0
 }
-

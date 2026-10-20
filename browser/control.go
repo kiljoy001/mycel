@@ -326,7 +326,7 @@ func (b *Browser) handleTitle(w http.ResponseWriter, r *http.Request) {
 				title = n.ContentString(false)
 				return
 			}
-			for _, c := range n.Children {
+			for _, c := range n.RenderedChildren() {
 				findTitle(c)
 				if title != "" {
 					return

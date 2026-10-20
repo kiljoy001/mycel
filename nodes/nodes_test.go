@@ -418,3 +418,46 @@ func TestInsertBefore(t *testing.T) {
 	}
 }
 
+func TestRenderedChildrenShadowAndSlots(t *testing.T) {
+	doc, err := html.Parse(strings.NewReader(`<html><body><div id="host"><span id="light">light</span></div></body></html>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
+	var host *Node
+	root.Traverse(func(_ int, n *Node) {
+		if n.Attr("id") == "host" {
+			host = n
+		}
+	})
+	if host == nil {
+		t.Fatal("host not found")
+	}
+	sr := &Node{
+		DomSubtree: &html.Node{Type: html.NodeType(11), Data: "#shadow-root"},
+		ShadowHost: host,
+	}
+	host.ShadowRootNode = sr
+	shadowDiv := &Node{DomSubtree: &html.Node{Type: html.ElementNode, Data: "div"}}
+	slot := &Node{DomSubtree: &html.Node{Type: html.ElementNode, Data: "slot"}}
+	sr.AppendChild(shadowDiv)
+	sr.AppendChild(slot)
+
+	rendered := host.RenderedChildren()
+	if len(rendered) != 2 || rendered[0] != shadowDiv {
+		t.Fatalf("expected shadow div followed by slotted light child, got %d children", len(rendered))
+	}
+	if rendered[1].Attr("id") != "light" {
+		t.Fatalf("expected slotted light child, got %q", rendered[1].Attr("id"))
+	}
+
+	// With no assignment the slot's fallback children are rendered.
+	host.Children = nil
+	fallback := &Node{DomSubtree: &html.Node{Type: html.TextNode, Data: "fallback"}}
+	fallback.Text = "fallback"
+	slot.AppendChild(fallback)
+	rendered = host.RenderedChildren()
+	if len(rendered) != 2 || rendered[1] != fallback {
+		t.Fatalf("expected fallback text node, got %d children", len(rendered))
+	}
+}

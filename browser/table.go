@@ -30,10 +30,10 @@ func NewTable(n *nodes.Node) (t *Table) {
 	sections := []string{"thead", "tbody", "tfoot"}
 	foundSection := false
 	for _, s := range sections {
-		for _, c := range n.Children {
+		for _, c := range n.RenderedChildren() {
 			if c.Data() == s {
 				foundSection = true
-				for _, rowNode := range c.Children {
+				for _, rowNode := range c.RenderedChildren() {
 					if rowNode.Data() == "tr" {
 						t.rows = append(t.rows, NewTableRow(rowNode))
 					}
@@ -43,7 +43,7 @@ func NewTable(n *nodes.Node) (t *Table) {
 	}
 
 	if !foundSection {
-		for _, c := range n.Children {
+		for _, c := range n.RenderedChildren() {
 			if c.Data() == "tr" {
 				t.rows = append(t.rows, NewTableRow(c))
 			}
@@ -163,7 +163,7 @@ func NewTableRow(n *nodes.Node) (tr *TableRow) {
 		return nil
 	}
 
-	for _, c := range n.Children {
+	for _, c := range n.RenderedChildren() {
 		if c.Type() == html.TextNode && strings.TrimSpace(c.Data()) == "" {
 			continue
 		}
