@@ -2059,6 +2059,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					win.Set("parent", global)
 					win.Set("top", global.Get("top"))
 					win.Set("document", vm.Get("document"))
+					if gcs := global.Get("getComputedStyle"); gcs != nil && !goja.IsUndefined(gcs) {
+						win.Set("getComputedStyle", gcs)
+					}
 					for _, name := range []string{
 						"Object", "Array", "Promise", "Symbol", "Proxy", "Reflect",
 						"Error", "TypeError", "RangeError", "Number", "String", "Boolean", "BigInt",
