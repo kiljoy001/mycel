@@ -42,7 +42,7 @@ func CanonicalDisplay(value string) (string, bool) {
 			if !setOutside(t) {
 				return "", false
 			}
-		case "flow", "flow-root", "table", "flex", "grid", "ruby":
+		case "flow", "flow-root", "table", "flex", "grid", "ruby", "math":
 			if !setInside(t) {
 				return "", false
 			}
@@ -129,6 +129,14 @@ func CanonicalDisplay(value string) (string, bool) {
 			return "inline-grid", true
 		}
 		return "run-in grid", true
+	case "math":
+		if outside == "block" {
+			return "block math", true
+		}
+		if outside == "run-in" {
+			return "run-in math", true
+		}
+		return "inline math", true
 	case "ruby":
 		if outside == "block" {
 			return "block ruby", true

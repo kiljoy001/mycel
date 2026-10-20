@@ -39,6 +39,9 @@ func ValidColor(v string) bool {
 	}
 	i := strings.IndexByte(s, '(')
 	if i < 0 {
+		if IsSystemColor(s) {
+			return true
+		}
 		_, ok := colornames.Map[asciiLower(s)]
 		return ok
 	}

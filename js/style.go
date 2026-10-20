@@ -89,11 +89,47 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 		}
 		var val string
 		if computed {
-			val = n.Css(cssProp)
+			if cssmodel.IsInsetProperty(cssProp) || cssmodel.IsSizingProperty(cssProp) {
+				raw := n.Map.RawCss(cssProp)
+				if strings.HasPrefix(raw, "fit-content(") && !strings.Contains(raw, "%") {
+					inner := strings.TrimSuffix(strings.TrimPrefix(raw, "fit-content("), ")")
+					if f, _, err := cssmodel.ParseLength(&n.Map, inner); err == nil {
+						val = fmt.Sprintf("fit-content(%gpx)", f)
+					} else {
+						val = raw
+					}
+				} else if strings.Contains(raw, "%") || strings.Contains(raw, "fit-content(") {
+					val = raw
+				} else {
+					val = n.Css(cssProp)
+					if f, err := strconv.ParseFloat(strings.TrimSuffix(val, "px"), 64); err == nil && f < 0 {
+						val = "0px"
+					}
+				}
+			} else {
+				val = n.Css(cssProp)
+			}
 			if cssProp == "display" && n.HasAttr("hidden") {
 				val = "none"
 			}
+			if cssmodel.IsColorProperty(cssProp) || cssProp == "box-shadow" || cssProp == "text-shadow" {
+				val = cssmodel.ResolveSystemColorsInValue(val, effectiveDarkScheme(n))
+			}
 			if cssProp == "display" {
+				ns := ""
+				if n.DomSubtree != nil {
+					ns = n.DomSubtree.Namespace
+				}
+				if ns != "http://www.w3.org/1998/Math/MathML" {
+					d := strings.ToLower(strings.TrimSpace(val))
+					if d == "math" || strings.Contains(d, "math") {
+						if strings.Contains(d, "block") {
+							val = "block"
+						} else {
+							val = "inline"
+						}
+					}
+				}
 				pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
 				fl := strings.ToLower(strings.TrimSpace(n.Css("float")))
 				if pos == "absolute" || pos == "fixed" || fl == "left" || fl == "right" {
@@ -1000,6 +1036,23 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 		return vm.ToValue("")
 	})
 
+	cssStyleDeclProto.Set("computedStyleMap", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		obj := vm.NewObject()
+		obj.Set("get", func(call goja.FunctionCall) goja.Value {
+			prop := strings.ToLower(strings.TrimSpace(call.Argument(0).String()))
+			if n == nil {
+				return goja.Undefined()
+			}
+			val := n.Css(prop)
+			if cssmodel.IsColorProperty(prop) || prop == "box-shadow" || prop == "text-shadow" {
+				val = cssmodel.ResolveSystemColorsInValue(val, effectiveDarkScheme(n))
+			}
+			return vm.ToValue(val)
+		})
+		return obj
+	})
+
 	cssStyleDeclProto.Set("setProperty", func(call goja.FunctionCall) goja.Value {
 		prop := strings.ToLower(strings.TrimSpace(call.Argument(0).String()))
 		val := call.Argument(1).String()
@@ -1208,6 +1261,25 @@ func isRTLRune(r rune) bool {
 		return true
 	case r >= 0xFE70 && r <= 0xFEFF: // Arabic presentation B
 		return true
+	}
+	return false
+}
+
+func effectiveDarkScheme(n *nodes.Node) bool {
+	for cur := n; cur != nil; cur = cur.ParentNode() {
+		if v := strings.ToLower(strings.TrimSpace(cur.Css("color-scheme"))); v != "" {
+			return strings.Contains(v, "dark") && !strings.Contains(v, "light")
+		}
+		if m := cssmodel.NewMap(cur.DomSubtree); m.Declarations != nil {
+			if d, ok := m.Declarations["color-scheme"]; ok {
+				v := strings.ToLower(strings.TrimSpace(d.Val))
+				return strings.Contains(v, "dark") && !strings.Contains(v, "light")
+			}
+		}
+		if d, ok := cur.Map.Declarations["color-scheme"]; ok {
+			v := strings.ToLower(strings.TrimSpace(d.Val))
+			return strings.Contains(v, "dark") && !strings.Contains(v, "light")
+		}
 	}
 	return false
 }

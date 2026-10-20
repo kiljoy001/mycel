@@ -1,6 +1,7 @@
 package js
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -492,6 +493,79 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	}
 	if val != "" && prop == "opacity" && !style.ValidOpacity(val) {
 		return
+	}
+	if val != "" && style.IsInsetProperty(prop) {
+		canon, ok := style.CanonicalInset(val, style.IsInsetShorthand(prop))
+		if !ok {
+			return
+		}
+		val = canon
+	}
+	if val != "" && prop == "box-sizing" {
+		switch strings.ToLower(val) {
+		case "content-box", "border-box", "inherit", "initial", "unset", "revert":
+		default:
+			return
+		}
+	}
+	if val != "" && style.IsSizingProperty(prop) {
+		canon, ok := style.CanonicalSizing(prop, val)
+		if !ok {
+			return
+		}
+		val = canon
+	}
+	if val != "" && style.IsAspectRatioProperty(prop) {
+		canon, ok := style.CanonicalAspectRatio(val)
+		if !ok {
+			return
+		}
+		val = canon
+	}
+	if val != "" && style.IsContainIntrinsicSizeProperty(prop) {
+		canon, ok := style.CanonicalContainIntrinsicSize(val)
+		if !ok {
+			return
+		}
+		val = canon
+	}
+	if val != "" && prop == "position" {
+		switch strings.ToLower(val) {
+		case "static", "relative", "absolute", "fixed", "sticky", "-webkit-sticky":
+		default:
+			return
+		}
+	}
+	if val != "" && prop == "z-index" {
+		lv := strings.ToLower(val)
+		ok := lv == "auto" || lv == "inherit" || lv == "initial" || lv == "unset" || lv == "revert"
+		if !ok {
+			if i, err := strconv.Atoi(lv); err == nil {
+				_ = i
+				ok = true
+			}
+		}
+		if !ok {
+			return
+		}
+	}
+	if val != "" && prop == "reading-flow" {
+		switch strings.ToLower(val) {
+		case "normal", "flex-visual", "flex-flow", "grid-rows", "grid-columns", "grid-order", "source-order":
+		default:
+			return
+		}
+	}
+	if val != "" && prop == "reading-order" {
+		ok := false
+		if strings.HasPrefix(strings.ToLower(val), "calc(") && strings.HasSuffix(val, ")") {
+			ok = true
+		} else if _, err := strconv.Atoi(val); err == nil {
+			ok = true
+		}
+		if !ok {
+			return
+		}
 	}
 
 	styleAttr := n.Attr("style")
