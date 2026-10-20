@@ -148,21 +148,23 @@ func (js *JS) applyDeclarativeShadowRoots(root *nodes.Node) []*nodes.Node {
 					parent := c.ParentNode()
 					if parent != nil {
 						sr := &nodes.Node{
-							DomSubtree: &html.Node{Type: html.NodeType(11), Data: "#shadow-root"},
-							Wrappable:  true,
-							Owner:      parent.OwnerDocument(),
-							Map:        style.Map{Declarations: make(map[string]style.Declaration)},
+							DomSubtree:     &html.Node{Type: html.NodeType(11), Data: "#shadow-root"},
+							Wrappable:      true,
+							Owner:          parent.OwnerDocument(),
+							Map:            style.Map{Declarations: make(map[string]style.Declaration)},
+							ShadowHost:     parent,
+							ShadowRootMode: mode,
 						}
 						sr.Map.DomTree = sr
+						if parent.ShadowRootNode == nil {
+							parent.ShadowRootNode = sr
+						}
 						for _, tc := range c.Children {
 							sr.AppendChild(tc)
 						}
 						c.RemoveAttribute("contentmethod")
 						parent.RemoveChild(c)
 						js.registerShadowRoot(sr)
-						if mode == "open" {
-							js.wrapNode(parent).ToObject(js.Runtime).Set("shadowRoot", js.wrapNode(sr))
-						}
 						roots = append(roots, sr)
 						walk(sr)
 						continue

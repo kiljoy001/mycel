@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"image"
-	"os"
 	"strings"
 
 	log "github.com/psilva261/mycel/logger"
@@ -47,6 +46,30 @@ type Node struct {
 	Listener      MutationListener `json:"-"`
 	IsSecondary   bool
 	IsXMLDocument bool
+
+	// Shadow DOM links. ShadowHost is set on a shadow root and points at its
+	// host element; ShadowRootNode is set on the host and points at the root.
+	ShadowHost           *Node  `json:"-"`
+	ShadowRootNode       *Node  `json:"-"`
+	ShadowRootMode       string `json:"-"`
+	ShadowDelegatesFocus bool   `json:"-"`
+	ShadowSlotAssignment string `json:"-"`
+}
+
+func (n *Node) IsShadowRoot() bool {
+	return n != nil && n.ShadowHost != nil
+}
+
+// ComposedParent returns the parent in the flattened tree. For a shadow root
+// this is the host element; otherwise it is the ordinary parent.
+func (n *Node) ComposedParent() *Node {
+	if n == nil {
+		return nil
+	}
+	if n.ShadowHost != nil {
+		return n.ShadowHost
+	}
+	return n.parent
 }
 
 func (n *Node) SetParent(p *Node) {
@@ -701,7 +724,6 @@ func (n *Node) AppendChild(c *Node) {
 	if doc := n.OwnerDocument(); doc != nil && doc.Listener != nil {
 		doc.Listener.OnMutation(n, c, len(n.Children)-1, false)
 	}
-	fmt.Fprintf(os.Stderr, "AppendChild: parent=%p(%s) child=%p(%s) count=%d\n", n, n.Data(), c, c.Data(), len(n.Children))
 }
 
 func (n *Node) RemoveChild(c *Node) {
@@ -845,7 +867,6 @@ func (n *Node) InsertBefore(new, ref *Node) {
 	if doc := n.OwnerDocument(); doc != nil && doc.Listener != nil {
 		doc.Listener.OnMutation(n, new, idx, false)
 	}
-	fmt.Fprintf(os.Stderr, "InsertBefore: parent=%p(%s) new=%p(%s) ref=%p(%s) count=%d\n", n, n.Data(), new, new.Data(), ref, ref.Data(), len(n.Children))
 }
 
 func (n *Node) Clone(deep bool) *Node {
@@ -1014,6 +1035,9 @@ func FromHTML(h *html.Node) *Node {
 func cleanParseContext(context *html.Node) *html.Node {
 	if context == nil {
 		return nil
+	}
+	if context.Type != html.ElementNode {
+		return &html.Node{Type: html.ElementNode, Data: "div", DataAtom: atom.Div}
 	}
 	ns := context.Namespace
 	tag := strings.ToLower(context.Data)

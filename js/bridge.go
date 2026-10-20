@@ -340,7 +340,7 @@ func (js *JS) setupBridge() {
 		"Attr", "DocumentType", "EventTarget", "Node", "Element", "Document",
 		"Text", "Comment", "CharacterData", "NodeList", "HTMLCollection",
 		"XPathResult", "DOMParser", "XMLSerializer", "HTMLDocument", "XMLDocument",
-		"DocumentFragment", "Range", "Headers", "Request", "Response", "HTMLElement", "XMLHttpRequest", "XMLHttpRequestUpload",
+		"DocumentFragment", "ShadowRoot", "Range", "Headers", "Request", "Response", "HTMLElement", "XMLHttpRequest", "XMLHttpRequestUpload",
 		"Blob", "File",
 		"CSSStyleSheet", "CSSRule", "CSSStyleRule", "CSSMediaRule", "CSSGroupingRule", "CSSConditionRule", "CSSRuleList", "StyleSheetList",
 	} {

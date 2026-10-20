@@ -1931,6 +1931,67 @@ func (js *JS) initDocumentFragmentPrototype(createProto func(string, *goja.Objec
 	js.addChildNodeMethods(fragProto)
 }
 
+func (js *JS) initShadowRootPrototype(createProto func(string, *goja.Object) *goja.Object) {
+	vm := js.Runtime
+	proto := createProto("ShadowRoot", js.protos["DocumentFragment"])
+	proto.DefineAccessorProperty("host",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil || n.ShadowHost == nil {
+				return goja.Null()
+			}
+			return js.wrapNode(n.ShadowHost)
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	proto.DefineAccessorProperty("mode",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil || n.ShadowRootMode == "" {
+				return vm.ToValue("open")
+			}
+			return vm.ToValue(n.ShadowRootMode)
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	proto.DefineAccessorProperty("delegatesFocus",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			return vm.ToValue(n != nil && n.ShadowDelegatesFocus)
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	proto.DefineAccessorProperty("slotAssignment",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil || n.ShadowSlotAssignment == "" {
+				return vm.ToValue("named")
+			}
+			return vm.ToValue(n.ShadowSlotAssignment)
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	proto.DefineAccessorProperty("innerHTML",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return vm.ToValue("")
+			}
+			var b strings.Builder
+			for _, c := range n.Children {
+				h, _ := c.OuterHTML()
+				b.WriteString(h)
+			}
+			return vm.ToValue(b.String())
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return goja.Undefined()
+			}
+			val := call.Argument(0).String()
+			js.withScriptExecutionSuppressed(func() {
+				_ = n.SetInnerHTML(val)
+				js.refreshDocumentStyles()
+			})
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	proto.DefineAccessorProperty("activeElement",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value { return goja.Null() }), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+}
+
 func (js *JS) initProcessingInstructionPrototype(createProto func(string, *goja.Object) *goja.Object) {
 	vm := js.Runtime
 	proto := createProto("ProcessingInstruction", js.protos["CharacterData"])

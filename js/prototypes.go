@@ -78,6 +78,7 @@ func (js *JS) initPrototypes() {
 	js.initBlockingAttributes()
 	js.initDocumentPrototype(createProto)
 	js.initDocumentFragmentPrototype(createProto)
+	js.initShadowRootPrototype(createProto)
 	js.initCharacterDataPrototype(createProto)
 	js.initDocumentTypePrototype(createProto)
 	js.initProcessingInstructionPrototype(createProto)

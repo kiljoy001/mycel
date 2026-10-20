@@ -7,6 +7,8 @@ import (
 
 	"github.com/dop251/goja"
 	log "github.com/psilva261/mycel/logger"
+	"github.com/psilva261/mycel/nodes"
+	"golang.org/x/net/html"
 )
 
 type EventListener struct {
@@ -179,15 +181,155 @@ func (js *JS) dispatchEventJS(call goja.FunctionCall) goja.Value {
 	event.Set("__propagationStopped", false)
 	event.Set("__immediatePropagationStopped", false)
 
-	// Build propagation path from target to root.
+	// Build propagation path from target to root, crossing shadow boundaries
+	// only for composed events.
+	composed := false
+	if v := event.Get("composed"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+		composed = v.ToBoolean()
+	}
+	if v := event.Get("_composed"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+		composed = composed || v.ToBoolean()
+	}
 	path := []*goja.Object{this}
 	n := js.unwrapNode(call.This)
+	pathNodes := []*nodes.Node{n}
+	assignedSlotFor := func(host, child *nodes.Node) *nodes.Node {
+		if host == nil || host.ShadowRootNode == nil {
+			return nil
+		}
+		name := child.Attr("slot")
+		var find func(*nodes.Node) *nodes.Node
+		find = func(parent *nodes.Node) *nodes.Node {
+			for _, c := range parent.Children {
+				if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "slot") && c.Attr("name") == name {
+					return c
+				}
+				if found := find(c); found != nil {
+					return found
+				}
+			}
+			return nil
+		}
+		return find(host.ShadowRootNode)
+	}
 	if n != nil {
-		for p := n.ParentNode(); p != nil; p = p.ParentNode() {
-			path = append(path, js.wrapNode(p).ToObject(vm))
+		cur := n
+		for {
+			if cur.IsShadowRoot() {
+				if !composed || cur.ShadowHost == nil {
+					break
+				}
+				cur = cur.ShadowHost
+				path = append(path, js.wrapNode(cur).ToObject(vm))
+				pathNodes = append(pathNodes, cur)
+				continue
+			}
+			parent := cur.ParentNode()
+			if parent == nil {
+				break
+			}
+			if parent.ShadowRootNode != nil {
+				if slot := assignedSlotFor(parent, cur); slot != nil {
+					path = append(path, js.wrapNode(slot).ToObject(vm))
+					pathNodes = append(pathNodes, slot)
+					cur = slot
+					continue
+				}
+			}
+			path = append(path, js.wrapNode(parent).ToObject(vm))
+			pathNodes = append(pathNodes, parent)
+			cur = parent
 		}
 	}
 	event.Set("_path", vm.ToValue(path))
+
+	inside := func(a, root *nodes.Node) bool {
+		for p := a; p != nil; p = p.ComposedParent() {
+			if p == root {
+				return true
+			}
+		}
+		return false
+	}
+	shadowAncestor := func(x *nodes.Node) *nodes.Node {
+		if x == nil {
+			return nil
+		}
+		for p := x.ParentNode(); p != nil; p = p.ParentNode() {
+			if p.IsShadowRoot() {
+				return p
+			}
+		}
+		return nil
+	}
+	// Retarget the event target for a listener, walking out through each
+	// enclosing shadow tree until the listener shares the same tree.
+	retarget := func(target *goja.Object) {
+		a := js.unwrapNode(target)
+		if n == nil || a == nil {
+			return
+		}
+		candidate := n
+		for {
+			root := shadowAncestor(candidate)
+			if root == nil || root.ShadowHost == nil {
+				break
+			}
+			if inside(a, root) {
+				break
+			}
+			candidate = root.ShadowHost
+		}
+		if candidate != n {
+			event.Set("_target", js.wrapNode(candidate))
+		} else {
+			event.Set("_target", this)
+		}
+	}
+	// A composed path seen from outside a closed shadow tree starts at the
+	// closed root's host.
+	composedPathFor := func(target *goja.Object) goja.Value {
+		a := js.unwrapNode(target)
+		if a == nil {
+			return vm.ToValue(path)
+		}
+		var hidden []*nodes.Node
+		for _, pn := range pathNodes {
+			if pn != nil && pn.IsShadowRoot() && pn.ShadowRootMode == "closed" && !inside(a, pn) {
+				hidden = append(hidden, pn)
+			}
+		}
+		if len(hidden) == 0 {
+			return vm.ToValue(path)
+		}
+		keepOriginal := n != nil
+		for _, root := range hidden {
+			if inside(n, root) {
+				keepOriginal = false
+				break
+			}
+		}
+		var out []goja.Value
+		for i, pn := range pathNodes {
+			drop := false
+			for _, root := range hidden {
+				if pn != nil && (pn == root || inside(pn, root)) {
+					drop = true
+					break
+				}
+			}
+			if drop && !(pn == n && keepOriginal) {
+				continue
+			}
+			out = append(out, path[i])
+		}
+		return vm.ToValue(out)
+	}
+
+	initialRoot := shadowAncestor(n)
+	relVal := event.Get("relatedTarget")
+	relNode := js.unwrapNode(relVal)
+	relRoot := shadowAncestor(relNode)
 
 	isPropagationStopped := func() bool {
 		propStopped := event.Get("__propagationStopped")
@@ -204,6 +346,10 @@ func (js *JS) dispatchEventJS(call goja.FunctionCall) goja.Value {
 			return
 		}
 
+		retarget(target)
+		oldPath := event.Get("_path")
+		event.Set("_path", composedPathFor(target))
+		defer event.Set("_path", oldPath)
 		event.Set("_currentTarget", target)
 		listeners := js.ensureListeners(target)
 		list := listeners[eventType]
@@ -313,6 +459,54 @@ func (js *JS) dispatchEventJS(call goja.FunctionCall) goja.Value {
 	}
 
 	event.Set("_isDispatching", false)
+	var finalTarget goja.Value = this
+	if n != nil && initialRoot != nil {
+		if composed {
+			candidate := n
+			for {
+				r := shadowAncestor(candidate)
+				if r == nil || r.ShadowHost == nil {
+					break
+				}
+				candidate = r.ShadowHost
+			}
+			finalTarget = js.wrapNode(candidate)
+		} else {
+			finalTarget = goja.Null()
+		}
+	}
+	if relNode != nil && initialRoot != nil && relRoot == initialRoot {
+		finalTarget = goja.Null()
+	}
+	event.Set("_target", finalTarget)
+	event.Set("_currentTarget", goja.Null())
+	if relNode != nil {
+		if initialRoot != nil {
+			if !composed || relRoot == initialRoot {
+				event.Set("relatedTarget", goja.Null())
+			} else if relRoot != nil {
+				candidate := relNode
+				for {
+					r := shadowAncestor(candidate)
+					if r == nil || r.ShadowHost == nil {
+						break
+					}
+					candidate = r.ShadowHost
+				}
+				event.Set("relatedTarget", js.wrapNode(candidate))
+			}
+		} else if relRoot != nil {
+			candidate := relNode
+			for {
+				r := shadowAncestor(candidate)
+				if r == nil || r.ShadowHost == nil {
+					break
+				}
+				candidate = r.ShadowHost
+			}
+			event.Set("relatedTarget", js.wrapNode(candidate))
+		}
+	}
 	event.Set("_path", vm.ToValue([]goja.Value{}))
 	event.Set("_eventPhase", 0) // NONE
 
@@ -340,6 +534,7 @@ func (js *JS) eventConstructor(name string, proto *goja.Object) func(goja.Constr
 		obj.Set("_eventPhase", 0) // NONE
 		obj.Set("_target", goja.Null())
 		obj.Set("_currentTarget", goja.Null())
+		obj.Set("relatedTarget", goja.Null())
 		obj.Set("_isDispatching", false)
 		ns := time.Now().UnixNano()
 		coarseNs := (ns / 5000) * 5000
@@ -467,6 +662,9 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 
 	eventProto.Set("composedPath", func(call goja.FunctionCall) goja.Value {
 		this := call.This.ToObject(vm)
+		if d := this.Get("_isDispatching"); d == nil || goja.IsUndefined(d) || !d.ToBoolean() {
+			return vm.ToValue([]goja.Value{})
+		}
 		path := this.Get("_path")
 		if path == nil || goja.IsUndefined(path) {
 			return vm.ToValue([]goja.Value{})

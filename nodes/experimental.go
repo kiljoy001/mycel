@@ -2,6 +2,7 @@ package nodes
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/andybalholm/cascadia"
 	"github.com/psilva261/mycel"
@@ -62,6 +63,18 @@ func (n *Node) Query(s string) (ns []*Node, err error) {
 		return nil, fmt.Errorf("nil node tree")
 	}
 	for _, el := range cascadia.QueryAll(n.DomSubtree, cs) {
+		// Template contents are not part of the document tree for selector
+		// matching; they are only reachable through template.content.
+		insideTemplate := false
+		for p := el.Parent; p != nil && p != n.DomSubtree; p = p.Parent {
+			if p.Type == html.ElementNode && strings.EqualFold(p.Data, "template") {
+				insideTemplate = true
+				break
+			}
+		}
+		if insideTemplate {
+			continue
+		}
 		if res := m(el, n); res != nil {
 			ns = append(ns, res)
 		}

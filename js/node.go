@@ -281,7 +281,15 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 	switch {
 	case isElementLike:
 		if n.Data() == "#document-fragment" {
-			obj.SetPrototype(js.protos["DocumentFragment"])
+			if n.IsShadowRoot() {
+				if proto := js.protos["ShadowRoot"]; proto != nil {
+					obj.SetPrototype(proto)
+				} else {
+					obj.SetPrototype(js.protos["DocumentFragment"])
+				}
+			} else {
+				obj.SetPrototype(js.protos["DocumentFragment"])
+			}
 			obj.Set("__node", n)
 			return obj
 		}
@@ -354,7 +362,11 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 			goja.FLAG_TRUE, goja.FLAG_TRUE)
 	case n.Type() == html.DocumentNode || n.Type() == html.NodeType(11):
 		if n.Data() == "#document-fragment" || n.Type() == html.NodeType(11) {
-			obj.SetPrototype(js.protos["DocumentFragment"])
+			if n.IsShadowRoot() {
+				obj.SetPrototype(js.protos["ShadowRoot"])
+			} else {
+				obj.SetPrototype(js.protos["DocumentFragment"])
+			}
 		} else {
 			if n.IsXMLDocument {
 				obj.SetPrototype(js.protos["XMLDocument"])
@@ -1247,9 +1259,23 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		if n == nil {
 			return goja.Null()
 		}
+		composed := false
+		if opt := call.Argument(0); opt != nil && !goja.IsUndefined(opt) && !goja.IsNull(opt) {
+			if v := opt.ToObject(vm).Get("composed"); v != nil && !goja.IsUndefined(v) {
+				composed = v.ToBoolean()
+			}
+		}
 		curr := n
 		for curr.ParentNode() != nil {
 			curr = curr.ParentNode()
+		}
+		if composed {
+			for curr.IsShadowRoot() && curr.ShadowHost != nil {
+				curr = curr.ShadowHost
+				for curr.ParentNode() != nil {
+					curr = curr.ParentNode()
+				}
+			}
 		}
 		return js.wrapNode(curr)
 	})

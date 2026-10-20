@@ -666,24 +666,81 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if n == nil {
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
-		if existing := call.This.ToObject(vm).Get("shadowRoot"); existing != nil && !goja.IsUndefined(existing) && !goja.IsNull(existing) {
-			return existing
+		if n.ShadowRootNode != nil {
+			js.throwDOMException("NotSupportedError", "Shadow root cannot be created on a host which already hosts a shadow tree")
 		}
-		// Minimal shadow-root model: keep detached from light DOM queries but track
-		// it for style recalculation and APIs that operate on shadowRoot itself.
+		mode := ""
+		delegatesFocus := false
+		slotAssignment := "named"
+		if opt := call.Argument(0); opt != nil && !goja.IsUndefined(opt) && !goja.IsNull(opt) {
+			obj := opt.ToObject(vm)
+			if v := obj.Get("mode"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+				mode = strings.ToLower(v.String())
+			}
+			if v := obj.Get("delegatesFocus"); v != nil && !goja.IsUndefined(v) {
+				delegatesFocus = v.ToBoolean()
+			}
+			if v := obj.Get("slotAssignment"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+				slotAssignment = strings.ToLower(v.String())
+			}
+		}
+		if mode != "open" && mode != "closed" {
+			panic(vm.NewTypeError("attachShadow: mode must be 'open' or 'closed'"))
+		}
 		sr := &nodes.Node{
 			DomSubtree: &html.Node{
 				Type: html.NodeType(11), // DocumentFragment used as ShadowRoot
 				Data: "#shadow-root",
 			},
-			Wrappable: true,
-			Owner:     n.OwnerDocument(),
+			Wrappable:            true,
+			Owner:                n.OwnerDocument(),
+			ShadowHost:           n,
+			ShadowRootMode:       mode,
+			ShadowDelegatesFocus: delegatesFocus,
+			ShadowSlotAssignment: slotAssignment,
 		}
-		shadowObj := js.wrapNode(sr)
-		call.This.ToObject(vm).Set("shadowRoot", shadowObj)
+		sr.Map = style.Map{Declarations: make(map[string]style.Declaration)}
+		sr.Map.DomTree = sr
+		n.ShadowRootNode = sr
 		js.registerShadowRoot(sr)
-		return shadowObj
+		return js.wrapNode(sr)
 	})
+	elementProto.DefineAccessorProperty("shadowRoot",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil || n.ShadowRootNode == nil || n.ShadowRootMode != "open" {
+				return goja.Null()
+			}
+			return js.wrapNode(n.ShadowRootNode)
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	elementProto.DefineAccessorProperty("assignedSlot",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return goja.Null()
+			}
+			host := n.ParentNode()
+			if host == nil || host.ShadowRootNode == nil {
+				return goja.Null()
+			}
+			name := n.Attr("slot")
+			var find func(*nodes.Node) *nodes.Node
+			find = func(parent *nodes.Node) *nodes.Node {
+				for _, c := range parent.Children {
+					if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "slot") && c.Attr("name") == name {
+						return c
+					}
+					if found := find(c); found != nil {
+						return found
+					}
+				}
+				return nil
+			}
+			if slot := find(host.ShadowRootNode); slot != nil {
+				return js.wrapNode(slot)
+			}
+			return goja.Null()
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	js.initAnimationSupport(elementProto)
 	elementProto.Set("computedStyleMap", func(call goja.FunctionCall) goja.Value {
@@ -3717,6 +3774,105 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					return goja.Undefined()
 				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 		}
+	}
+
+	slotProto := js.protos["HTMLSlotElement"]
+	if slotProto != nil {
+		var assigned func(goja.FunctionCall, bool) goja.Value
+		assigned = func(call goja.FunctionCall, elementsOnly bool) goja.Value {
+			slot := js.unwrapNode(call.This)
+			if slot == nil {
+				return js.wrapNodeList(nil)
+			}
+			flatten := false
+			if opt := call.Argument(0); opt != nil && !goja.IsUndefined(opt) && !goja.IsNull(opt) {
+				if v := opt.ToObject(vm).Get("flatten"); v != nil && !goja.IsUndefined(v) {
+					flatten = v.ToBoolean()
+				}
+			}
+			root := slot.ParentNode()
+			for root != nil && !root.IsShadowRoot() {
+				root = root.ParentNode()
+			}
+			var out []*nodes.Node
+			if root != nil && root.ShadowHost != nil {
+				name := slot.Attr("name")
+				for _, c := range root.ShadowHost.Children {
+					if c.Attr("slot") != name {
+						continue
+					}
+					if c.Type() != html.ElementNode {
+						if elementsOnly || strings.TrimSpace(c.Text) == "" {
+							continue
+						}
+						out = append(out, c)
+						continue
+					}
+					out = append(out, c)
+				}
+			}
+			flattenSlot := func(c *nodes.Node) []*nodes.Node {
+				sub := assigned(goja.FunctionCall{
+					This:      js.wrapNode(c),
+					Arguments: []goja.Value{vm.ToValue(map[string]any{"flatten": true})},
+				}, elementsOnly)
+				obj := sub.ToObject(vm)
+				if obj == nil {
+					return nil
+				}
+				arr, _ := obj.Get("__list").Export().([]*nodes.Node)
+				return arr
+			}
+			if len(out) > 0 {
+				if !flatten {
+					return js.wrapNodeList(out)
+				}
+				var flat []*nodes.Node
+				for _, c := range out {
+					if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "slot") {
+						r := c.ParentNode()
+						for r != nil && !r.IsShadowRoot() {
+							r = r.ParentNode()
+						}
+						if r != nil {
+							flat = append(flat, flattenSlot(c)...)
+							continue
+						}
+					}
+					flat = append(flat, c)
+				}
+				return js.wrapNodeList(flat)
+			}
+			if !flatten {
+				return js.wrapNodeList(nil)
+			}
+			if slot.ParentNode() == nil {
+				return js.wrapNodeList(nil)
+			}
+			var addFallback func(parent *nodes.Node)
+			addFallback = func(parent *nodes.Node) {
+				for _, c := range parent.Children {
+					if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "slot") {
+						out = append(out, flattenSlot(c)...)
+						continue
+					}
+					if c.Type() != html.ElementNode {
+						if elementsOnly || strings.TrimSpace(c.Text) == "" {
+							continue
+						}
+					}
+					out = append(out, c)
+				}
+			}
+			addFallback(slot)
+			return js.wrapNodeList(out)
+		}
+		slotProto.Set("assignedNodes", func(call goja.FunctionCall) goja.Value {
+			return assigned(call, false)
+		})
+		slotProto.Set("assignedElements", func(call goja.FunctionCall) goja.Value {
+			return assigned(call, true)
+		})
 	}
 
 	onHandlers := []string{

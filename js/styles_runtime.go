@@ -159,7 +159,7 @@ func (js *JS) refreshDocumentStyles() {
 	if doc == nil || doc.DomSubtree == nil {
 		return
 	}
-	applyForRoot := func(root *nodes.Node) {
+	applyForRoot := func(root *nodes.Node, inherited style.Map) {
 		if root == nil || root.DomSubtree == nil {
 			return
 		}
@@ -173,12 +173,16 @@ func (js *JS) refreshDocumentStyles() {
 			}
 			style.MergeNodeMaps(nodeMap, nm)
 		}
-		js.applyComputedStyles(root, style.Map{}, nodeMap)
+		js.applyComputedStyles(root, inherited, nodeMap)
 	}
 
-	applyForRoot(doc)
+	applyForRoot(doc, style.Map{})
 	for _, sr := range js.shadowRootsSnapshot() {
-		applyForRoot(sr)
+		parent := style.Map{}
+		if sr.ShadowHost != nil {
+			parent = sr.ShadowHost.Map
+		}
+		applyForRoot(sr, parent)
 	}
 }
 
