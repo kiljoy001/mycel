@@ -145,6 +145,7 @@ func (w *Website) layout(f mycel.Fetcher, htm string, layouting int) {
 	// 3rd pass is only needed initially to load the scripts and set the js VM
 	// state. During subsequent calls from click handlers that state is kept.
 	var scripts []string
+	var liveBody *nodes.Node
 	if ExperimentalJsInsecure && layouting != ClickRelayout {
 		var (
 			jsProcessed string
@@ -177,6 +178,11 @@ func (w *Website) layout(f mycel.Fetcher, htm string, layouting int) {
 			w.b.js.Stop()
 		}
 		w.b.js, jsProcessed, changed, err = processJS2(f, nt, scripts...)
+		if w.b.js != nil && w.b.js.Root != nil {
+			if bodies, qerr := w.b.js.Root.Query("body"); qerr == nil && len(bodies) > 0 {
+				liveBody = bodies[0]
+			}
+		}
 		if changed && err == nil {
 			htm = jsProcessed
 			if debugPrintHtml {
@@ -210,6 +216,11 @@ func (w *Website) layout(f mycel.Fetcher, htm string, layouting int) {
 
 	log.Printf("Layout website...")
 	nt := nodes.NewNodeTree(body, style.Map{}, nodeMap, &nodes.Node{})
+	if liveBody != nil {
+		// After scripts run, lay out the live DOM directly. Re-parsing a
+		// serialized document would drop shadow roots and their event state.
+		nt = liveBody
+	}
 	if scroller != nil {
 		scroller.Free()
 		scroller = nil
