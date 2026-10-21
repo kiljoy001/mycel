@@ -218,6 +218,50 @@ func canonicalRotateAngle(s string) string {
 	return "calc(" + formatMathValue(f, "deg") + ")"
 }
 
+func scalarOneTimesClamp(s string) (string, bool) {
+	t := strings.TrimSpace(s)
+	low := strings.ToLower(t)
+	for _, prefix := range []string{"1 * ", "1*"} {
+		if strings.HasPrefix(low, prefix) {
+			rest := strings.TrimSpace(t[len(prefix):])
+			if strings.HasPrefix(strings.ToLower(rest), "clamp(") && strings.Contains(strings.ToLower(rest), "nan") {
+				return rest, true
+			}
+		}
+	}
+	return "", false
+}
+
+func canonicalNaNClamp(call string) string {
+	t := strings.TrimSpace(call)
+	if !strings.HasPrefix(strings.ToLower(t), "clamp(") || !strings.HasSuffix(t, ")") {
+		return call
+	}
+	args := splitTopLevelArgs(t[len("clamp(") : len(t)-1])
+	for i, a := range args {
+		low := strings.ToLower(strings.TrimSpace(a))
+		if !strings.HasPrefix(low, "nan") {
+			continue
+		}
+		star := strings.LastIndex(a, "*")
+		if star < 0 {
+			continue
+		}
+		u := strings.ToLower(strings.TrimSpace(a[star+1:]))
+		for _, suffix := range mathValueUnits {
+			if strings.HasSuffix(u, suffix) {
+				unit := suffix
+				if class, _, canon, ok := mathUnitInfo(unit); ok && class != "percentage" && unit != "em" && unit != "rem" {
+					unit = canon
+				}
+				args[i] = "NaN * 1" + unit
+				break
+			}
+		}
+	}
+	return "clamp(" + strings.Join(args, ", ") + ")"
+}
+
 func reorderCalcAdditive(s string) (string, bool) {
 	if !strings.Contains(s, "%") {
 		return "", false
@@ -854,6 +898,11 @@ func normalizeMathValue(v string, insideCalc bool) string {
 					i = end + 1
 					continue
 				}
+			}
+			if rest, ok := scalarOneTimesClamp(ni); ok {
+				b.WriteString(canonicalNaNClamp(rest))
+				i = end + 1
+				continue
 			}
 			if reordered, ok := reorderCalcAdditive(ni); ok {
 				if insideCalc {

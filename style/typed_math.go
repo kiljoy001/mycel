@@ -127,6 +127,13 @@ func (s *typedSimplifier) simplify(v string) string {
 			i = end + 1
 			continue
 		}
+		if name == "calc" && !s.computed {
+			if _, ok := scalarOneTimesClamp(v[i+1 : end]); ok {
+				b.WriteString(v[start : end+1])
+				i = end + 1
+				continue
+			}
+		}
 		if res, ok := s.evalCall(name, v[i+1:end]); ok {
 			b.WriteString(res)
 		} else {
