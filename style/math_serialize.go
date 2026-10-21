@@ -18,9 +18,6 @@ func formatMathNumber(v float64) string {
 	if math.IsInf(v, -1) {
 		return "-infinity"
 	}
-	if math.Abs(v) < 1e15 {
-		v = math.Round(v*1e12) / 1e12
-	}
 	return strconv.FormatFloat(v, 'g', -1, 64)
 }
 
@@ -95,6 +92,9 @@ func formatMathValue(v float64, unit string) string {
 		v = math.Round(v*1e6) / 1e6
 	}
 	if unit == "" {
+		if math.Abs(v) < 1e15 {
+			v = math.Round(v*1e12) / 1e12
+		}
 		return formatMathNumber(v)
 	}
 	return formatMathNumber(v) + unit
@@ -112,12 +112,27 @@ func mathUnitsNeedContext(units []string) bool {
 	if len(units) < 2 {
 		return false
 	}
-	for _, u := range units[1:] {
+	differ := false
+	allTime, allRes := true, true
+	for _, u := range units {
 		if u != units[0] {
-			return true
+			differ = true
+		}
+		if u != "s" && u != "ms" {
+			allTime = false
+		}
+		switch u {
+		case "dppx", "dpi", "dpcm", "x":
+		default:
+			allRes = false
 		}
 	}
-	return false
+	if !differ {
+		return false
+	}
+	// Time and resolution units have fixed conversions and need no layout
+	// context, so they can be canonicalized immediately.
+	return !(allTime || allRes)
 }
 
 func isSingleMathCall(s string) bool {
@@ -138,6 +153,17 @@ func hasMathBinaryOperator(s string) bool {
 		return true
 	}
 	return strings.Contains(s, " + ") || strings.Contains(s, " - ")
+}
+
+func mathTermsAbsoluteOnly(terms map[string]float64) bool {
+	for u := range terms {
+		switch strings.ToLower(u) {
+		case "", "px", "cm", "mm", "q", "in", "pt", "pc", "s", "ms", "deg", "rad", "grad", "turn", "dppx", "dpi", "dpcm", "x":
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 func mathLinearArg(a string) (float64, string, bool) {
@@ -162,6 +188,18 @@ func isAbsoluteLengthUnit(u string) bool {
 }
 
 func canonicalizeMinMaxUnit(vals []float64, unit string) ([]float64, string) {
+	if len(vals) == 1 {
+		switch strings.ToLower(unit) {
+		case "rad":
+			return []float64{vals[0] * 180 / math.Pi}, "deg"
+		case "grad":
+			return []float64{vals[0] * 0.9}, "deg"
+		case "turn":
+			return []float64{vals[0] * 360}, "deg"
+		case "deg":
+			return vals, "deg"
+		}
+	}
 	switch strings.ToLower(unit) {
 	case "ms":
 		for i := range vals {
@@ -178,6 +216,9 @@ func canonicalizeMinMaxUnit(vals []float64, unit string) ([]float64, string) {
 			vals[i] *= 2.54 / 96
 		}
 		return vals, "dppx"
+	}
+	if strings.EqualFold(unit, "q") {
+		return vals, "Q"
 	}
 	if strings.EqualFold(unit, "px") {
 		return vals, "px"
@@ -664,7 +705,27 @@ func normalizeMathValue(v string, insideCalc bool) string {
 				i = end + 1
 				continue
 			}
-			if terms, ok := parseLinearTerms(ni); ok && len(terms) > 1 {
+			if terms, ok := parseLinearTerms(ni); ok && len(terms) > 0 {
+				if mathTermsAbsoluteOnly(terms) {
+					res := ""
+					if len(terms) == 1 {
+						res = formatLinearTerms(terms)
+					} else {
+						simp := &typedSimplifier{computed: true}
+						if tv, ok := simp.evalExpr(ni); ok {
+							res, _ = simp.format(tv)
+						}
+					}
+					if res != "" {
+						if insideCalc {
+							b.WriteString(res)
+						} else {
+							b.WriteString("calc(" + res + ")")
+						}
+						i = end + 1
+						continue
+					}
+				}
 				res := formatLinearTerms(terms)
 				if insideCalc {
 					b.WriteString(res)
@@ -811,7 +872,31 @@ func parseLinearTerms(s string) (map[string]float64, bool) {
 				u = "px"
 			}
 		}
-		terms[normalizeSpecialUnit(u)] += sign * f
+		switch strings.ToLower(u) {
+		case "ms":
+			f /= 1000
+			u = "s"
+		case "rad":
+			f *= 180 / math.Pi
+			u = "deg"
+		case "grad":
+			f *= 0.9
+			u = "deg"
+		case "turn":
+			f *= 360
+			u = "deg"
+		case "dpi":
+			f /= 96
+			u = "dppx"
+		case "dpcm":
+			f *= 2.54 / 96
+			u = "dppx"
+		case "x":
+			u = "dppx"
+		default:
+			u = strings.ToLower(u)
+		}
+		terms[u] += sign * f
 	}
 	return terms, true
 }

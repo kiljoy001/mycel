@@ -3158,6 +3158,14 @@ func (cs Map) Css(propName string) string {
 	if isColorProperty(propName) {
 		return CanonicalizeColor(&cs, val)
 	}
+	switch propName {
+	case "transition-delay", "transition-duration", "animation-delay", "animation-duration":
+		if strings.HasSuffix(strings.ToLower(strings.TrimSpace(val)), "ms") {
+			if f, err := strconv.ParseFloat(strings.TrimSpace(val[:len(val)-2]), 64); err == nil {
+				return fmt.Sprintf("%gs", f/1000)
+			}
+		}
+	}
 	if ContainsMathFunction(val) {
 		val = SimplifyComputedMath(&cs, propName, val)
 		val = NormalizeMathSerialization(val)
