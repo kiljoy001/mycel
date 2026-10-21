@@ -1,0 +1,178 @@
+package js
+
+import (
+	"strings"
+
+	"github.com/psilva261/mycel/nodes"
+	"golang.org/x/net/html"
+)
+
+func (js *JS) nodeShadowRoot(n *nodes.Node) *nodes.Node {
+	if n == nil {
+		return nil
+	}
+	if n.IsShadowRoot() {
+		return n
+	}
+	for p := n.ParentNode(); p != nil; p = p.ParentNode() {
+		if p.IsShadowRoot() {
+			return p
+		}
+	}
+	return nil
+}
+
+func (js *JS) nodeInShadowTree(n, root *nodes.Node) bool {
+	for cur := n; cur != nil; cur = cur.ComposedParent() {
+		if cur == root {
+			return true
+		}
+	}
+	return false
+}
+
+func (js *JS) retargetToDocument(n *nodes.Node) *nodes.Node {
+	if n == nil {
+		return nil
+	}
+	cur := n
+	for {
+		r := js.nodeShadowRoot(cur)
+		if r == nil || r.ShadowHost == nil {
+			return cur
+		}
+		cur = r.ShadowHost
+	}
+}
+
+func (js *JS) retargetInsideRoot(n, root *nodes.Node) *nodes.Node {
+	cur := n
+	for cur != nil {
+		r := js.nodeShadowRoot(cur)
+		if r == root {
+			return cur
+		}
+		if r == nil || r.ShadowHost == nil {
+			return nil
+		}
+		cur = r.ShadowHost
+	}
+	return nil
+}
+
+func isNaturallyFocusable(n *nodes.Node) bool {
+	if n == nil || n.Type() != html.ElementNode {
+		return false
+	}
+	tag := strings.ToLower(n.Data())
+	if tag == "a" || tag == "area" {
+		return n.HasAttr("href")
+	}
+	switch tag {
+	case "button", "input", "select", "textarea", "iframe", "summary":
+		return !n.HasAttr("disabled")
+	case "audio", "video":
+		return n.HasAttr("controls")
+	}
+	if ce := strings.ToLower(n.Attr("contenteditable")); ce == "" || ce == "false" {
+		return false
+	}
+	return true
+}
+
+func (js *JS) isFocusable(n *nodes.Node) bool {
+	if n == nil || n.Type() != html.ElementNode {
+		return false
+	}
+	if n.HasAttr("disabled") || n.HasAttr("inert") {
+		return false
+	}
+	if n.HasAttr("tabindex") {
+		return true
+	}
+	return isNaturallyFocusable(n)
+}
+
+func (js *JS) firstFocusableInShadow(root *nodes.Node) *nodes.Node {
+	if root == nil {
+		return nil
+	}
+	var walk func(*nodes.Node) *nodes.Node
+	walk = func(parent *nodes.Node) *nodes.Node {
+		for _, c := range parent.Children {
+			if c.Type() != html.ElementNode {
+				continue
+			}
+			if strings.EqualFold(c.Data(), "slot") {
+				// Delegated focus does not descend into slotted light DOM.
+				if js.isFocusable(c) {
+					return c
+				}
+				continue
+			}
+			if c.ShadowRootNode != nil {
+				if c.ShadowRootNode.ShadowDelegatesFocus {
+					if f := js.firstFocusableInShadow(c.ShadowRootNode); f != nil {
+						return f
+					}
+				}
+				if js.isFocusable(c) {
+					return c
+				}
+				continue
+			}
+			if js.isFocusable(c) {
+				return c
+			}
+			if found := walk(c); found != nil {
+				return found
+			}
+		}
+		return nil
+	}
+	return walk(root)
+}
+
+func (js *JS) setFocusedNode(n *nodes.Node) {
+	if n == nil {
+		return
+	}
+	old := js.focusedNode
+	if old == n {
+		return
+	}
+	js.focusedNode = n
+	js.activeElement = js.wrapNode(js.retargetToDocument(n)).ToObject(js.Runtime)
+	if old != nil {
+		js.QueueJob(func() {
+			js.TriggerEvent(js.wrapNode(old).ToObject(js.Runtime), "blur")
+		})
+	}
+	js.QueueJob(func() {
+		js.TriggerEvent(js.wrapNode(n).ToObject(js.Runtime), "focus")
+	})
+}
+
+func (js *JS) clearFocusedNode(n *nodes.Node) {
+	if js.focusedNode == nil {
+		return
+	}
+	if n != nil && js.focusedNode != n && !nodeContains(n, js.focusedNode) {
+		return
+	}
+	old := js.focusedNode
+	js.focusedNode = nil
+	js.activeElement = nil
+	js.QueueJob(func() {
+		js.TriggerEvent(js.wrapNode(old).ToObject(js.Runtime), "blur")
+	})
+}
+
+func nodeContains(parent, child *nodes.Node) bool {
+	for cur := child; cur != nil; cur = cur.ParentNode() {
+		if cur == parent {
+			return true
+		}
+	}
+	return false
+}

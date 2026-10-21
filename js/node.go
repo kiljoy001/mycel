@@ -1000,8 +1000,11 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 
 		js.checkPreInsertionValidity(n, other, nil, false, false)
 
+		js.applyDeclarativeShadowRoots(other)
 		n.AppendChild(other)
 		js.maybeExecuteInsertedNode(other)
+		js.applyDeclarativeShadowRoots(other)
+		js.notifyCustomLifecycle(other, true)
 		js.markDirty()
 		return arg
 	})
@@ -1019,6 +1022,7 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		if other.ParentNode() != n {
 			js.throwDOMException("NotFoundError", "Node not found in parent")
 		}
+		js.notifyCustomLifecycle(other, false)
 		n.RemoveChild(other)
 		js.markDirty()
 		return arg
@@ -1048,8 +1052,11 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 
 		js.checkPreInsertionValidity(n, newNode, refNode, false, false)
 
+		js.applyDeclarativeShadowRoots(newNode)
 		n.InsertBefore(newNode, refNode)
 		js.maybeExecuteInsertedNode(newNode)
+		js.applyDeclarativeShadowRoots(newNode)
+		js.notifyCustomLifecycle(newNode, true)
 		js.markDirty()
 		return newArg
 	})

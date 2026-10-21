@@ -364,8 +364,7 @@ func (js *JS) setupBridge() {
 	}
 	window.Set("DOMException", vm.Get("DOMException"))
 
-	// customElements (minimal registry for compatibility)
-	customDefs := make(map[string]goja.Value)
+	// customElements registry
 	customWaiters := make(map[string][]func())
 	customElements := vm.NewObject()
 	customElements.Set("define", func(call goja.FunctionCall) goja.Value {
@@ -374,14 +373,14 @@ func (js *JS) setupBridge() {
 			panic(vm.NewTypeError("Custom element name must contain a hyphen"))
 		}
 		ctor := call.Argument(1)
-		if _, ok := customDefs[name]; ok {
+		if js.customElementConstructor(name) != nil {
 			js.throwDOMException("NotSupportedError", "Custom element already defined")
 			return goja.Undefined()
 		}
 		if _, ok := goja.AssertFunction(ctor); !ok {
 			panic(vm.NewTypeError("Custom element constructor is not a function"))
 		}
-		customDefs[name] = ctor
+		js.defineCustomElement(name, ctor)
 		if waiters, ok := customWaiters[name]; ok {
 			delete(customWaiters, name)
 			for _, resolve := range waiters {
@@ -392,7 +391,7 @@ func (js *JS) setupBridge() {
 	})
 	customElements.Set("get", func(call goja.FunctionCall) goja.Value {
 		name := strings.ToLower(strings.TrimSpace(call.Argument(0).String()))
-		if ctor, ok := customDefs[name]; ok {
+		if ctor := js.customElementConstructor(name); ctor != nil {
 			return ctor
 		}
 		return goja.Undefined()
@@ -400,7 +399,7 @@ func (js *JS) setupBridge() {
 	customElements.Set("whenDefined", func(call goja.FunctionCall) goja.Value {
 		name := strings.ToLower(strings.TrimSpace(call.Argument(0).String()))
 		promise, resolve, _ := vm.NewPromise()
-		if _, ok := customDefs[name]; ok {
+		if js.customElementConstructor(name) != nil {
 			resolve(goja.Undefined())
 		} else {
 			customWaiters[name] = append(customWaiters[name], func() {
@@ -410,6 +409,9 @@ func (js *JS) setupBridge() {
 		return vm.ToValue(promise)
 	})
 	customElements.Set("upgrade", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) > 0 {
+			js.upgradeCustomElements(js.unwrapNode(call.Argument(0)))
+		}
 		return goja.Undefined()
 	})
 	window.Set("customElements", customElements)

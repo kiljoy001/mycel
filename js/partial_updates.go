@@ -25,6 +25,10 @@ func (js *JS) applyPartialUpdates(root *nodes.Node) {
 			if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "template") && c.HasAttr("contentmethod") {
 				templates = append(templates, c)
 			}
+			if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "template") {
+				// Ordinary template contents are inert.
+				continue
+			}
 			walk(c)
 		}
 	}
@@ -146,20 +150,23 @@ func (js *JS) applyDeclarativeShadowRoots(root *nodes.Node) []*nodes.Node {
 				mode := strings.ToLower(strings.TrimSpace(c.Attr("shadowrootmode")))
 				if mode == "open" || mode == "closed" {
 					parent := c.ParentNode()
-					if parent != nil {
+					if parent != nil && parent.ShadowRootNode == nil {
 						sr := &nodes.Node{
-							DomSubtree:     &html.Node{Type: html.NodeType(11), Data: "#shadow-root"},
-							Wrappable:      true,
-							Owner:          parent.OwnerDocument(),
-							Map:            style.Map{Declarations: make(map[string]style.Declaration)},
-							ShadowHost:     parent,
-							ShadowRootMode: mode,
+							DomSubtree:             &html.Node{Type: html.NodeType(11), Data: "#shadow-root"},
+							Wrappable:              true,
+							Owner:                  parent.OwnerDocument(),
+							Map:                    style.Map{Declarations: make(map[string]style.Declaration)},
+							ShadowHost:             parent,
+							ShadowRootMode:         mode,
+							ShadowDelegatesFocus:   c.HasAttr("shadowrootdelegatesfocus"),
+							ShadowRootClonable:     c.HasAttr("shadowrootclonable"),
+							ShadowRootSerializable: c.HasAttr("shadowrootserializable"),
 						}
 						sr.Map.DomTree = sr
 						if parent.ShadowRootNode == nil {
 							parent.ShadowRootNode = sr
 						}
-						for _, tc := range c.Children {
+						for _, tc := range append([]*nodes.Node(nil), c.Children...) {
 							sr.AppendChild(tc)
 						}
 						c.RemoveAttribute("contentmethod")
@@ -170,6 +177,10 @@ func (js *JS) applyDeclarativeShadowRoots(root *nodes.Node) []*nodes.Node {
 						continue
 					}
 				}
+			}
+			if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "template") {
+				// Ordinary template contents are inert.
+				continue
 			}
 			walk(c)
 		}

@@ -49,11 +49,13 @@ type Node struct {
 
 	// Shadow DOM links. ShadowHost is set on a shadow root and points at its
 	// host element; ShadowRootNode is set on the host and points at the root.
-	ShadowHost           *Node  `json:"-"`
-	ShadowRootNode       *Node  `json:"-"`
-	ShadowRootMode       string `json:"-"`
-	ShadowDelegatesFocus bool   `json:"-"`
-	ShadowSlotAssignment string `json:"-"`
+	ShadowHost             *Node  `json:"-"`
+	ShadowRootNode         *Node  `json:"-"`
+	ShadowRootMode         string `json:"-"`
+	ShadowDelegatesFocus   bool   `json:"-"`
+	ShadowSlotAssignment   string `json:"-"`
+	ShadowRootClonable     bool   `json:"-"`
+	ShadowRootSerializable bool   `json:"-"`
 }
 
 func (n *Node) IsShadowRoot() bool {
@@ -998,6 +1000,16 @@ func (n *Node) Clone(deep bool) *Node {
 			cc := c.Clone(true)
 			cn.AppendChild(cc)
 		}
+	}
+	if n.ShadowRootNode != nil && n.ShadowRootNode.ShadowRootClonable {
+		sr := n.ShadowRootNode.Clone(true)
+		sr.ShadowHost = cn
+		sr.ShadowRootMode = n.ShadowRootNode.ShadowRootMode
+		sr.ShadowRootClonable = true
+		sr.ShadowRootSerializable = n.ShadowRootNode.ShadowRootSerializable
+		sr.ShadowDelegatesFocus = n.ShadowRootNode.ShadowDelegatesFocus
+		sr.ShadowSlotAssignment = n.ShadowRootNode.ShadowSlotAssignment
+		cn.ShadowRootNode = sr
 	}
 	return cn
 }

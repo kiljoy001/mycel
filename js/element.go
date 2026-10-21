@@ -295,22 +295,26 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 
 	elementProto.Set("focus", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
-		if js.isDisabledFocusableElement(n) {
+		if n == nil || js.isDisabledFocusableElement(n) {
 			return goja.Undefined()
 		}
-		js.activeElement = call.This.ToObject(vm)
-		js.QueueJob(func() {
-			js.TriggerEvent(call.This.ToObject(vm), "focus")
-		})
+		if n.ShadowRootNode != nil && n.ShadowRootNode.ShadowDelegatesFocus {
+			if js.focusedNode != nil && js.nodeInShadowTree(js.focusedNode, n.ShadowRootNode) {
+				return goja.Undefined()
+			}
+			if target := js.firstFocusableInShadow(n.ShadowRootNode); target != nil {
+				js.setFocusedNode(target)
+			}
+			return goja.Undefined()
+		}
+		if !js.isFocusable(n) {
+			return goja.Undefined()
+		}
+		js.setFocusedNode(n)
 		return goja.Undefined()
 	})
 	elementProto.Set("blur", func(call goja.FunctionCall) goja.Value {
-		if js.activeElement != nil && js.activeElement.SameAs(call.This) {
-			js.activeElement = nil
-		}
-		js.QueueJob(func() {
-			js.TriggerEvent(call.This.ToObject(vm), "blur")
-		})
+		js.clearFocusedNode(js.unwrapNode(call.This))
 		return goja.Undefined()
 	})
 
@@ -452,6 +456,14 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			return goja.Undefined()
 		}),
 		goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	elementProto.Set("setHTMLUnsafe", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n != nil {
+			js.setHTMLUnsafeNode(n, call.Argument(0).String())
+		}
+		return goja.Undefined()
+	})
 
 	elementProto.Set("getElementsByTagName", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
@@ -671,6 +683,8 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		}
 		mode := ""
 		delegatesFocus := false
+		clonable := false
+		serializable := false
 		slotAssignment := "named"
 		if opt := call.Argument(0); opt != nil && !goja.IsUndefined(opt) && !goja.IsNull(opt) {
 			obj := opt.ToObject(vm)
@@ -683,6 +697,12 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			if v := obj.Get("slotAssignment"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
 				slotAssignment = strings.ToLower(v.String())
 			}
+			if v := obj.Get("clonable"); v != nil && !goja.IsUndefined(v) {
+				clonable = v.ToBoolean()
+			}
+			if v := obj.Get("serializable"); v != nil && !goja.IsUndefined(v) {
+				serializable = v.ToBoolean()
+			}
 		}
 		if mode != "open" && mode != "closed" {
 			panic(vm.NewTypeError("attachShadow: mode must be 'open' or 'closed'"))
@@ -692,12 +712,14 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 				Type: html.NodeType(11), // DocumentFragment used as ShadowRoot
 				Data: "#shadow-root",
 			},
-			Wrappable:            true,
-			Owner:                n.OwnerDocument(),
-			ShadowHost:           n,
-			ShadowRootMode:       mode,
-			ShadowDelegatesFocus: delegatesFocus,
-			ShadowSlotAssignment: slotAssignment,
+			Wrappable:              true,
+			Owner:                  n.OwnerDocument(),
+			ShadowHost:             n,
+			ShadowRootMode:         mode,
+			ShadowDelegatesFocus:   delegatesFocus,
+			ShadowSlotAssignment:   slotAssignment,
+			ShadowRootClonable:     clonable,
+			ShadowRootSerializable: serializable,
 		}
 		sr.Map = style.Map{Declarations: make(map[string]style.Declaration)}
 		sr.Map.DomTree = sr
@@ -708,7 +730,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 	elementProto.DefineAccessorProperty("shadowRoot",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
-			if n == nil || n.ShadowRootNode == nil || n.ShadowRootMode != "open" {
+			if n == nil || n.ShadowRootNode == nil || n.ShadowRootNode.ShadowRootMode != "open" {
 				return goja.Null()
 			}
 			return js.wrapNode(n.ShadowRootNode)
@@ -1290,6 +1312,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 						return vm.ToValue(idx)
 					}
 				}
+				if isNaturallyFocusable(n) {
+					return vm.ToValue(0)
+				}
 			}
 			return vm.ToValue(-1)
 		}),
@@ -1823,7 +1848,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					n := js.unwrapNode(call.This)
 					if n != nil {
 						if call.Argument(0).ToBoolean() {
-							n.SetAttr(attr, attr)
+							n.SetAttr(attr, "")
 						} else {
 							n.RemoveAttribute(attr)
 						}
@@ -2238,10 +2263,35 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					for _, c := range n.Children {
 						fragNode.AppendChild(c.Clone(true))
 					}
+					js.applyDeclarativeShadowRoots(fragNode)
 					frag := js.wrapNode(fragNode)
 					thisObj.Set("__templateContent", frag)
 					return frag
 				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+		}
+
+		if e == "HTMLTemplateElement" {
+			proto.DefineAccessorProperty("shadowRootMode",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n != nil {
+						switch strings.ToLower(strings.TrimSpace(n.Attr("shadowrootmode"))) {
+						case "open", "closed":
+							return vm.ToValue(strings.ToLower(strings.TrimSpace(n.Attr("shadowrootmode"))))
+						}
+					}
+					return vm.ToValue("")
+				}),
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n != nil {
+						n.SetAttr("shadowrootmode", strings.ToLower(strings.TrimSpace(call.Argument(0).String())))
+					}
+					return goja.Undefined()
+				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+			defineBoolAttr("shadowRootDelegatesFocus", "shadowrootdelegatesfocus")
+			defineBoolAttr("shadowRootClonable", "shadowrootclonable")
+			defineBoolAttr("shadowRootSerializable", "shadowrootserializable")
 		}
 
 		if e == "HTMLCanvasElement" {

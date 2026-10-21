@@ -51,6 +51,8 @@ type JS struct {
 	ReadyState                string // "loading", "interactive", "complete"
 	Referrer                  string
 	activeElement             *goja.Object
+	focusedNode               *nodes.Node
+	customDefs                map[string]goja.Value
 	activeObservers           []*goja.Object
 	mutationQueues            map[*goja.Object][]*goja.Object
 	observerTargets           map[*goja.Object][]observation
@@ -182,6 +184,7 @@ func Start(f mycel.Fetcher, nt *nodes.Node, scripts ...string) (js *JS, resHtm s
 		scriptSuppress:    0,
 		initialNodes:      make(map[*nodes.Node]bool),
 		shadowRoots:       make([]*nodes.Node, 0, 8),
+		customDefs:        make(map[string]goja.Value),
 		linkEventState:    make(map[*nodes.Node]string),
 		nullableNullAttrs: make(map[uintptr]map[string]bool),
 		RelayoutChan:      make(chan struct{}, 1),

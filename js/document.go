@@ -345,8 +345,8 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 
 	docProto.DefineAccessorProperty("activeElement",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			if js.activeElement != nil {
-				return js.activeElement
+			if js.focusedNode != nil {
+				return js.wrapNode(js.retargetToDocument(js.focusedNode))
 			}
 			return js.Document.Get("body")
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -587,7 +587,9 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			Wrappable: true,
 			Owner:     js.unwrapNode(call.This),
 		}
-		return js.wrapNode(n)
+		v := js.wrapNode(n)
+		js.upgradeCustomElement(n)
+		return v
 	})
 
 	docProto.Set("createElementNS", func(call goja.FunctionCall) goja.Value {
@@ -1955,6 +1957,16 @@ func (js *JS) initShadowRootPrototype(createProto func(string, *goja.Object) *go
 			n := js.unwrapNode(call.This)
 			return vm.ToValue(n != nil && n.ShadowDelegatesFocus)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	proto.DefineAccessorProperty("clonable",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			return vm.ToValue(n != nil && n.ShadowRootClonable)
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	proto.DefineAccessorProperty("serializable",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			return vm.ToValue(n != nil && n.ShadowRootSerializable)
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	proto.DefineAccessorProperty("slotAssignment",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
@@ -1988,8 +2000,24 @@ func (js *JS) initShadowRootPrototype(createProto func(string, *goja.Object) *go
 			})
 			return goja.Undefined()
 		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	proto.Set("setHTMLUnsafe", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n != nil {
+			js.setHTMLUnsafeNode(n, call.Argument(0).String())
+		}
+		return goja.Undefined()
+	})
 	proto.DefineAccessorProperty("activeElement",
-		vm.ToValue(func(call goja.FunctionCall) goja.Value { return goja.Null() }), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			root := js.unwrapNode(call.This)
+			if root == nil || js.focusedNode == nil {
+				return goja.Null()
+			}
+			if n := js.retargetInsideRoot(js.focusedNode, root); n != nil {
+				return js.wrapNode(n)
+			}
+			return goja.Null()
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
 func (js *JS) initProcessingInstructionPrototype(createProto func(string, *goja.Object) *goja.Object) {
