@@ -812,6 +812,9 @@ func (p *typedParser) call(name, inner string) (typedVal, bool) {
 		if len(vals) != 1 {
 			return typedVal{}, false
 		}
+		if math.IsNaN(vals[0].v) {
+			return typedVal{v: math.NaN()}, true
+		}
 		v := 0.0
 		if vals[0].v > 0 {
 			v = 1

@@ -425,7 +425,10 @@ func evalMathFunction(name, inner string) (string, bool) {
 		var v float64
 		var u string
 		var ok bool
-		if hasMathBinaryOperator(a) {
+		lowA := strings.ToLower(a)
+		if (name == "sign" || name == "abs") && (strings.Contains(lowA, "nan") || strings.Contains(lowA, "infinity")) {
+			v, u, ok = evalSpecialExpression(strings.TrimSpace(a))
+		} else if hasMathBinaryOperator(a) {
 			if name == "min" || name == "max" || name == "clamp" {
 				v, u, ok = mathLinearArg(a)
 				if !ok {
@@ -524,18 +527,24 @@ func evalMathFunction(name, inner string) (string, bool) {
 		if len(vals) != 1 {
 			return "", false
 		}
-		if hasMathBinaryOperator(args[0]) {
+		if hasMathBinaryOperator(args[0]) && hasDimensionedNumber(args[0]) {
 			return "", false
+		}
+		if math.IsNaN(num(0)) {
+			return "NaN", true
 		}
 		return formatMathValue(math.Abs(num(0)), units[0]), true
 	case "sign":
 		if len(vals) != 1 {
 			return "", false
 		}
-		if hasMathBinaryOperator(args[0]) {
+		if hasMathBinaryOperator(args[0]) && hasDimensionedNumber(args[0]) {
 			return "", false
 		}
 		v := num(0)
+		if math.IsNaN(v) {
+			return "NaN", true
+		}
 		s := 0.0
 		if v > 0 {
 			s = 1
@@ -615,12 +624,15 @@ func evalMathFunction(name, inner string) (string, bool) {
 		cv, cu = canonicalizeMinMaxUnit(cv, cu)
 		return formatMathValue(math.Max(cv[0], math.Min(cv[1], cv[2])), cu), true
 	case "mod", "rem":
-		if len(vals) != 2 || vals[1] == 0 {
+		if len(vals) != 2 {
 			return "", false
 		}
 		cv, cu, ok := convertMathUnits(vals, units)
 		if !ok {
 			return "", false
+		}
+		if cv[1] == 0 {
+			return formatMathValue(math.NaN(), cu), true
 		}
 		var r float64
 		if name == "mod" {

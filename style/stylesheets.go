@@ -3108,7 +3108,7 @@ func (cs Map) Css(propName string) string {
 	} else if v, unit, ok := ResolveSpecialFunction(val); ok {
 		val = FormatComputedSpecial(propName, v, unit)
 	} else if (strings.Contains(strings.ToLower(val), "nan") || strings.Contains(strings.ToLower(val), "infinity")) &&
-		!(propName == "transform" && strings.Contains(strings.ToLower(val), "rotate(")) {
+		!(propName == "transform" && (strings.Contains(strings.ToLower(val), "rotate(") || strings.Contains(strings.ToLower(val), "scale("))) {
 		val = FormatComputedSpecial(propName, math.NaN(), "")
 	}
 
