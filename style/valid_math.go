@@ -51,7 +51,7 @@ func validMathExpression(arg string) bool {
 	if strings.HasPrefix(a, "*") || strings.HasPrefix(a, "/") {
 		return false
 	}
-	if len(strings.Fields(a)) > 1 && !strings.ContainsAny(a, "+-*/") {
+	if len(strings.Fields(a)) > 1 && !strings.ContainsAny(a, "+-*/") && !strings.Contains(a, "(") {
 		return false
 	}
 	// Reject invalid numeric units, while allowing constants and identifiers.

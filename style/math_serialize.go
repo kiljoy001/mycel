@@ -245,12 +245,14 @@ func evalMathFunction(name, inner string) (string, bool) {
 		}
 		return formatMathValue(math.Min(math.Max(vals[0], vals[1]), vals[2]), units[1]), true
 	case "mod", "rem":
-		if len(vals) != 2 {
+		if len(vals) != 2 || vals[1] == 0 {
 			return "", false
 		}
-		r := math.Mod(vals[0], vals[1])
-		if name == "rem" && r != 0 && (r > 0) != (vals[0] > 0) {
-			r -= vals[1]
+		var r float64
+		if name == "mod" {
+			r = vals[0] - vals[1]*math.Floor(vals[0]/vals[1])
+		} else {
+			r = vals[0] - vals[1]*math.Trunc(vals[0]/vals[1])
 		}
 		return formatMathValue(r, units[0]), true
 	case "round":
