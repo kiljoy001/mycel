@@ -39,7 +39,7 @@ func evalMathNumber(expr string) (float64, bool) {
 
 func parseMathValue(arg string) (float64, string, bool) {
 	a := strings.TrimSpace(strings.ToLower(arg))
-	for _, u := range []string{"deg", "grad", "rad", "turn", "ms", "s", "px", "%"} {
+	for _, u := range []string{"deg", "grad", "rad", "turn", "ms", "s", "cm", "mm", "q", "in", "pt", "pc", "em", "rem", "dppx", "dpi", "dpcm", "px", "x", "%"} {
 		if strings.HasSuffix(a, u) {
 			f, ok := evalMathNumber(strings.TrimSpace(strings.TrimSuffix(a, u)))
 			if !ok {
@@ -56,6 +56,24 @@ func parseMathValue(arg string) (float64, string, bool) {
 				return f * 360, "deg", true
 			case "ms":
 				return f / 1000, "s", true
+			case "cm":
+				return f * 96 / 2.54, "px", true
+			case "mm":
+				return f * 96 / 25.4, "px", true
+			case "q":
+				return f * 96 / 101.6, "px", true
+			case "in":
+				return f * 96, "px", true
+			case "pt":
+				return f * 96 / 72, "px", true
+			case "pc":
+				return f * 16, "px", true
+			case "dpi":
+				return f, "dppx", true
+			case "dpcm":
+				return f * 2.54, "dppx", true
+			case "x":
+				return f, "dppx", true
 			default:
 				return f, u, true
 			}
