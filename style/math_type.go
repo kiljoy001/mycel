@@ -2,6 +2,14 @@ package style
 
 import "strings"
 
+func mathLengthUnit(u string) bool {
+	switch strings.ToLower(u) {
+	case "", "px", "%", "em", "rem", "ex", "ch", "cap", "ic", "lh", "rlh", "vw", "vh", "vmin", "vmax", "vi", "vb", "svi", "svb", "lvi", "lvb", "dvi", "dvb", "cm", "mm", "q", "in", "pt", "pc", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax":
+		return true
+	}
+	return false
+}
+
 func MathValueTypeForArg(arg string) string {
 	terms, ok := parseLinearTerms(arg)
 	if !ok {
@@ -37,7 +45,10 @@ func MathValueTypeForArg(arg string) string {
 		case "dppx", "dpi", "dpcm", "x":
 			return "resolution"
 		default:
-			return "length"
+			if mathLengthUnit(first) {
+				return "length"
+			}
+			return "invalid"
 		}
 	}
 	onlyLenPct := true
@@ -106,7 +117,7 @@ func MathValueType(value string) string {
 		for _, a := range args {
 			at := MathValueTypeForArg(a)
 			if at == "" {
-				return ""
+				return "invalid"
 			}
 			if t == "" {
 				t = at
@@ -114,7 +125,7 @@ func MathValueType(value string) string {
 				if (t == "length" && at == "percentage") || (t == "percentage" && at == "length") {
 					t = "length-percentage"
 				} else {
-					return ""
+					return "invalid"
 				}
 			}
 		}
@@ -124,6 +135,9 @@ func MathValueType(value string) string {
 }
 
 func MathTypeAllowedForProperty(prop, value, typ string) bool {
+	if typ == "invalid" {
+		return false
+	}
 	low := strings.ToLower(value)
 	if prop == "transform" || prop == "translate" || prop == "rotate" || prop == "scale" {
 		// Validate the type expected by the first transform function.

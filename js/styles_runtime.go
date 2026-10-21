@@ -502,6 +502,9 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		return
 	}
 	if val != "" {
+		if typ := style.MathValueType(val); typ != "" && !style.MathTypeAllowedForProperty(prop, val, typ) {
+			return
+		}
 		val = style.NormalizeMathSerialization(val)
 		if typ := style.MathValueType(val); typ != "" && !style.MathTypeAllowedForProperty(prop, val, typ) {
 			return

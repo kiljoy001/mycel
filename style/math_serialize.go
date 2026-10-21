@@ -17,7 +17,7 @@ func formatMathNumber(v float64) string {
 	if math.IsInf(v, -1) {
 		return "-infinity"
 	}
-	return strconv.FormatFloat(v, 'g', 12, 64)
+	return strconv.FormatFloat(v, 'g', -1, 64)
 }
 
 func evalMathNumber(expr string) (float64, bool) {
@@ -39,7 +39,7 @@ func evalMathNumber(expr string) (float64, bool) {
 
 func parseMathValue(arg string) (float64, string, bool) {
 	a := strings.TrimSpace(strings.ToLower(arg))
-	for _, u := range []string{"deg", "grad", "rad", "turn", "ms", "s", "cm", "mm", "q", "in", "pt", "pc", "em", "rem", "dppx", "dpi", "dpcm", "px", "x", "%"} {
+	for _, u := range []string{"deg", "grad", "rad", "turn", "ms", "s", "cm", "mm", "q", "in", "pt", "pc", "em", "rem", "ex", "ch", "cap", "ic", "lh", "rlh", "vw", "vh", "vmin", "vmax", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax", "dppx", "dpi", "dpcm", "px", "x", "%"} {
 		if strings.HasSuffix(a, u) {
 			f, ok := evalMathNumber(strings.TrimSpace(strings.TrimSuffix(a, u)))
 			if !ok {
@@ -78,6 +78,16 @@ func parseMathValue(arg string) (float64, string, bool) {
 				return f, u, true
 			}
 		}
+	}
+	hasLetter := false
+	for _, r := range a {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+			hasLetter = true
+			break
+		}
+	}
+	if hasLetter && a != "nan" && a != "infinity" && a != "pi" && a != "e" {
+		return 0, "", false
 	}
 	if f, ok := evalMathNumber(a); ok {
 		return f, "", true

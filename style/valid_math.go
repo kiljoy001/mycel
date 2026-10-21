@@ -127,6 +127,9 @@ func ValidMathSyntax(value string) bool {
 			break
 		}
 	}
+	if strings.ContainsAny(lower, "#@") {
+		return false
+	}
 	if !hasMath || strings.Contains(lower, "if(") || strings.Contains(lower, "attr(") || strings.Contains(lower, "var(") || strings.Contains(lower, "random(") || strings.Contains(lower, "calc-size(") {
 		return true
 	}
