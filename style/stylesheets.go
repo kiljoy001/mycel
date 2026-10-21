@@ -3074,6 +3074,9 @@ func (cs Map) Css(propName string) string {
 	if low := strings.ToLower(strings.TrimSpace(val)); strings.Contains(low, "calc(") && !IsSingleCalcExpression(low) {
 		val = ResolveNestedCalc(&cs, val)
 	}
+	if v, unit, ok := ResolveSpecialCalc(val); ok {
+		val = FormatComputedSpecial(propName, v, unit)
+	}
 
 	if IsSingleCalcExpression(val) {
 		if f, unit, err := calc(&cs, val); err == nil {

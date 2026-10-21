@@ -114,6 +114,7 @@ func IsSizingProperty(prop string) bool {
 
 func CanonicalSizing(prop, value string) (string, bool) {
 	v := strings.TrimSpace(strings.ToLower(value))
+	v = strings.ReplaceAll(v, "nan", "NaN")
 	if v == "" {
 		return "", false
 	}
