@@ -3071,6 +3071,9 @@ func (cs Map) Css(propName string) string {
 		val = ResolveRandom(val)
 	}
 	val = ResolveTreeCounting(cs, val)
+	if ContainsMathFunction(val) {
+		val = SimplifyComputedMath(&cs, propName, val)
+	}
 	if propName == "background-position" && strings.Contains(val, "%") && strings.Contains(strings.ToLower(val), "calc(") {
 		val = CanonicalizeRelativeCalcs(&cs, val)
 	} else if low := strings.ToLower(strings.TrimSpace(val)); strings.Contains(low, "calc(") && !IsSingleCalcExpression(low) {
@@ -3138,7 +3141,7 @@ func (cs Map) Css(propName string) string {
 		return CanonicalizeColor(&cs, val)
 	}
 	if ContainsMathFunction(val) {
-		val = SimplifyTypedArithmetic(&cs, propName, val)
+		val = SimplifyComputedMath(&cs, propName, val)
 		val = NormalizeMathSerialization(val)
 	}
 	return canonicalizeComputedLength(cs, propName, val)

@@ -97,6 +97,13 @@ func formatMathValue(v float64, unit string) string {
 	return formatMathNumber(v) + unit
 }
 
+func hasMathBinaryOperator(s string) bool {
+	if strings.ContainsAny(s, "*/") {
+		return true
+	}
+	return strings.Contains(s, " + ") || strings.Contains(s, " - ")
+}
+
 func mathUnitInfo(u string) (class string, factor float64, canonical string, ok bool) {
 	switch strings.ToLower(u) {
 	case "px":
@@ -280,9 +287,15 @@ func evalMathFunction(name, inner string) (string, bool) {
 		if len(vals) != 1 {
 			return "", false
 		}
+		if hasMathBinaryOperator(args[0]) {
+			return "", false
+		}
 		return formatMathValue(math.Abs(num(0)), units[0]), true
 	case "sign":
 		if len(vals) != 1 {
+			return "", false
+		}
+		if hasMathBinaryOperator(args[0]) {
 			return "", false
 		}
 		v := num(0)
@@ -382,6 +395,37 @@ func evalMathFunction(name, inner string) (string, bool) {
 		if step == 0 {
 			return "NaN", true
 		}
+		if math.IsInf(step, 0) {
+			if math.IsInf(v, 0) {
+				return "NaN", true
+			}
+			switch roundMode {
+			case "up":
+				if v > 0 {
+					return "calc(infinity)", true
+				}
+				if v < 0 || math.Signbit(v) {
+					return "-0", true
+				}
+				return "0", true
+			case "down":
+				if v < 0 {
+					return "calc(-infinity)", true
+				}
+				if v > 0 {
+					return "-0", true
+				}
+				if math.Signbit(v) {
+					return "-0", true
+				}
+				return "0", true
+			default:
+				if v < 0 || math.Signbit(v) {
+					return "-0", true
+				}
+				return "0", true
+			}
+		}
 		q := v / step
 		switch roundMode {
 		case "up":
@@ -478,6 +522,15 @@ func normalizeMathValue(v string, insideCalc bool) string {
 				i = end + 1
 				continue
 			}
+			if containsResolvableFunction(ni) || strings.Contains(strings.ToLower(ni), "round(") || strings.Contains(strings.ToLower(ni), "mod(") || strings.Contains(strings.ToLower(ni), "rem(") {
+				if insideCalc {
+					b.WriteString(ni)
+				} else {
+					b.WriteString("calc(" + ni + ")")
+				}
+				i = end + 1
+				continue
+			}
 			if f, unit, err := calc(&Map{}, "calc("+ni+")"); err == nil {
 				if unit == "rad" {
 					f = f * 180 / math.Pi
@@ -534,9 +587,12 @@ func normalizeMathValue(v string, insideCalc bool) string {
 				}
 			}
 			if res, ok := evalMathFunction(name, ni); ok {
-				if insideCalc {
+				switch {
+				case strings.HasPrefix(res, "calc(") && strings.HasSuffix(res, ")"):
 					b.WriteString(res)
-				} else {
+				case insideCalc:
+					b.WriteString(res)
+				default:
 					b.WriteString("calc(" + res + ")")
 				}
 			} else {

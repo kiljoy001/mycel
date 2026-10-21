@@ -16,10 +16,11 @@ type typedDim struct {
 	time   float64
 	res    float64
 	pct    float64
+	fr     float64
 }
 
 func (d typedDim) zero() bool {
-	return d.length == 0 && d.angle == 0 && d.time == 0 && d.res == 0 && d.pct == 0
+	return d.length == 0 && d.angle == 0 && d.time == 0 && d.res == 0 && d.pct == 0 && d.fr == 0
 }
 
 func (d typedDim) add(o typedDim) typedDim {
@@ -29,6 +30,7 @@ func (d typedDim) add(o typedDim) typedDim {
 		time:   d.time + o.time,
 		res:    d.res + o.res,
 		pct:    d.pct + o.pct,
+		fr:     d.fr + o.fr,
 	}
 }
 
@@ -39,6 +41,7 @@ func (d typedDim) sub(o typedDim) typedDim {
 		time:   d.time - o.time,
 		res:    d.res - o.res,
 		pct:    d.pct - o.pct,
+		fr:     d.fr - o.fr,
 	}
 }
 
@@ -47,8 +50,9 @@ func (d typedDim) equal(o typedDim) bool {
 }
 
 type typedVal struct {
-	v float64
-	d typedDim
+	v    float64
+	d    typedDim
+	hint string
 }
 
 // SimplifyTypedArithmetic evaluates calc()/min()/max()/clamp() expressions
@@ -68,8 +72,32 @@ func SimplifyTypedArithmetic(cs *Map, prop, value string) string {
 }
 
 type typedSimplifier struct {
-	cs   *Map
-	prop string
+	cs       *Map
+	prop     string
+	computed bool
+}
+
+// SimplifyComputedMath evaluates math functions at computed-value time, where
+// percentage and relative-unit bases are available. Plain calc/min/max/clamp
+// expressions are left to the existing computed-value pipeline unless they
+// contain a function whose result must be resolved numerically.
+func SimplifyComputedMath(cs *Map, prop, value string) string {
+	if !ContainsMathFunction(value) {
+		return value
+	}
+	s := &typedSimplifier{cs: cs, prop: strings.ToLower(strings.TrimSpace(prop)), computed: true}
+	return s.simplify(value)
+}
+
+// SimplifyPercentMath resolves math functions whose percentage arguments need
+// an element context (containing-block width or font size) even at inline-style
+// assignment time.
+func SimplifyPercentMath(cs *Map, prop, value string) string {
+	if !strings.Contains(value, "%") || !containsResolvableFunction(value) {
+		return value
+	}
+	s := &typedSimplifier{cs: cs, prop: strings.ToLower(strings.TrimSpace(prop)), computed: true}
+	return s.simplify(value)
 }
 
 func (s *typedSimplifier) simplify(v string) string {
@@ -135,7 +163,10 @@ func matchParen(v string, open int) int {
 func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 	switch name {
 	case "calc":
-		if !strings.ContainsAny(inner, "*/") {
+		if !s.computed && !strings.ContainsAny(inner, "*/") {
+			return "", false
+		}
+		if s.computed && !containsResolvableFunction(inner) && !strings.ContainsAny(inner, "*/") {
 			return "", false
 		}
 		v, ok := s.evalExpr(inner)
@@ -144,6 +175,9 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 		}
 		return s.format(v)
 	case "min", "max", "clamp":
+		if s.computed && !containsResolvableFunction(inner) && !strings.ContainsAny(inner, "*/") {
+			return "", false
+		}
 		args := splitTopLevelArgs(inner)
 		if len(args) == 0 {
 			return "", false
@@ -212,6 +246,16 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 	return "", false
 }
 
+func containsResolvableFunction(s string) bool {
+	low := strings.ToLower(s)
+	for _, n := range []string{"abs(", "sign(", "round(", "mod(", "rem("} {
+		if strings.Contains(low, n) {
+			return true
+		}
+	}
+	return false
+}
+
 // comparable converts values to a common representation. Percentage-only
 // values remain percentages; mixed length/percentage values are resolved to
 // lengths when a basis exists.
@@ -261,7 +305,7 @@ func (s *typedSimplifier) percentBase() float64 {
 	}
 	switch s.prop {
 	case "line-height", "font-size":
-		return s.cs.FontHeight()
+		return s.cs.FontSize()
 	case "height", "min-height", "max-height", "top", "bottom":
 		if s.cs.DomTree != nil {
 			if p, ok := s.cs.DomTree.Parent(); ok {
@@ -312,19 +356,34 @@ func (s *typedSimplifier) format(v typedVal) (string, bool) {
 	case v.d.length == 1 && v.d.angle == 0 && v.d.time == 0 && v.d.res == 0 && v.d.pct == 0:
 		return formatMathValue(v.v, "px"), true
 	case v.d.pct == 1 && v.d.length == 0 && v.d.angle == 0 && v.d.time == 0 && v.d.res == 0:
-		return formatMathValue(v.v*100, "%"), true
+		n := v.v * 100
+		if r := math.Round(n); math.Abs(n-r) <= 1e-9*math.Max(1, math.Abs(n)) {
+			n = r
+		}
+		return formatMathValue(n, "%"), true
 	case v.d.angle == 1 && v.d.length == 0 && v.d.time == 0 && v.d.res == 0 && v.d.pct == 0:
 		return formatMathValue(v.v, "deg"), true
 	case v.d.time == 1 && v.d.length == 0 && v.d.angle == 0 && v.d.res == 0 && v.d.pct == 0:
 		return formatMathValue(v.v, "s"), true
 	case v.d.res == 1 && v.d.length == 0 && v.d.angle == 0 && v.d.time == 0 && v.d.pct == 0:
+		switch v.hint {
+		case "dpi":
+			return formatMathValue(v.v*96, "dpi"), true
+		case "dpcm":
+			return formatMathValue(v.v*96/2.54, "dpcm"), true
+		}
 		return formatMathValue(v.v, "dppx"), true
+	case v.d.fr == 1 && v.d.length == 0 && v.d.angle == 0 && v.d.time == 0 && v.d.res == 0 && v.d.pct == 0:
+		return formatMathValue(v.v, "fr"), true
 	}
 	return "", false
 }
 
 func (s *typedSimplifier) formatScalar(v float64, unit string) string {
 	if v == 0 {
+		if math.Signbit(v) {
+			return "-0" + unit
+		}
 		return "0" + unit
 	}
 	if math.IsNaN(v) {
@@ -418,7 +477,11 @@ func (p *typedParser) parseProduct() (typedVal, bool) {
 			return typedVal{}, false
 		}
 		if op == '*' {
-			left = typedVal{v: left.v * right.v, d: left.d.add(right.d)}
+			hint := left.hint
+			if hint == "" {
+				hint = right.hint
+			}
+			left = typedVal{v: left.v * right.v, d: left.d.add(right.d), hint: hint}
 		} else {
 			if right.v == 0 {
 				neg := math.Signbit(left.v) != math.Signbit(right.v)
@@ -534,6 +597,14 @@ func (p *typedParser) call(name, inner string) (typedVal, bool) {
 		return p.s.evalExpr(inner)
 	}
 	args := splitTopLevelArgs(inner)
+	roundMode := ""
+	if name == "round" && len(args) > 0 {
+		switch strings.ToLower(strings.TrimSpace(args[0])) {
+		case "nearest", "up", "down", "to-zero":
+			roundMode = strings.ToLower(strings.TrimSpace(args[0]))
+			args = args[1:]
+		}
+	}
 	vals := make([]typedVal, 0, len(args))
 	for _, a := range args {
 		v, ok := p.s.evalExpr(a)
@@ -547,7 +618,13 @@ func (p *typedParser) call(name, inner string) (typedVal, bool) {
 		if len(vals) != 1 {
 			return typedVal{}, false
 		}
-		return typedVal{v: math.Abs(vals[0].v), d: vals[0].d}, true
+		v := vals[0]
+		if v.d.pct != 0 {
+			if r, ok := p.s.resolvePct(v); ok {
+				v = r
+			}
+		}
+		return typedVal{v: math.Abs(v.v), d: v.d}, true
 	case "sign":
 		if len(vals) != 1 {
 			return typedVal{}, false
@@ -625,6 +702,86 @@ func (p *typedParser) call(name, inner string) (typedVal, bool) {
 			return typedVal{}, false
 		}
 		return typedVal{v: math.Sqrt(vals[0].v)}, true
+	case "round":
+		if len(vals) < 1 || len(vals) > 2 {
+			return typedVal{}, false
+		}
+		var v, step float64
+		var dim typedDim
+		if len(vals) == 2 {
+			cv, cs, ok := p.s.comparable(vals[0], vals[1])
+			if !ok {
+				return typedVal{}, false
+			}
+			v, step, dim = cv.v, cs.v, cv.d
+		} else {
+			vv, ok := p.s.resolveMixed(vals[0])
+			if !ok {
+				return typedVal{}, false
+			}
+			v, step, dim = vv.v, 1, vv.d
+		}
+		if step == 0 {
+			return typedVal{v: math.NaN(), d: dim}, true
+		}
+		if math.IsInf(step, 0) {
+			if math.IsInf(v, 0) {
+				return typedVal{v: math.NaN(), d: dim}, true
+			}
+			switch roundMode {
+			case "up":
+				if v > 0 {
+					return typedVal{v: math.Inf(1), d: dim}, true
+				}
+				if v < 0 || math.Signbit(v) {
+					return typedVal{v: math.Copysign(0, -1), d: dim}, true
+				}
+				return typedVal{v: 0, d: dim}, true
+			case "down":
+				if v < 0 {
+					return typedVal{v: math.Inf(-1), d: dim}, true
+				}
+				if v > 0 {
+					return typedVal{v: math.Copysign(0, -1), d: dim}, true
+				}
+				if math.Signbit(v) {
+					return typedVal{v: math.Copysign(0, -1), d: dim}, true
+				}
+				return typedVal{v: 0, d: dim}, true
+			default:
+				if v < 0 || math.Signbit(v) {
+					return typedVal{v: math.Copysign(0, -1), d: dim}, true
+				}
+				return typedVal{v: 0, d: dim}, true
+			}
+		}
+		q := v / step
+		switch roundMode {
+		case "up":
+			q = math.Ceil(q)
+		case "down":
+			q = math.Floor(q)
+		case "to-zero":
+			q = math.Trunc(q)
+		default:
+			q = math.Floor(q + 0.5)
+		}
+		return typedVal{v: q * step, d: dim}, true
+	case "mod", "rem":
+		if len(vals) != 2 {
+			return typedVal{}, false
+		}
+		a, b, ok := p.s.comparable(vals[0], vals[1])
+		if !ok || b.v == 0 {
+			return typedVal{v: math.NaN(), d: a.d}, true
+		}
+		var r float64
+		if name == "mod" {
+			r = a.v - b.v*math.Floor(a.v/b.v)
+		} else {
+			r = a.v - b.v*math.Trunc(a.v/b.v)
+		}
+		return typedVal{v: r, d: a.d}, true
 	case "pow":
 		if len(vals) != 2 || !vals[0].d.zero() || !vals[1].d.zero() {
 			return typedVal{}, false
@@ -682,33 +839,36 @@ func (p *typedParser) unitValue(f float64, unit string) (typedVal, bool) {
 	case "pc":
 		return typedVal{v: f * 16, d: typedDim{length: 1}}, true
 	case "em":
-		h := FontBaseSize
+		h := 16.0
 		if p.s.cs != nil {
-			h = p.s.cs.FontHeight()
+			h = p.s.cs.FontSize()
 		}
 		return typedVal{v: f * h, d: typedDim{length: 1}}, true
 	case "rem":
-		h := FontBaseSize
-		if p.s.cs != nil {
-			h = p.s.cs.FontHeight()
+		h := 16.0
+		if p.s.cs != nil && p.s.cs.DomTree != nil {
+			root := p.s.cs.DomTree.Root().Style()
+			if _, ok := root.Declarations["font-size"]; ok {
+				h = root.FontSize()
+			}
 		}
 		return typedVal{v: f * h, d: typedDim{length: 1}}, true
 	case "ex", "ch":
 		h := FontBaseSize * 0.5
 		if p.s.cs != nil {
-			h = p.s.cs.FontHeight() * 0.5
+			h = p.s.cs.FontSize() * 0.5
 		}
 		return typedVal{v: f * h, d: typedDim{length: 1}}, true
 	case "cap":
 		h := FontBaseSize * 0.7
 		if p.s.cs != nil {
-			h = p.s.cs.FontHeight() * 0.7
+			h = p.s.cs.FontSize() * 0.7
 		}
 		return typedVal{v: f * h, d: typedDim{length: 1}}, true
 	case "ic":
 		h := FontBaseSize
 		if p.s.cs != nil {
-			h = p.s.cs.FontHeight()
+			h = p.s.cs.FontSize()
 		}
 		return typedVal{v: f * h, d: typedDim{length: 1}}, true
 	case "lh":
@@ -789,12 +949,14 @@ func (p *typedParser) unitValue(f float64, unit string) (typedVal, bool) {
 		return typedVal{v: f, d: typedDim{time: 1}}, true
 	case "ms":
 		return typedVal{v: f / 1000, d: typedDim{time: 1}}, true
+	case "fr":
+		return typedVal{v: f, d: typedDim{fr: 1}}, true
 	case "dppx", "x":
-		return typedVal{v: f, d: typedDim{res: 1}}, true
+		return typedVal{v: f, d: typedDim{res: 1}, hint: "dppx"}, true
 	case "dpi":
-		return typedVal{v: f / 96, d: typedDim{res: 1}}, true
+		return typedVal{v: f / 96, d: typedDim{res: 1}, hint: "dpi"}, true
 	case "dpcm":
-		return typedVal{v: f * 2.54 / 96, d: typedDim{res: 1}}, true
+		return typedVal{v: f, d: typedDim{res: 1}, hint: "dpcm"}, true
 	}
 	return typedVal{}, false
 }

@@ -503,6 +503,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	}
 	if val != "" {
 		val = style.SimplifyTypedArithmetic(&n.Map, prop, val)
+		val = style.SimplifyPercentMath(&n.Map, prop, val)
 		if typ := style.MathValueType(val); typ != "" && !style.MathTypeAllowedForProperty(prop, val, typ) {
 			return
 		}
