@@ -85,11 +85,8 @@ func parseMathValue(arg string) (float64, string, bool) {
 }
 
 func formatMathValue(v float64, unit string) string {
-	if unit == "deg" {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return formatMathNumber(v) + " * 1deg"
-		}
-		return formatMathNumber(v) + "deg"
+	if unit != "" && (math.IsNaN(v) || math.IsInf(v, 0)) {
+		return formatMathNumber(v) + " * 1" + unit
 	}
 	if unit == "" {
 		return formatMathNumber(v)

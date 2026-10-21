@@ -109,6 +109,9 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 			} else {
 				val = n.Css(cssProp)
 			}
+			if cssProp == "transform" {
+				val = cssmodel.ComputedTransform(&n.Map, val)
+			}
 			if cssProp == "display" && n.HasAttr("hidden") {
 				val = "none"
 			}

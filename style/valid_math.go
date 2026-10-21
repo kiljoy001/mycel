@@ -245,3 +245,45 @@ func validMathNested(s string) bool {
 	}
 	return true
 }
+
+// BalanceMathParens closes math function blocks left open at the end of a
+// value. CSS tokenization implicitly closes open blocks at EOF.
+func BalanceMathParens(value string) string {
+	v := strings.TrimSpace(value)
+	low := strings.ToLower(v)
+	hasMath := false
+	for _, n := range []string{"calc(", "min(", "max(", "clamp(", "round(", "mod(", "rem(", "abs(", "sign(", "sin(", "cos(", "tan(", "asin(", "acos(", "atan(", "pow(", "sqrt(", "log(", "exp(", "hypot("} {
+		if strings.Contains(low, n) {
+			hasMath = true
+			break
+		}
+	}
+	if !hasMath {
+		return value
+	}
+	depth := 0
+	inQuote := byte(0)
+	for i := 0; i < len(v); i++ {
+		ch := v[i]
+		if inQuote != 0 {
+			if ch == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		switch ch {
+		case '\'', '"':
+			inQuote = ch
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		}
+	}
+	if depth > 0 {
+		v += strings.Repeat(")", depth)
+	}
+	return v
+}

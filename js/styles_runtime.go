@@ -498,6 +498,9 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	} else {
 		return
 	}
+	if val != "" {
+		val = style.BalanceMathParens(val)
+	}
 	if val != "" && !style.ValidMathSyntax(val) {
 		return
 	}

@@ -217,6 +217,9 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 			if !ok {
 				return "", false
 			}
+			if math.IsNaN(cv.v) || math.IsNaN(cb.v) {
+				return s.format(typedVal{v: math.NaN(), d: cv.d})
+			}
 			if name == "min" {
 				if cv.v < cb.v {
 					best = cv
@@ -665,6 +668,9 @@ func (p *typedParser) call(name, inner string) (typedVal, bool) {
 			cv, cb, ok := p.s.comparable(v, best)
 			if !ok {
 				return typedVal{}, false
+			}
+			if math.IsNaN(cv.v) || math.IsNaN(cb.v) {
+				return typedVal{v: math.NaN(), d: cv.d}, true
 			}
 			if name == "min" {
 				if cv.v < cb.v {
