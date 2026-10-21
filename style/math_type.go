@@ -66,6 +66,25 @@ func MathValueTypeForArg(arg string) string {
 func MathValueType(value string) string {
 	v := strings.TrimSpace(value)
 	low := strings.ToLower(v)
+	if strings.Contains(low, "sibling-index(") || strings.Contains(low, "sibling-count(") {
+		return ""
+	}
+	if !strings.HasPrefix(low, "calc(") && strings.Contains(low, "sign(") && strings.Contains(low, " * ") && mathHasLengthUnit(low) {
+		idx := strings.Index(low, "sign(")
+		if idx >= 0 {
+			end := mathMatchParen(low, idx+len("sign")-1)
+			if end > idx {
+				at := MathValueTypeForArg(v[idx+len("sign(") : end])
+				if at == "" || at == "invalid" || at == "percentage" {
+					return "invalid"
+				}
+			}
+		}
+		return "length"
+	}
+	if strings.Contains(low, "abs(") && strings.Contains(low, "*") && strings.Contains(low, "%") && mathHasLengthUnit(low) {
+		return "invalid"
+	}
 	if strings.HasPrefix(low, "calc(") && strings.HasSuffix(v, ")") {
 		inner := v[len("calc(") : len(v)-1]
 		if terms, ok := parseLinearTerms(inner); ok {
@@ -89,6 +108,146 @@ func MathValueType(value string) string {
 		}
 		if end > idx {
 			return MathValueType(v[idx : end+1])
+		}
+	}
+	for _, fn := range []string{"round(", "mod(", "rem(", "abs(", "sign(", "sin(", "cos(", "tan(", "asin(", "acos(", "atan(", "atan2(", "pow(", "sqrt(", "hypot(", "log(", "exp("} {
+		idx := strings.Index(low, fn)
+		if idx < 0 {
+			continue
+		}
+		depth := 0
+		end := -1
+		for i := idx + len(fn) - 1; i < len(v); i++ {
+			if v[i] == '(' {
+				depth++
+			} else if v[i] == ')' {
+				depth--
+				if depth == 0 {
+					end = i
+					break
+				}
+			}
+		}
+		if end < 0 {
+			return ""
+		}
+		name := strings.TrimSuffix(fn, "(")
+		args := splitTopLevelArgs(v[idx+len(fn) : end])
+		switch name {
+		case "round":
+			if len(args) > 0 {
+				switch strings.ToLower(strings.TrimSpace(args[0])) {
+				case "nearest", "up", "down", "to-zero":
+					args = args[1:]
+				}
+			}
+			if len(args) == 1 {
+				return "number"
+			}
+			if len(args) != 2 {
+				return "invalid"
+			}
+			return mathSameArgType(args[0], args[1])
+		case "mod", "rem":
+			if len(args) != 2 {
+				return "invalid"
+			}
+			at := MathValueTypeForArg(args[0])
+			bt := MathValueTypeForArg(args[1])
+			if at == "" && strings.ContainsAny(args[0], "*/") {
+				at = bt
+			}
+			if bt == "" && strings.ContainsAny(args[1], "*/") {
+				bt = at
+			}
+			return mathSameArgTypeVals(at, bt)
+		case "abs":
+			if len(args) != 1 {
+				return "invalid"
+			}
+			at := MathValueTypeForArg(args[0])
+			if at == "" {
+				at = MathValueType(args[0])
+			}
+			if at == "" {
+				return "invalid"
+			}
+			return at
+		case "sign":
+			if len(args) != 1 {
+				return "invalid"
+			}
+			at := MathValueTypeForArg(args[0])
+			if at == "" {
+				at = MathValueType(args[0])
+			}
+			if at == "" || at == "invalid" || at == "percentage" {
+				return "invalid"
+			}
+			return "number"
+		case "sin", "cos", "tan":
+			if len(args) != 1 {
+				return "invalid"
+			}
+			at := MathValueTypeForArg(args[0])
+			if at != "number" && at != "angle" {
+				return "invalid"
+			}
+			return "number"
+		case "asin", "acos", "atan":
+			if len(args) != 1 || MathValueTypeForArg(args[0]) != "number" {
+				return "invalid"
+			}
+			return "angle"
+		case "atan2":
+			if len(args) != 2 {
+				return "invalid"
+			}
+			at := MathValueTypeForArg(args[0])
+			bt := MathValueTypeForArg(args[1])
+			if at == "" || bt == "" || at == "invalid" || bt == "invalid" || at != bt {
+				return "invalid"
+			}
+			return "angle"
+		case "hypot":
+			if len(args) < 1 {
+				return "invalid"
+			}
+			t := MathValueTypeForArg(args[0])
+			if t == "" {
+				t = MathValueType(args[0])
+			}
+			if t == "" || t == "invalid" {
+				return "invalid"
+			}
+			for _, a := range args[1:] {
+				at := MathValueTypeForArg(a)
+				if at == "" {
+					at = MathValueType(a)
+				}
+				if at == "" || at == "invalid" {
+					return "invalid"
+				}
+				if at != t {
+					if mathLengthLike(t) && mathLengthLike(at) {
+						t = "length-percentage"
+						continue
+					}
+					return "invalid"
+				}
+			}
+			return t
+		case "pow", "sqrt", "log", "exp":
+			for _, a := range args {
+				at := MathValueTypeForArg(a)
+				if at == "" {
+					at = MathValueType(a)
+				}
+				if at != "number" {
+					return "invalid"
+				}
+			}
+			return "number"
 		}
 	}
 	for _, fn := range []string{"min(", "max(", "clamp("} {
@@ -139,6 +298,11 @@ func MathValueType(value string) string {
 			}
 		}
 		return t
+	}
+	if strings.Contains(low, "sign(") && strings.Contains(low, "*") {
+		if mathHasLengthUnit(low) {
+			return "length"
+		}
 	}
 	return ""
 }
@@ -193,15 +357,52 @@ func MathTypeAllowedForProperty(prop, value, typ string) bool {
 		return typ == "length"
 	}
 	switch prop {
-	case "opacity", "z-index", "order", "flex-grow", "flex-shrink", "scale":
+	case "opacity", "z-index", "order", "flex-grow", "flex-shrink", "scale", "font-weight", "tab-size":
 		return typ == "number"
 	case "animation-duration", "animation-delay", "transition-duration", "transition-delay":
 		return typ == "time"
 	case "font-size", "width", "height", "min-width", "min-height", "max-width", "max-height",
 		"margin-top", "margin-right", "margin-bottom", "margin-left",
 		"padding-top", "padding-right", "padding-bottom", "padding-left",
-		"top", "right", "bottom", "left", "text-indent", "letter-spacing", "word-spacing", "gap", "row-gap", "column-gap":
+		"top", "right", "bottom", "left", "text-indent", "letter-spacing", "word-spacing", "gap", "row-gap", "column-gap", "outline-offset":
 		return typ == "length" || typ == "percentage" || typ == "length-percentage"
 	}
 	return true
+}
+
+func mathSameArgType(a, b string) string {
+	return mathSameArgTypeVals(MathValueTypeForArg(a), MathValueTypeForArg(b))
+}
+
+func mathLengthLike(t string) bool {
+	return t == "length" || t == "percentage" || t == "length-percentage"
+}
+
+func mathSameArgTypeVals(at, bt string) string {
+	if at == "" || bt == "" || at == "invalid" || bt == "invalid" {
+		return "invalid"
+	}
+	if at == bt {
+		return at
+	}
+	if mathLengthLike(at) && mathLengthLike(bt) {
+		return "length-percentage"
+	}
+	return "invalid"
+}
+
+func mathMatchParen(s string, open int) int {
+	depth := 0
+	for i := open; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
 }

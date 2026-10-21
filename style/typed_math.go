@@ -360,6 +360,11 @@ func (s *typedSimplifier) resolveMixed(v typedVal) (typedVal, bool) {
 }
 
 func (s *typedSimplifier) resolvePct(v typedVal) (typedVal, bool) {
+	if v.v == 0 {
+		v.d.length += v.d.pct
+		v.d.pct = 0
+		return v, true
+	}
 	base := s.percentBase()
 	if base <= 0 || math.IsNaN(base) || math.IsInf(base, 0) {
 		return typedVal{}, false
@@ -908,7 +913,10 @@ func (p *typedParser) call(name, inner string) (typedVal, bool) {
 			return typedVal{}, false
 		}
 		a, b, ok := p.s.comparable(vals[0], vals[1])
-		if !ok || b.v == 0 {
+		if !ok {
+			return typedVal{}, false
+		}
+		if b.v == 0 {
 			return typedVal{v: math.NaN(), d: a.d}, true
 		}
 		var r float64

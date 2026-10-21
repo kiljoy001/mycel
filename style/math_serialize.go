@@ -515,7 +515,7 @@ func NormalizeMathSerialization(value string) string {
 	return normalizeMathValue(value, false)
 }
 
-var reSimpleMathValue = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[a-zA-Z%]+)?$`)
+var reSimpleMathValue = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?(?:[a-zA-Z%]+)?$`)
 
 func simpleMathValue(s string) bool {
 	return reSimpleMathValue.MatchString(strings.TrimSpace(s))
@@ -701,6 +701,9 @@ func parseLinearTerms(s string) (map[string]float64, bool) {
 	start := 0
 	for i := 1; i < len(t); i++ {
 		if t[i] == '+' || t[i] == '-' {
+			if i > 0 && (t[i-1] == 'e' || t[i-1] == 'E') {
+				continue
+			}
 			parts = append(parts, strings.TrimSpace(t[start:i]))
 			start = i
 		}

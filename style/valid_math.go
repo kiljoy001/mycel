@@ -9,7 +9,8 @@ import (
 var reFuncCall = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9-]*\(`)
 var reNumericUnit = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)([a-zA-Z%]+)$`)
 var reCSSComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
-var reExponentUnit = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)[eE][+-]?\d+$`)
+var reExpSign = regexp.MustCompile(`([0-9.])([eE])([+-])([0-9])`)
+var reExponentUnit = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)[eE][+-]?\d+[a-zA-Z%]*$`)
 
 func knownUnit(u string) bool {
 	switch strings.ToLower(u) {
@@ -53,11 +54,15 @@ func validMathExpression(arg string) bool {
 	if strings.HasPrefix(a, "*") || strings.HasPrefix(a, "/") {
 		return false
 	}
+	if strings.HasPrefix(a, "+ ") || strings.HasPrefix(a, "- ") {
+		return false
+	}
 	if len(strings.Fields(a)) > 1 && !strings.ContainsAny(a, "+-*/") && !strings.Contains(a, "(") {
 		return false
 	}
 	// Reject invalid numeric units, while allowing constants and identifiers.
-	for _, tok := range strings.FieldsFunc(a, func(r rune) bool {
+	tokenSrc := reExpSign.ReplaceAllString(a, "$1$2$4")
+	for _, tok := range strings.FieldsFunc(tokenSrc, func(r rune) bool {
 		return r == ' ' || r == '+' || r == '-' || r == '*' || r == '/' || r == '(' || r == ')' || r == ','
 	}) {
 		t := strings.TrimSpace(tok)
@@ -224,6 +229,11 @@ func validMathValue(v string) bool {
 					startArg = 1
 				}
 			}
+			if name == "round" && startArg == 0 && len(args) == 1 && hasDimensionedNumber(args[0]) {
+				// The implicit step is the unitless value 1, so a single
+				// dimensioned argument has incompatible types.
+				return false
+			}
 			for _, a := range args[startArg:] {
 				if !validMathExpression(a) || !validMathNested(a) {
 					return false
@@ -292,4 +302,15 @@ func BalanceMathParens(value string) string {
 // StripCSSComments removes CSS comment tokens from a declaration value.
 func StripCSSComments(value string) string {
 	return reCSSComment.ReplaceAllString(value, " ")
+}
+
+func hasDimensionedNumber(s string) bool {
+	for _, tok := range strings.FieldsFunc(s, func(r rune) bool {
+		return r == ' ' || r == '+' || r == '-' || r == '*' || r == '/' || r == '(' || r == ')' || r == ','
+	}) {
+		if reNumericUnit.MatchString(tok) {
+			return true
+		}
+	}
+	return false
 }
