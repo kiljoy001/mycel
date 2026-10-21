@@ -68,8 +68,47 @@ func (p *specialParser) number() (float64, string, bool) {
 		p.i++
 		return f, "%", true
 	}
-	u := p.ident()
-	return f, normalizeSpecialUnit(u), true
+	u := strings.ToLower(p.ident())
+	switch u {
+	case "rad":
+		f = f * 180 / math.Pi
+		u = "deg"
+	case "grad":
+		f = f * 0.9
+		u = "deg"
+	case "turn":
+		f = f * 360
+		u = "deg"
+	case "ms":
+		f = f / 1000
+		u = "s"
+	case "cm":
+		f = f * 96 / 2.54
+		u = "px"
+	case "mm":
+		f = f * 96 / 25.4
+		u = "px"
+	case "q":
+		f = f * 96 / 101.6
+		u = "px"
+	case "in":
+		f = f * 96
+		u = "px"
+	case "pt":
+		f = f * 96 / 72
+		u = "px"
+	case "pc":
+		f = f * 16
+		u = "px"
+	case "dpi":
+		u = "dppx"
+	case "dpcm":
+		f = f * 2.54
+		u = "dppx"
+	case "x":
+		u = "dppx"
+	}
+	return f, u, true
 }
 
 func (p *specialParser) expr() (float64, string, bool) {

@@ -117,6 +117,9 @@ func MathValueType(value string) string {
 		for _, a := range args {
 			at := MathValueTypeForArg(a)
 			if at == "" {
+				if strings.ContainsAny(a, "*/") {
+					continue
+				}
 				return "invalid"
 			}
 			if t == "" {

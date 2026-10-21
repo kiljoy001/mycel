@@ -123,6 +123,9 @@ func evalMathFunction(name, inner string) (string, bool) {
 	for _, a := range args {
 		v, u, ok := parseMathValue(a)
 		if !ok {
+			v, u, ok = evalSpecialExpression(strings.TrimSpace(a))
+		}
+		if !ok {
 			return "", false
 		}
 		vals = append(vals, v)
@@ -298,13 +301,13 @@ func simpleMathValue(s string) bool {
 func normalizeMathValue(v string, insideCalc bool) string {
 	var b strings.Builder
 	for i := 0; i < len(v); {
-		if !(v[i] == '_' || v[i] == '-' || (v[i] >= 'a' && v[i] <= 'z') || (v[i] >= 'A' && v[i] <= 'Z')) {
+		if !(v[i] == '_' || v[i] == '-' || (v[i] >= 'a' && v[i] <= 'z') || (v[i] >= 'A' && v[i] <= 'Z') || (v[i] >= '0' && v[i] <= '9')) {
 			b.WriteByte(v[i])
 			i++
 			continue
 		}
 		start := i
-		for i < len(v) && (v[i] == '_' || v[i] == '-' || (v[i] >= 'a' && v[i] <= 'z') || (v[i] >= 'A' && v[i] <= 'Z')) {
+		for i < len(v) && (v[i] == '_' || v[i] == '-' || (v[i] >= 'a' && v[i] <= 'z') || (v[i] >= 'A' && v[i] <= 'Z') || (v[i] >= '0' && v[i] <= '9')) {
 			i++
 		}
 		name := strings.ToLower(v[start:i])
