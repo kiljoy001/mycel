@@ -3173,6 +3173,15 @@ func (cs Map) Css(propName string) string {
 	if isColorProperty(propName) {
 		return CanonicalizeColor(&cs, val)
 	}
+	if propName == "opacity" {
+		if f, err := strconv.ParseFloat(strings.TrimSpace(val), 64); err == nil {
+			if math.IsNaN(f) || f < 0 {
+				val = "0"
+			} else if f > 1 {
+				val = "1"
+			}
+		}
+	}
 	if IsIntegerProperty(propName) {
 		n := strings.TrimSpace(val)
 		if strings.HasPrefix(strings.ToLower(n), "calc(") && strings.HasSuffix(n, ")") {
