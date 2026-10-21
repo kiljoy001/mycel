@@ -2622,7 +2622,7 @@ func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 		return calc(cs, l)
 	}
 
-	for _, suffix := range []string{"cqmin", "cqmax", "cqw", "cqh", "cqi", "cqb", "dvi", "dvb", "svi", "svb", "lvi", "lvb", "vi", "vb", "rem", "rlh", "lh", "cap", "ic", "ch", "em", "ex", "vw", "vh", "vmin", "vmax", "cm", "mm", "in", "pt", "pc", "px", "%"} {
+	for _, suffix := range []string{"cqmin", "cqmax", "cqw", "cqh", "cqi", "cqb", "dvi", "dvb", "svi", "svb", "lvi", "lvb", "vi", "vb", "rem", "rlh", "lh", "cap", "ic", "ch", "em", "ex", "vw", "vh", "vmin", "vmax", "cm", "mm", "q", "in", "pt", "pc", "px", "%"} {
 		if strings.HasSuffix(l, suffix) {
 			if s = strings.TrimSuffix(l, suffix); s != "" {
 				f, err = strconv.ParseFloat(s, 64)
@@ -2722,6 +2722,8 @@ func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 		f *= 96 / 2.54
 	case "mm":
 		f *= 96 / 25.4
+	case "q":
+		f *= 96 / 101.6
 	case "in":
 		f *= 96
 	case "pt":
@@ -3069,6 +3071,9 @@ func (cs Map) Css(propName string) string {
 		val = ResolveRandom(val)
 	}
 	val = ResolveTreeCounting(cs, val)
+	if low := strings.ToLower(strings.TrimSpace(val)); strings.Contains(low, "calc(") && !strings.HasPrefix(low, "calc(") {
+		val = ResolveNestedCalc(&cs, val)
+	}
 
 	if strings.Contains(val, "calc(") {
 		if f, unit, err := calc(&cs, val); err == nil {
@@ -3105,7 +3110,7 @@ func (cs Map) Css(propName string) string {
 	if isColorProperty(propName) {
 		return CanonicalizeColor(&cs, val)
 	}
-	return val
+	return canonicalizeComputedLength(cs, propName, val)
 }
 
 func (cs Map) ResolveVars(val string) string {

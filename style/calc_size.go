@@ -2,6 +2,7 @@ package style
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -161,4 +162,81 @@ func splitCalcSizeArgs(s string) []string {
 
 func FormatCalcSizePx(f float64) string {
 	return strconv.FormatFloat(f, 'f', -1, 64) + "px"
+}
+
+func isComputedLengthProperty(prop string) bool {
+	switch prop {
+	case "width", "height", "min-width", "min-height", "max-width", "max-height",
+		"inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size",
+		"top", "right", "bottom", "left", "font-size", "letter-spacing", "word-spacing",
+		"border-radius", "border-top-left-radius", "border-top-right-radius", "border-bottom-left-radius", "border-bottom-right-radius",
+		"outline-width", "outline-offset", "text-indent", "gap", "row-gap", "column-gap", "flex-basis":
+		return true
+	}
+	for _, p := range []string{"margin-", "padding-", "border-", "inset-", "scroll-margin-", "scroll-padding-"} {
+		if strings.HasPrefix(prop, p) && (strings.HasSuffix(prop, "-width") || strings.Contains(p, "margin") || strings.Contains(p, "padding") || strings.Contains(p, "inset")) {
+			return true
+		}
+	}
+	return false
+}
+
+func canonicalizeComputedLength(cs Map, prop, val string) string {
+	if !isComputedLengthProperty(prop) || val == "" || strings.ContainsAny(val, "()") {
+		return val
+	}
+	low := strings.ToLower(strings.TrimSpace(val))
+	switch low {
+	case "auto", "none", "normal", "inherit", "initial", "unset", "revert", "revert-layer":
+		return val
+	}
+	if f, unit, err := ParseLength(&cs, val); err == nil && unit != "" && unit != "%" && unit != "fr" {
+		return FormatCalcSizePx(f)
+	}
+	return val
+}
+
+func ResolveNestedCalc(cs *Map, value string) string {
+	v := value
+	for {
+		low := strings.ToLower(v)
+		idx := strings.Index(low, "calc(")
+		if idx < 0 {
+			return v
+		}
+		depth := 0
+		end := -1
+		for i := idx + len("calc("); i < len(v); i++ {
+			if v[i] == '(' {
+				depth++
+			} else if v[i] == ')' {
+				if depth == 0 {
+					end = i
+					break
+				}
+				depth--
+			}
+		}
+		if end < 0 {
+			return v
+		}
+		f, unit, err := calc(cs, v[idx:end+1])
+		if err != nil {
+			return v
+		}
+		var repl string
+		switch unit {
+		case "px":
+			repl = fmt.Sprintf("%gpx", f)
+		case "%":
+			repl = fmt.Sprintf("%g%%", f)
+		case "rad":
+			repl = fmt.Sprintf("%gdeg", f*180/math.Pi)
+		case "":
+			repl = fmt.Sprintf("%g", f)
+		default:
+			repl = fmt.Sprintf("%g%s", f, unit)
+		}
+		v = v[:idx] + repl + v[end+1:]
+	}
 }
