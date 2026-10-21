@@ -134,6 +134,12 @@ func CanonicalSizing(prop, value string) (string, bool) {
 		}
 		return "", false
 	}
+	if strings.HasPrefix(v, "calc-size(") {
+		if !strings.HasSuffix(v, ")") {
+			return "", false
+		}
+		return v, true
+	}
 	if strings.HasPrefix(v, "calc(") || strings.HasPrefix(v, "min(") || strings.HasPrefix(v, "max(") || strings.HasPrefix(v, "clamp(") {
 		if !strings.HasSuffix(v, ")") {
 			return "", false

@@ -573,6 +573,9 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	}
 
 	oldVal := animationStyleValue(n, prop)
+	if oldVal == "" && val != "" {
+		oldVal = n.Css(prop)
+	}
 	styleAttr := n.Attr("style")
 	decls := parseInlineStyle(styleAttr)
 

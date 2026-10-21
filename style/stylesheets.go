@@ -3007,6 +3007,11 @@ func (cs Map) Css(propName string) string {
 	if phys := physicalLogicalProperty(cs, propName); phys != propName {
 		val = cs.RawCss(phys)
 	}
+	if strings.Contains(val, "calc-size(") {
+		if f, _, ok := ResolveCalcSize(&cs, propName, val); ok {
+			val = FormatCalcSizePx(f)
+		}
+	}
 	if val == "" && strings.HasPrefix(propName, "border-") && strings.HasSuffix(propName, "-color") {
 		val = cs.BorderColor()
 	}
@@ -3146,7 +3151,7 @@ func (cs Map) resolveVarsInternal(val string, activeVars map[string]bool) string
 func isInheritable(prop string) bool {
 	// Very incomplete list of inheritable properties
 	switch prop {
-	case "color", "font-family", "font-size", "font-style", "font-variant", "font-weight", "letter-spacing", "line-height", "text-align", "text-indent", "text-transform", "visibility", "white-space", "word-spacing", "writing-mode", "direction":
+	case "color", "font-family", "font-size", "font-style", "font-variant", "font-weight", "letter-spacing", "line-height", "text-align", "text-indent", "text-transform", "visibility", "white-space", "word-spacing", "writing-mode", "direction", "interpolate-size":
 		return true
 	}
 	return false

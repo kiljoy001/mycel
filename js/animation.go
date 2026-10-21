@@ -320,8 +320,11 @@ func (js *JS) animatedValue(n *nodes.Node, prop, base string) (string, bool) {
 			if prop == "opacity" && strings.EqualFold(strings.TrimSpace(tr.from), "initial") {
 				tr.from = "1"
 			}
+			if fv, ok, compatible := interpolateSizing(n, prop, tr.from, tr.to, p); ok && compatible {
+				return fv, true
+			}
 			if !canInterpolate(prop, tr.from, tr.to) && !tr.allowDiscrete {
-				return tr.to, true
+				return js.finishAnimated(n, prop, tr.to), true
 			}
 			return js.finishAnimated(n, prop, interpolateValues(prop, tr.from, tr.to, p)), true
 		}
@@ -405,6 +408,9 @@ func interpolateKeyframes(prop, base string, n *nodes.Node, kfs []animKeyframe, 
 	tv = resolveInherited(n, prop, tv)
 	fv = resolveInitial(n, prop, fv)
 	tv = resolveInitial(n, prop, tv)
+	if v, ok, compatible := interpolateSizing(n, prop, fv, tv, local); ok && compatible {
+		return v, true
+	}
 	if from.composite == "add" || from.composite == "accumulate" {
 		fv = addValues(prop, base, fv)
 	}
@@ -582,6 +588,11 @@ func (js *JS) resolveAnimatedLength(n *nodes.Node, prop, val string) string {
 	if strings.Contains(low, "infinity") || strings.Contains(low, "nan") {
 		return "NaNpx"
 	}
+	if strings.Contains(low, "calc-size(") {
+		if f, _, ok := style.ResolveCalcSize(&n.Map, prop, val); ok {
+			return style.FormatCalcSizePx(f)
+		}
+	}
 	if !strings.Contains(val, "calc(") {
 		f, unit, err := simpleLength(val)
 		if err != nil {
@@ -663,6 +674,12 @@ func resolveInitial(n *nodes.Node, prop, val string) string {
 	if prop == "opacity" {
 		return "1"
 	}
+	if style.IsSizingProperty(prop) {
+		if strings.HasPrefix(prop, "max-") {
+			return "none"
+		}
+		return "auto"
+	}
 	if style.IsColorProperty(prop) {
 		if low == "unset" {
 			if p := n.ParentNode(); p != nil {
@@ -702,6 +719,59 @@ func canInterpolate(prop, from, to string) bool {
 		if m2, ok2 := parseLinear(to); ok2 {
 			return canCombineUnits(m1, m2)
 		}
+	}
+	return false
+}
+
+func sizingInfo(n *nodes.Node, prop, val string) (float64, string, bool) {
+	if n == nil || !style.IsSizingProperty(prop) {
+		return 0, "", false
+	}
+	v := strings.TrimSpace(val)
+	low := strings.ToLower(v)
+	if strings.Contains(low, "calc-size(") {
+		return style.ResolveCalcSize(&n.Map, prop, v)
+	}
+	switch low {
+	case "auto", "min-content", "max-content", "fit-content", "stretch":
+		return style.ResolveCalcSize(&n.Map, prop, "calc-size("+low+", size)")
+	}
+	if f, unit, err := style.ParseLength(&n.Map, v); err == nil {
+		if unit == "%" || unit == "" || unit == "px" {
+			return f, "length", true
+		}
+		if unit != "" {
+			return f, "length", true
+		}
+	}
+	return 0, "", false
+}
+
+func interpolateSizing(n *nodes.Node, prop, from, to string, p float64) (string, bool, bool) {
+	lowF, lowT := strings.ToLower(from), strings.ToLower(to)
+	if !strings.Contains(lowF, "calc-size(") && !strings.Contains(lowT, "calc-size(") &&
+		!isIntrinsicKeyword(lowF) && !isIntrinsicKeyword(lowT) {
+		return "", false, true
+	}
+	f1, k1, ok1 := sizingInfo(n, prop, from)
+	f2, k2, ok2 := sizingInfo(n, prop, to)
+	if !ok1 || !ok2 {
+		return "", false, false
+	}
+	allowKeywords := n != nil && strings.EqualFold(strings.TrimSpace(n.Css("interpolate-size")), "allow-keywords")
+	keywordKind := func(k string) bool { return k != "length" && k != "any" }
+	if k1 != k2 && k1 != "any" && k2 != "any" {
+		if !(allowKeywords && ((k1 == "length" && keywordKind(k2)) || (k2 == "length" && keywordKind(k1)))) {
+			return "", false, false
+		}
+	}
+	return style.FormatCalcSizePx(f1 + (f2-f1)*p), true, true
+}
+
+func isIntrinsicKeyword(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "auto", "min-content", "max-content", "fit-content", "stretch":
+		return true
 	}
 	return false
 }
