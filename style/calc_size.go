@@ -246,3 +246,22 @@ func ResolveNestedCalc(cs *Map, value string) string {
 		v = v[:idx] + repl + v[end+1:]
 	}
 }
+
+func IsSingleCalcExpression(v string) bool {
+	s := strings.TrimSpace(strings.ToLower(v))
+	if !strings.HasPrefix(s, "calc(") {
+		return false
+	}
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == '(' {
+			depth++
+		} else if s[i] == ')' {
+			depth--
+			if depth == 0 {
+				return i == len(s)-1
+			}
+		}
+	}
+	return false
+}

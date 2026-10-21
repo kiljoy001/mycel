@@ -3071,11 +3071,11 @@ func (cs Map) Css(propName string) string {
 		val = ResolveRandom(val)
 	}
 	val = ResolveTreeCounting(cs, val)
-	if low := strings.ToLower(strings.TrimSpace(val)); strings.Contains(low, "calc(") && !strings.HasPrefix(low, "calc(") {
+	if low := strings.ToLower(strings.TrimSpace(val)); strings.Contains(low, "calc(") && !IsSingleCalcExpression(low) {
 		val = ResolveNestedCalc(&cs, val)
 	}
 
-	if strings.Contains(val, "calc(") {
+	if IsSingleCalcExpression(val) {
 		if f, unit, err := calc(&cs, val); err == nil {
 			if unit == "rad" {
 				// Convert back to deg for serialization
