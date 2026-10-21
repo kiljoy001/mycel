@@ -485,6 +485,11 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	}
 	prop = strings.ToLower(strings.TrimSpace(prop))
 	val = strings.TrimSpace(val)
+	if resolved, ok := js.resolveAttrFunction(n, prop, val); ok {
+		val = resolved
+	} else {
+		return
+	}
 	if prop == "display" && val != "" {
 		canon, ok := style.CanonicalDisplay(val)
 		if !ok {
