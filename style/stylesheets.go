@@ -2888,8 +2888,125 @@ func (cs Map) RawCss(propName string) string {
 	return ""
 }
 
+func physicalLogicalProperty(cs Map, prop string) string {
+	vertical := false
+	wm := strings.ToLower(strings.TrimSpace(cs.RawCss("writing-mode")))
+	if strings.HasPrefix(wm, "vertical") || strings.HasPrefix(wm, "sideways") {
+		vertical = true
+	}
+	rtl := strings.EqualFold(strings.TrimSpace(cs.RawCss("direction")), "rtl")
+	mapProp := func(base, horizontalStart, horizontalEnd, verticalStart, verticalEnd string, start bool) string {
+		if !vertical {
+			if start == rtl {
+				return base + horizontalEnd
+			}
+			return base + horizontalStart
+		}
+		if start {
+			return base + verticalStart
+		}
+		return base + verticalEnd
+	}
+	switch prop {
+	case "inline-size":
+		if vertical {
+			return "height"
+		}
+		return "width"
+	case "block-size":
+		if vertical {
+			return "width"
+		}
+		return "height"
+	case "min-inline-size":
+		if vertical {
+			return "min-height"
+		}
+		return "min-width"
+	case "max-inline-size":
+		if vertical {
+			return "max-height"
+		}
+		return "max-width"
+	case "min-block-size":
+		if vertical {
+			return "min-width"
+		}
+		return "min-height"
+	case "max-block-size":
+		if vertical {
+			return "max-width"
+		}
+		return "max-height"
+	case "margin-inline-start":
+		return mapProp("margin-", "left", "right", "top", "bottom", true)
+	case "margin-inline-end":
+		return mapProp("margin-", "left", "right", "top", "bottom", false)
+	case "margin-block-start":
+		if vertical {
+			return "margin-right"
+		}
+		return "margin-top"
+	case "margin-block-end":
+		if vertical {
+			return "margin-left"
+		}
+		return "margin-bottom"
+	case "padding-inline-start":
+		return mapProp("padding-", "left", "right", "top", "bottom", true)
+	case "padding-inline-end":
+		return mapProp("padding-", "left", "right", "top", "bottom", false)
+	case "padding-block-start":
+		if vertical {
+			return "padding-right"
+		}
+		return "padding-top"
+	case "padding-block-end":
+		if vertical {
+			return "padding-left"
+		}
+		return "padding-bottom"
+	case "inset-inline-start":
+		return mapProp("", "left", "right", "top", "bottom", true)
+	case "inset-inline-end":
+		return mapProp("", "left", "right", "top", "bottom", false)
+	case "inset-block-start":
+		if vertical {
+			return "right"
+		}
+		return "top"
+	case "inset-block-end":
+		if vertical {
+			return "left"
+		}
+		return "bottom"
+	case "border-inline-start-width":
+		return mapProp("border-", "left", "right", "top", "bottom", true) + "-width"
+	case "border-inline-end-width":
+		return mapProp("border-", "left", "right", "top", "bottom", false) + "-width"
+	case "border-block-start-width":
+		if vertical {
+			return "border-right-width"
+		}
+		return "border-top-width"
+	case "border-block-end-width":
+		if vertical {
+			return "border-left-width"
+		}
+		return "border-bottom-width"
+	case "border-inline-start-color":
+		return mapProp("border-", "left", "right", "top", "bottom", true) + "-color"
+	case "border-inline-end-color":
+		return mapProp("border-", "left", "right", "top", "bottom", false) + "-color"
+	}
+	return prop
+}
+
 func (cs Map) Css(propName string) string {
 	val := cs.RawCss(propName)
+	if phys := physicalLogicalProperty(cs, propName); phys != propName {
+		val = cs.RawCss(phys)
+	}
 	if val == "" && strings.HasPrefix(propName, "border-") && strings.HasSuffix(propName, "-color") {
 		val = cs.BorderColor()
 	}
@@ -3029,7 +3146,7 @@ func (cs Map) resolveVarsInternal(val string, activeVars map[string]bool) string
 func isInheritable(prop string) bool {
 	// Very incomplete list of inheritable properties
 	switch prop {
-	case "color", "font-family", "font-size", "font-style", "font-variant", "font-weight", "letter-spacing", "line-height", "text-align", "text-indent", "text-transform", "visibility", "white-space", "word-spacing":
+	case "color", "font-family", "font-size", "font-style", "font-variant", "font-weight", "letter-spacing", "line-height", "text-align", "text-indent", "text-transform", "visibility", "white-space", "word-spacing", "writing-mode", "direction":
 		return true
 	}
 	return false
