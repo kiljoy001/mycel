@@ -628,6 +628,14 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		}
 	}
 
+	if prop == "font-size" && strings.EqualFold(n.Data(), "html") {
+		fs := strings.TrimSpace(val)
+		if strings.HasSuffix(strings.ToLower(fs), "px") {
+			if f, err := strconv.ParseFloat(strings.TrimSpace(fs[:len(fs)-2]), 64); err == nil {
+				style.SetRootFontSize(n.Root(), f)
+			}
+		}
+	}
 	oldVal := animationStyleValue(n, prop)
 	if oldVal == "" && val != "" {
 		oldVal = n.Css(prop)

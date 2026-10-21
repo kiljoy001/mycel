@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode"
 
 	"9fans.net/go/draw"
@@ -28,6 +29,28 @@ var dui *duit.DUI
 var availableFontNames []string
 
 const FontBaseSize = 12.0
+
+var rootFontOverrides = struct {
+	sync.RWMutex
+	m map[DomTree]float64
+}{m: make(map[DomTree]float64)}
+
+// SetRootFontSize records an updated root font size for rem resolution.
+func SetRootFontSize(root DomTree, px float64) {
+	if root == nil || px <= 0 {
+		return
+	}
+	rootFontOverrides.Lock()
+	rootFontOverrides.m[root] = px
+	rootFontOverrides.Unlock()
+}
+
+func rootFontOverride(root DomTree) (float64, bool) {
+	rootFontOverrides.RLock()
+	px, ok := rootFontOverrides.m[root]
+	rootFontOverrides.RUnlock()
+	return px, ok
+}
 
 var WindowWidth = 1280
 var HTTPContentLanguage string
@@ -2650,6 +2673,10 @@ func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 				f *= cs.FontSize()
 			} else {
 				root := cs.DomTree.Root()
+				if px, ok := rootFontOverride(root); ok {
+					f *= px
+					break
+				}
 				rootStyle := root.Style()
 				h := rootStyle.FontSize()
 				if len(rootStyle.Declarations) == 0 {
@@ -3133,6 +3160,9 @@ func (cs Map) Css(propName string) string {
 		val = FormatComputedSpecial(propName, math.NaN(), "")
 	}
 
+	if strings.Contains(strings.ToLower(val), "calc(") && strings.Contains(strings.ToLower(val), "em") && strings.Contains(val, "%") {
+		val = CanonicalizeRelativeCalcs(&cs, val)
+	}
 	if IsSingleCalcExpression(val) {
 		inner := strings.TrimSpace(val[len("calc(") : len(val)-1])
 		if simpleMathValue(inner) && strings.Contains(inner, "%") && PercentResolvesForProperty(propName) {
