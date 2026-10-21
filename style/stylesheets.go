@@ -1135,7 +1135,7 @@ func (cs Map) FontSize() float64 {
 	if !ok || fs.Val == "" {
 		if cs.DomTree != nil {
 			if p, ok := cs.DomTree.Parent(); ok {
-				return p.Style().FontHeight()
+				return p.Style().FontSize()
 			}
 		}
 		return FontBaseSize
@@ -1151,7 +1151,7 @@ func (cs Map) FontSize() float64 {
 		ph := FontBaseSize
 		if cs.DomTree != nil {
 			if p, ok := cs.DomTree.Parent(); ok {
-				ph = p.Style().FontHeight()
+				ph = p.Style().FontSize()
 			}
 		}
 		return f * ph

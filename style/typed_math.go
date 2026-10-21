@@ -166,7 +166,7 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 		if !s.computed && !strings.ContainsAny(inner, "*/") {
 			return "", false
 		}
-		if s.computed && !containsResolvableFunction(inner) && !strings.ContainsAny(inner, "*/") {
+		if s.computed && !ContainsMathFunction(inner) && !strings.ContainsAny(inner, "*/") {
 			return "", false
 		}
 		v, ok := s.evalExpr(inner)
@@ -175,9 +175,6 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 		}
 		return s.format(v)
 	case "min", "max", "clamp":
-		if s.computed && !containsResolvableFunction(inner) && !strings.ContainsAny(inner, "*/") {
-			return "", false
-		}
 		args := splitTopLevelArgs(inner)
 		if len(args) == 0 {
 			return "", false
@@ -354,7 +351,7 @@ func (s *typedSimplifier) format(v typedVal) (string, bool) {
 	}
 	switch {
 	case v.d.length == 1 && v.d.angle == 0 && v.d.time == 0 && v.d.res == 0 && v.d.pct == 0:
-		return formatMathValue(v.v, "px"), true
+		return formatMathValue(cleanMathNumber(v.v), "px"), true
 	case v.d.pct == 1 && v.d.length == 0 && v.d.angle == 0 && v.d.time == 0 && v.d.res == 0:
 		n := v.v * 100
 		if r := math.Round(n); math.Abs(n-r) <= 1e-9*math.Max(1, math.Abs(n)) {
@@ -362,9 +359,20 @@ func (s *typedSimplifier) format(v typedVal) (string, bool) {
 		}
 		return formatMathValue(n, "%"), true
 	case v.d.angle == 1 && v.d.length == 0 && v.d.time == 0 && v.d.res == 0 && v.d.pct == 0:
-		return formatMathValue(v.v, "deg"), true
+		switch v.hint {
+		case "rad":
+			return formatMathValue(cleanMathNumber(v.v*math.Pi/180), "rad"), true
+		case "grad":
+			return formatMathValue(cleanMathNumber(v.v/0.9), "grad"), true
+		case "turn":
+			return formatMathValue(cleanMathNumber(v.v/360), "turn"), true
+		}
+		return formatMathValue(cleanMathNumber(v.v), "deg"), true
 	case v.d.time == 1 && v.d.length == 0 && v.d.angle == 0 && v.d.res == 0 && v.d.pct == 0:
-		return formatMathValue(v.v, "s"), true
+		if v.hint == "ms" {
+			return formatMathValue(cleanMathNumber(v.v*1000), "ms"), true
+		}
+		return formatMathValue(cleanMathNumber(v.v), "s"), true
 	case v.d.res == 1 && v.d.length == 0 && v.d.angle == 0 && v.d.time == 0 && v.d.pct == 0:
 		switch v.hint {
 		case "dpi":
@@ -372,11 +380,20 @@ func (s *typedSimplifier) format(v typedVal) (string, bool) {
 		case "dpcm":
 			return formatMathValue(v.v*96/2.54, "dpcm"), true
 		}
-		return formatMathValue(v.v, "dppx"), true
+		return formatMathValue(cleanMathNumber(v.v), "dppx"), true
 	case v.d.fr == 1 && v.d.length == 0 && v.d.angle == 0 && v.d.time == 0 && v.d.res == 0 && v.d.pct == 0:
-		return formatMathValue(v.v, "fr"), true
+		return formatMathValue(cleanMathNumber(v.v), "fr"), true
 	}
 	return "", false
+}
+
+func cleanMathNumber(v float64) float64 {
+	if math.IsNaN(v) || math.IsInf(v, 0) || math.Abs(v) > 1e15 {
+		return v
+	}
+	// Collapse floating point noise from unit conversions while keeping
+	// sub-pixel precision used by other tests.
+	return math.Round(v*1e12) / 1e12
 }
 
 func (s *typedSimplifier) formatScalar(v float64, unit string) string {
@@ -938,17 +955,17 @@ func (p *typedParser) unitValue(f float64, unit string) (typedVal, bool) {
 		}
 		return typedVal{v: f * base / 100, d: typedDim{length: 1}}, true
 	case "deg":
-		return typedVal{v: f, d: typedDim{angle: 1}}, true
+		return typedVal{v: f, d: typedDim{angle: 1}, hint: "deg"}, true
 	case "rad":
-		return typedVal{v: f * 180 / math.Pi, d: typedDim{angle: 1}}, true
+		return typedVal{v: f * 180 / math.Pi, d: typedDim{angle: 1}, hint: "rad"}, true
 	case "grad":
-		return typedVal{v: f * 0.9, d: typedDim{angle: 1}}, true
+		return typedVal{v: f * 0.9, d: typedDim{angle: 1}, hint: "grad"}, true
 	case "turn":
-		return typedVal{v: f * 360, d: typedDim{angle: 1}}, true
+		return typedVal{v: f * 360, d: typedDim{angle: 1}, hint: "turn"}, true
 	case "s":
-		return typedVal{v: f, d: typedDim{time: 1}}, true
+		return typedVal{v: f, d: typedDim{time: 1}, hint: "s"}, true
 	case "ms":
-		return typedVal{v: f / 1000, d: typedDim{time: 1}}, true
+		return typedVal{v: f / 1000, d: typedDim{time: 1}, hint: "ms"}, true
 	case "fr":
 		return typedVal{v: f, d: typedDim{fr: 1}}, true
 	case "dppx", "x":

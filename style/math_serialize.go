@@ -97,6 +97,26 @@ func formatMathValue(v float64, unit string) string {
 	return formatMathNumber(v) + unit
 }
 
+func isRelativeMathUnit(u string) bool {
+	switch strings.ToLower(u) {
+	case "em", "rem", "ex", "ch", "cap", "ic", "lh", "rlh", "vw", "vh", "vmin", "vmax", "vi", "vb", "svi", "svb", "lvi", "lvb", "dvi", "dvb", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax", "%":
+		return true
+	}
+	return false
+}
+
+func mathUnitsNeedContext(units []string) bool {
+	if len(units) < 2 {
+		return false
+	}
+	for _, u := range units[1:] {
+		if u != units[0] {
+			return true
+		}
+	}
+	return false
+}
+
 func hasMathBinaryOperator(s string) bool {
 	if strings.ContainsAny(s, "*/") {
 		return true
@@ -342,6 +362,9 @@ func evalMathFunction(name, inner string) (string, bool) {
 		if len(vals) == 0 {
 			return "", false
 		}
+		if mathUnitsNeedContext(units) {
+			return "", false
+		}
 		cv, cu, ok := convertMathUnits(vals, units)
 		if !ok {
 			return "", false
@@ -357,6 +380,9 @@ func evalMathFunction(name, inner string) (string, bool) {
 		return formatMathValue(best, cu), true
 	case "clamp":
 		if len(vals) != 3 {
+			return "", false
+		}
+		if mathUnitsNeedContext(units) {
 			return "", false
 		}
 		cv, cu, ok := convertMathUnits(vals, units)
@@ -522,7 +548,7 @@ func normalizeMathValue(v string, insideCalc bool) string {
 				i = end + 1
 				continue
 			}
-			if containsResolvableFunction(ni) || strings.Contains(strings.ToLower(ni), "round(") || strings.Contains(strings.ToLower(ni), "mod(") || strings.Contains(strings.ToLower(ni), "rem(") {
+			if ContainsMathFunction(ni) || strings.Contains(strings.ToLower(ni), "round(") || strings.Contains(strings.ToLower(ni), "mod(") || strings.Contains(strings.ToLower(ni), "rem(") {
 				if insideCalc {
 					b.WriteString(ni)
 				} else {
@@ -741,7 +767,7 @@ func mathArgClass(arg string) (string, bool) {
 	}
 	onlyLenPct := true
 	for _, u := range units {
-		if u != "%" && u != "px" && u != "em" && u != "rem" {
+		if u == "" || !mathLengthUnit(u) {
 			onlyLenPct = false
 		}
 	}

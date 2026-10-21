@@ -53,7 +53,7 @@ func MathValueTypeForArg(arg string) string {
 	}
 	onlyLenPct := true
 	for _, u := range units {
-		if u != "%" && u != "px" && u != "em" && u != "rem" {
+		if u == "" || !mathLengthUnit(u) {
 			onlyLenPct = false
 		}
 	}
@@ -120,7 +120,10 @@ func MathValueType(value string) string {
 				if strings.ContainsAny(a, "*/") {
 					continue
 				}
-				return "invalid"
+				at = MathValueType(a)
+				if at == "" {
+					return "invalid"
+				}
 			}
 			if t == "" {
 				t = at
