@@ -226,6 +226,9 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 			if len(vals) != 3 {
 				return "", false
 			}
+			if strings.Contains(strings.ToLower(inner), "nan") && (strings.Contains(strings.ToLower(inner), "em") || strings.Contains(strings.ToLower(inner), "rem") || strings.Contains(inner, "%")) {
+				return "", false
+			}
 			if s.usedPercentContext() {
 				for i := range vals {
 					if vals[i].d.pct != 0 {

@@ -636,6 +636,16 @@ func evalMathFunction(name, inner string) (string, bool) {
 		if mathUnitsNeedContext(units) {
 			return "", false
 		}
+		allSameUnit := true
+		for _, u := range units[1:] {
+			if u != units[0] {
+				allSameUnit = false
+				break
+			}
+		}
+		if !allSameUnit && (math.IsNaN(vals[0]) || math.IsNaN(vals[1]) || math.IsNaN(vals[2])) {
+			return "", false
+		}
 		cv, cu, ok := convertMathUnits(vals, units)
 		if !ok {
 			return "", false
