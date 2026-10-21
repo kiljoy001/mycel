@@ -90,6 +90,11 @@ func MathValueType(value string) string {
 		if terms, ok := parseLinearTerms(inner); ok {
 			return MathValueTypeForArg(formatLinearTerms(terms))
 		}
+		if isSingleMathCall(inner) {
+			if t := MathValueType(inner); t != "" {
+				return t
+			}
+		}
 		return ""
 	}
 	if idx := strings.Index(low, "calc("); idx >= 0 {
@@ -110,7 +115,7 @@ func MathValueType(value string) string {
 			return MathValueType(v[idx : end+1])
 		}
 	}
-	for _, fn := range []string{"round(", "mod(", "rem(", "abs(", "sign(", "sin(", "cos(", "tan(", "asin(", "acos(", "atan(", "atan2(", "pow(", "sqrt(", "hypot(", "log(", "exp("} {
+	for _, fn := range []string{"atan2(", "atan(", "acos(", "asin(", "round(", "mod(", "rem(", "abs(", "sign(", "sqrt(", "hypot(", "log(", "exp(", "pow(", "sin(", "cos(", "tan("} {
 		idx := findMathCall(low, fn)
 		if idx < 0 {
 			continue
@@ -201,12 +206,25 @@ func MathValueType(value string) string {
 				return "invalid"
 			}
 			at := MathValueTypeForArg(args[0])
+			if at == "" {
+				at = MathValueType(args[0])
+			}
+			if at == "" && strings.ContainsAny(args[0], "*/") {
+				at = "number"
+			}
 			if at != "number" && at != "angle" {
 				return "invalid"
 			}
 			return "number"
 		case "asin", "acos", "atan":
-			if len(args) != 1 || MathValueTypeForArg(args[0]) != "number" {
+			if len(args) != 1 {
+				return "invalid"
+			}
+			at := MathValueTypeForArg(args[0])
+			if at == "" {
+				at = MathValueType(args[0])
+			}
+			if at != "number" {
 				return "invalid"
 			}
 			return "angle"

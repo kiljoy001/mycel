@@ -192,12 +192,35 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 			return "", false
 		}
 		vals := make([]typedVal, 0, len(args))
-		for _, a := range args {
+		noneIdx := make(map[int]bool)
+		for idx, a := range args {
+			if name == "clamp" && strings.EqualFold(strings.TrimSpace(a), "none") {
+				noneIdx[idx] = true
+				vals = append(vals, typedVal{})
+				continue
+			}
 			v, ok := s.evalExpr(a)
 			if !ok {
 				return "", false
 			}
 			vals = append(vals, v)
+		}
+		if len(noneIdx) > 0 {
+			dim := typedDim{}
+			for i, v := range vals {
+				if !noneIdx[i] {
+					dim = v.d
+					break
+				}
+			}
+			for i := range noneIdx {
+				vals[i] = typedVal{d: dim}
+				if i == 0 {
+					vals[i].v = math.Inf(-1)
+				} else {
+					vals[i].v = math.Inf(1)
+				}
+			}
 		}
 		if name == "clamp" {
 			if len(vals) != 3 {

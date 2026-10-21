@@ -49,6 +49,12 @@ var mathValueUnits = func() []string {
 func parseMathValue(arg string) (float64, string, bool) {
 	orig := strings.TrimSpace(arg)
 	a := strings.ToLower(orig)
+	if a == "e" {
+		return math.E, "", true
+	}
+	if a == "pi" {
+		return math.Pi, "", true
+	}
 	for _, u := range mathValueUnits {
 		if strings.HasSuffix(a, u) {
 			f, ok := evalMathNumber(strings.TrimSpace(strings.TrimSuffix(a, u)))
@@ -90,6 +96,9 @@ func formatMathValue(v float64, unit string) string {
 	}
 	if unit == "deg" && math.Abs(v) < 1e15 {
 		v = math.Round(v*1e6) / 1e6
+	}
+	if unit == "s" && math.Abs(v) < 1e15 {
+		v = math.Round(v*1e9) / 1e9
 	}
 	if unit == "" {
 		if math.Abs(v) < 1e15 {
@@ -227,6 +236,16 @@ func hasMathBinaryOperator(s string) bool {
 		return true
 	}
 	return strings.Contains(s, " + ") || strings.Contains(s, " - ")
+}
+
+func mathStringHasRelativeUnit(s string) bool {
+	low := strings.ToLower(s)
+	for _, u := range []string{"%", "em", "rem", "ex", "ch", "cap", "ic", "lh", "rlh", "vw", "vh", "vmin", "vmax", "vi", "vb", "cq"} {
+		if strings.Contains(low, u) {
+			return true
+		}
+	}
+	return false
 }
 
 func mathTermsAbsoluteOnly(terms map[string]float64) bool {
@@ -429,7 +448,7 @@ func evalMathFunction(name, inner string) (string, bool) {
 		if (name == "sign" || name == "abs") && (strings.Contains(lowA, "nan") || strings.Contains(lowA, "infinity")) {
 			v, u, ok = evalSpecialExpression(strings.TrimSpace(a))
 		} else if hasMathBinaryOperator(a) {
-			if name == "min" || name == "max" || name == "clamp" {
+			if name == "min" || name == "max" || name == "clamp" || name == "sin" || name == "cos" || name == "tan" {
 				v, u, ok = mathLinearArg(a)
 				if !ok {
 					return "", false
@@ -810,6 +829,20 @@ func normalizeMathValue(v string, insideCalc bool) string {
 				i = end + 1
 				continue
 			}
+			if ContainsMathFunction(ni) && !mathStringHasRelativeUnit(ni) {
+				simp := &typedSimplifier{computed: true}
+				if tv, ok := simp.evalExpr(ni); ok {
+					if res, ok := simp.format(tv); ok {
+						if insideCalc {
+							b.WriteString(res)
+						} else {
+							b.WriteString("calc(" + res + ")")
+						}
+						i = end + 1
+						continue
+					}
+				}
+			}
 			if ContainsMathFunction(ni) || strings.Contains(strings.ToLower(ni), "round(") || strings.Contains(strings.ToLower(ni), "mod(") || strings.Contains(strings.ToLower(ni), "rem(") {
 				if insideCalc {
 					b.WriteString(ni)
@@ -995,6 +1028,12 @@ func formatLinearTerms(terms map[string]float64) string {
 		}
 		if u == "" && math.Abs(f) < 1e15 {
 			f = math.Round(f*1e12) / 1e12
+		}
+		if u == "s" && math.Abs(f) < 1e15 {
+			f = math.Round(f*1e9) / 1e9
+		}
+		if u == "deg" && math.Abs(f) < 1e15 {
+			f = math.Round(f*1e6) / 1e6
 		}
 		s := formatMathNumber(f) + u
 		if len(parts) == 0 {

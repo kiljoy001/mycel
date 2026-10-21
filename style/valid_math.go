@@ -9,6 +9,7 @@ import (
 var reFuncCall = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9-]*\(`)
 var reNumericUnit = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)([a-zA-Z%]+)$`)
 var reCSSComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
+var reSpaceBeforeParen = regexp.MustCompile(`\s+\)`)
 var reExpSign = regexp.MustCompile(`([0-9.])([eE])([+-])([0-9])`)
 var reExponentUnit = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)[eE][+-]?\d+[a-zA-Z%]*$`)
 
@@ -285,6 +286,7 @@ func BalanceMathParens(value string) string {
 	if !hasMath {
 		return value
 	}
+	v = reSpaceBeforeParen.ReplaceAllString(v, ")")
 	depth := 0
 	inQuote := byte(0)
 	for i := 0; i < len(v); i++ {
