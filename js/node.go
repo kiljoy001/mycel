@@ -2052,8 +2052,10 @@ func (js *JS) initSelectionPrototype(createProto func(string, *goja.Object) *goj
 		if rangesVal != nil && !goja.IsUndefined(rangesVal) {
 			rList = rangesVal.Export().([]goja.Value)
 		}
-		rList = append(rList, newRange)
-		this.Set("__ranges", vm.ToValue(rList))
+		if len(rList) > 0 {
+			return goja.Undefined()
+		}
+		this.Set("__ranges", vm.ToValue([]goja.Value{newRange}))
 		return goja.Undefined()
 	})
 

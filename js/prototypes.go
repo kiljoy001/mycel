@@ -92,6 +92,8 @@ func (js *JS) initPrototypes() {
 	js.initMiscPrototypes(createProto)
 	js.initXMLHttpRequestPrototype(createProto)
 	js.initSelectionPrototype(createProto)
+	js.initSelectionEditing()
+	js.initEditingCommands()
 	js.initRangePrototype(createProto)
 	js.initStaticRangePrototype(createProto)
 	js.initGeometryPrototypes(createProto)
