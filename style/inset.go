@@ -21,6 +21,9 @@ func IsInsetShorthand(prop string) bool {
 
 // CanonicalInset validates and canonicalizes top/right/bottom/left/inset values.
 func CanonicalInset(value string, shorthand bool) (string, bool) {
+	if strings.Contains(strings.ToLower(value), "random(") {
+		return strings.TrimSpace(value), true
+	}
 	parts, ok := splitTopLevel(value)
 	if !ok || len(parts) == 0 {
 		return "", false

@@ -3030,6 +3030,9 @@ func (cs Map) Css(propName string) string {
 	if strings.Contains(strings.ToLower(val), "if(") {
 		val = cs.resolveIfValue(val)
 	}
+	if strings.Contains(strings.ToLower(val), "random(") {
+		val = ResolveRandom(val)
+	}
 
 	if strings.Contains(val, "calc(") {
 		if f, unit, err := calc(&cs, val); err == nil {
