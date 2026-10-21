@@ -874,16 +874,7 @@ func (p *typedParser) call(name, inner string) (typedVal, bool) {
 		if math.IsNaN(vals[0].v) {
 			return typedVal{v: math.NaN()}, true
 		}
-		v := 0.0
-		if vals[0].v > 0 {
-			v = 1
-		} else if vals[0].v < 0 || math.Signbit(vals[0].v) {
-			v = math.Copysign(0, -1)
-			if vals[0].v < 0 {
-				v = -1
-			}
-		}
-		return typedVal{v: v, hint: "sign"}, true
+		return typedVal{v: evaluateSign(vals[0].v), hint: "sign"}, true
 	case "clamp":
 		if len(vals) != 3 {
 			return typedVal{}, false
@@ -948,7 +939,10 @@ func (p *typedParser) call(name, inner string) (typedVal, bool) {
 		case "cos":
 			return typedVal{v: math.Cos(rad)}, true
 		default:
-			return typedVal{v: math.Tan(rad)}, true
+			if vals[0].d.angle == 1 {
+				return typedVal{v: tanDegrees(vals[0].v)}, true
+			}
+			return typedVal{v: math.Tan(vals[0].v)}, true
 		}
 	case "asin", "acos", "atan":
 		if len(vals) != 1 {
@@ -1048,16 +1042,7 @@ func (p *typedParser) call(name, inner string) (typedVal, bool) {
 		if !ok {
 			return typedVal{}, false
 		}
-		if b.v == 0 {
-			return typedVal{v: math.NaN(), d: a.d}, true
-		}
-		var r float64
-		if name == "mod" {
-			r = a.v - b.v*math.Floor(a.v/b.v)
-		} else {
-			r = a.v - b.v*math.Trunc(a.v/b.v)
-		}
-		return typedVal{v: r, d: a.d}, true
+		return typedVal{v: evaluateModRem(name == "mod", a.v, b.v), d: a.d}, true
 	case "pow":
 		if len(vals) != 2 || !vals[0].d.zero() || !vals[1].d.zero() {
 			return typedVal{}, false

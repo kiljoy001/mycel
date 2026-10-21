@@ -18,7 +18,7 @@ func formatMathNumber(v float64) string {
 	if math.IsInf(v, -1) {
 		return "-infinity"
 	}
-	return strconv.FormatFloat(v, 'g', -1, 64)
+	return strconv.FormatFloat(v, 'g', 6, 64)
 }
 
 func evalMathNumber(expr string) (float64, bool) {
@@ -616,7 +616,19 @@ func evalMathFunction(name, inner string) (string, bool) {
 		case "cos":
 			return formatMathNumber(round6(math.Cos(r))), true
 		case "tan":
-			return formatMathNumber(round6(math.Tan(r))), true
+			if units[0] == "" {
+				return formatMathNumber(round6(math.Tan(vals[0]))), true
+			}
+			deg := vals[0]
+			switch units[0] {
+			case "rad":
+				deg = vals[0] * 180 / math.Pi
+			case "grad":
+				deg = vals[0] * 0.9
+			case "turn":
+				deg = vals[0] * 360
+			}
+			return formatMathNumber(round6(tanDegrees(deg))), true
 		}
 	case "asin", "acos", "atan":
 		if len(vals) != 1 || units[0] != "" {
@@ -664,17 +676,7 @@ func evalMathFunction(name, inner string) (string, bool) {
 		if hasMathBinaryOperator(args[0]) && hasDimensionedNumber(args[0]) {
 			return "", false
 		}
-		v := num(0)
-		if math.IsNaN(v) {
-			return "NaN", true
-		}
-		s := 0.0
-		if v > 0 {
-			s = 1
-		} else if v < 0 {
-			s = -1
-		}
-		return formatMathNumber(s), true
+		return formatMathNumber(evaluateSign(num(0))), true
 	case "sqrt":
 		if len(vals) != 1 {
 			return "", false
@@ -764,16 +766,7 @@ func evalMathFunction(name, inner string) (string, bool) {
 		if !ok {
 			return "", false
 		}
-		if cv[1] == 0 {
-			return formatMathValue(math.NaN(), cu), true
-		}
-		var r float64
-		if name == "mod" {
-			r = cv[0] - cv[1]*math.Floor(cv[0]/cv[1])
-		} else {
-			r = cv[0] - cv[1]*math.Trunc(cv[0]/cv[1])
-		}
-		return formatMathValue(r, cu), true
+		return formatMathValue(evaluateModRem(name == "mod", cv[0], cv[1]), cu), true
 	case "round":
 		if len(vals) < 1 || len(vals) > 2 {
 			return "", false

@@ -161,7 +161,7 @@ func splitCalcSizeArgs(s string) []string {
 }
 
 func FormatCalcSizePx(f float64) string {
-	return strconv.FormatFloat(f, 'f', -1, 64) + "px"
+	return strconv.FormatFloat(f, 'g', 6, 64) + "px"
 }
 
 func isComputedLengthProperty(prop string) bool {
