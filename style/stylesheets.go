@@ -3110,6 +3110,9 @@ func (cs Map) Css(propName string) string {
 	if isColorProperty(propName) {
 		return CanonicalizeColor(&cs, val)
 	}
+	if ContainsMathFunction(val) {
+		val = NormalizeMathSerialization(val)
+	}
 	return canonicalizeComputedLength(cs, propName, val)
 }
 

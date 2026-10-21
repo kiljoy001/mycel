@@ -191,6 +191,12 @@ func canonicalizeComputedLength(cs Map, prop, val string) string {
 		return val
 	}
 	if f, unit, err := ParseLength(&cs, val); err == nil && unit != "" && unit != "%" && unit != "fr" {
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			switch prop {
+			case "width", "height", "min-width", "min-height", "max-width", "max-height", "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size", "font-size":
+				return "0px"
+			}
+		}
 		return FormatCalcSizePx(f)
 	}
 	return val

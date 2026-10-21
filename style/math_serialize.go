@@ -326,3 +326,13 @@ func normalizeMathValue(v string, insideCalc bool) string {
 	}
 	return b.String()
 }
+
+func ContainsMathFunction(v string) bool {
+	low := strings.ToLower(v)
+	for _, n := range []string{"min(", "max(", "clamp(", "round(", "mod(", "rem(", "sin(", "cos(", "tan(", "asin(", "acos(", "atan(", "atan2(", "pow(", "sqrt(", "hypot(", "log(", "exp(", "abs(", "sign("} {
+		if strings.Contains(low, n) {
+			return true
+		}
+	}
+	return false
+}
