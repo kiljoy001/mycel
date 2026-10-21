@@ -203,7 +203,7 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 			if len(vals) != 3 {
 				return "", false
 			}
-			if s.usedPercentContext() {
+			if s.usedPercentContext() && hasNonPercentValue(vals) {
 				for i := range vals {
 					if vals[i].d.pct != 0 {
 						if r, ok := s.resolvePct(vals[i]); ok {
@@ -235,7 +235,7 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 			}
 			return s.format(typedVal{v: r, d: cm.d})
 		}
-		if s.usedPercentContext() {
+		if s.usedPercentContext() && hasNonPercentValue(vals) {
 			for i := range vals {
 				if vals[i].d.pct != 0 {
 					if r, ok := s.resolvePct(vals[i]); ok {
@@ -385,6 +385,15 @@ func (s *typedSimplifier) resolveMixed(v typedVal) (typedVal, bool) {
 		return s.resolvePct(v)
 	}
 	return v, true
+}
+
+func hasNonPercentValue(vals []typedVal) bool {
+	for _, v := range vals {
+		if v.d.pct == 0 && !v.d.zero() {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *typedSimplifier) usedPercentContext() bool {

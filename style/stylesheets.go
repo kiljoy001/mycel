@@ -3117,6 +3117,8 @@ func (cs Map) Css(propName string) string {
 		if simpleMathValue(inner) && strings.Contains(inner, "%") && PercentResolvesForProperty(propName) {
 			if f, unit, err := ParseLength(&cs, inner); err == nil && unit != "%" {
 				val = fmt.Sprintf("%g%s", f, unit)
+			} else {
+				val = inner
 			}
 		} else if simpleMathValue(inner) {
 			if propName == "opacity" && strings.HasSuffix(inner, "%") {
@@ -3170,6 +3172,15 @@ func (cs Map) Css(propName string) string {
 
 	if isColorProperty(propName) {
 		return CanonicalizeColor(&cs, val)
+	}
+	if IsIntegerProperty(propName) {
+		n := strings.TrimSpace(val)
+		if strings.HasPrefix(strings.ToLower(n), "calc(") && strings.HasSuffix(n, ")") {
+			n = strings.TrimSpace(n[len("calc(") : len(n)-1])
+		}
+		if f, err := strconv.ParseFloat(n, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			return strconv.FormatFloat(math.Floor(f+0.5), 'f', 0, 64)
+		}
 	}
 	switch propName {
 	case "transition-delay", "transition-duration", "animation-delay", "animation-duration":

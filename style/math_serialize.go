@@ -135,6 +135,80 @@ func mathUnitsNeedContext(units []string) bool {
 	return !(allTime || allRes)
 }
 
+func canonicalRotateAngle(s string) string {
+	t := strings.TrimSpace(s)
+	low := strings.ToLower(t)
+	if (strings.HasPrefix(low, "min(") || strings.HasPrefix(low, "max(")) && strings.HasSuffix(t, ")") {
+		name := low[:3]
+		args := splitTopLevelArgs(t[4 : len(t)-1])
+		if len(args) > 0 {
+			vals := make([]float64, 0, len(args))
+			allAngle := true
+			for _, a := range args {
+				f, u, ok := parseMathValue(a)
+				if !ok {
+					allAngle = false
+					break
+				}
+				switch strings.ToLower(u) {
+				case "deg":
+				case "grad":
+					f *= 0.9
+				case "turn":
+					f *= 360
+				case "rad":
+					f = f * 180 / math.Pi
+				default:
+					allAngle = false
+				}
+				vals = append(vals, f)
+			}
+			if allAngle && len(vals) > 0 {
+				best := vals[0]
+				for _, v := range vals[1:] {
+					if name == "min" {
+						best = math.Min(best, v)
+					} else {
+						best = math.Max(best, v)
+					}
+				}
+				return "calc(" + formatMathValue(best, "deg") + ")"
+			}
+		}
+	}
+	if !strings.HasPrefix(low, "calc(") || !strings.HasSuffix(t, ")") {
+		return s
+	}
+	inner := strings.TrimSpace(t[len("calc(") : len(t)-1])
+	if !simpleMathValue(inner) {
+		return s
+	}
+	unit := ""
+	for _, u := range []string{"grad", "turn", "rad"} {
+		if strings.HasSuffix(strings.ToLower(inner), u) {
+			unit = u
+			break
+		}
+	}
+	if unit == "" {
+		return s
+	}
+	numStr := strings.TrimSpace(inner[:len(inner)-len(unit)])
+	f, err := strconv.ParseFloat(numStr, 64)
+	if err != nil {
+		return s
+	}
+	switch unit {
+	case "grad":
+		f *= 0.9
+	case "turn":
+		f *= 360
+	case "rad":
+		f = f * 180 / math.Pi
+	}
+	return "calc(" + formatMathValue(f, "deg") + ")"
+}
+
 func isSingleMathCall(s string) bool {
 	t := strings.ToLower(strings.TrimSpace(s))
 	for _, n := range []string{"calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp"} {
@@ -188,18 +262,6 @@ func isAbsoluteLengthUnit(u string) bool {
 }
 
 func canonicalizeMinMaxUnit(vals []float64, unit string) ([]float64, string) {
-	if len(vals) == 1 {
-		switch strings.ToLower(unit) {
-		case "rad":
-			return []float64{vals[0] * 180 / math.Pi}, "deg"
-		case "grad":
-			return []float64{vals[0] * 0.9}, "deg"
-		case "turn":
-			return []float64{vals[0] * 360}, "deg"
-		case "deg":
-			return vals, "deg"
-		}
-	}
 	switch strings.ToLower(unit) {
 	case "ms":
 		for i := range vals {
@@ -813,8 +875,12 @@ func normalizeMathValue(v string, insideCalc bool) string {
 				b.WriteString(v[start : end+1])
 			}
 		} else {
+			normInner := normalizeMathValue(inner, insideCalc)
+			if strings.EqualFold(name, "rotate") {
+				normInner = canonicalRotateAngle(normInner)
+			}
 			b.WriteString(v[start : i+1])
-			b.WriteString(normalizeMathValue(inner, insideCalc))
+			b.WriteString(normInner)
 			b.WriteString(")")
 		}
 		i = end + 1
