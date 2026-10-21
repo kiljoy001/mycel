@@ -53,6 +53,7 @@ type JS struct {
 	activeElement             *goja.Object
 	focusedNode               *nodes.Node
 	customDefs                map[string]goja.Value
+	customValidity            map[*nodes.Node]string
 	activeObservers           []*goja.Object
 	mutationQueues            map[*goja.Object][]*goja.Object
 	observerTargets           map[*goja.Object][]observation

@@ -75,6 +75,7 @@ func (js *JS) initPrototypes() {
 	js.initAttrPrototype(createProto)
 	js.initElementPrototype(createProto)
 	js.initHTMLElementPrototype(createProto)
+	js.initFormValidation()
 	js.initBlockingAttributes()
 	js.initDocumentPrototype(createProto)
 	js.initDocumentFragmentPrototype(createProto)

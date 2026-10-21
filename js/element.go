@@ -2233,6 +2233,24 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 
 			proto.DefineAccessorProperty("contentDocument",
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n != nil {
+						if raw := js.stripURLChars(n.Attr("src")); raw != "" {
+							if u, err := js.resolveURLForNode(n, raw); err == nil {
+								baseDoc := js.documentNodeForURL(n)
+								if baseDoc == nil {
+									baseDoc = js.Root
+								}
+								if base := js.documentBaseURL(baseDoc); base != nil {
+									if u.Scheme != base.Scheme || u.Host != base.Host {
+										return goja.Null()
+									}
+								} else {
+									return goja.Null()
+								}
+							}
+						}
+					}
 					thisObj := call.This.ToObject(vm)
 					if win := thisObj.Get("contentWindow"); win != nil && !goja.IsUndefined(win) && !goja.IsNull(win) {
 						return win.ToObject(vm).Get("document")

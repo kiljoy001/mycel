@@ -12,30 +12,60 @@ import (
 )
 
 func (js *JS) populateIFrameWindow(win *goja.Object, frame *nodes.Node, frameURL *url.URL) {
-	if win == nil || frame == nil || frameURL == nil || js.Fetcher == nil {
+	if win == nil || frame == nil {
 		return
 	}
+	vm := js.Runtime
+	winWidth, winHeight := 300.0, 150.0
+	if v := frame.Css("width"); v != "" {
+		if f, _, err := style.ParseLength(&frame.Map, v); err == nil && f > 0 {
+			winWidth = f
+		}
+	}
+	if v := frame.Css("height"); v != "" {
+		if f, _, err := style.ParseLength(&frame.Map, v); err == nil && f > 0 {
+			winHeight = f
+		}
+	}
+	win.Set("innerWidth", winWidth)
+	win.Set("innerHeight", winHeight)
+	win.Set("outerWidth", winWidth)
+	win.Set("outerHeight", winHeight)
 
-	buf, _, err := js.Fetcher.Get(frameURL)
-	if err != nil {
-		log.Errorf("iframe fetch %s failed: %v", frameURL.String(), err)
-		return
+	var doc *html.Node
+	var err error
+	docURL := "about:blank"
+	if srcdoc := frame.Attr("srcdoc"); srcdoc != "" {
+		doc, err = html.Parse(strings.NewReader(srcdoc))
+	} else if frameURL != nil && js.Fetcher != nil {
+		var buf []byte
+		buf, _, err = js.Fetcher.Get(frameURL)
+		if err != nil {
+			log.Errorf("iframe fetch %s failed: %v", frameURL.String(), err)
+			return
+		}
+		doc, err = html.Parse(strings.NewReader(string(buf)))
+		docURL = frameURL.String()
+	} else {
+		doc, err = html.Parse(strings.NewReader("<!doctype html><html><head></head><body></body></html>"))
 	}
-	doc, err := html.Parse(strings.NewReader(string(buf)))
-	if err != nil {
-		log.Errorf("iframe parse %s failed: %v", frameURL.String(), err)
+	if err != nil || doc == nil {
 		return
 	}
 
 	nt := nodes.NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
 	if js.documentURLs != nil {
-		js.documentURLs[nt] = cloneURL(frameURL)
+		if frameURL != nil {
+			js.documentURLs[nt] = cloneURL(frameURL)
+		} else {
+			u, _ := url.Parse(docURL)
+			js.documentURLs[nt] = u
+		}
 	}
 
-	vm := js.Runtime
 	docObj := js.wrapNode(nt).ToObject(vm)
-	_ = docObj.Set("URL", frameURL.String())
-	_ = docObj.Set("documentURI", frameURL.String())
+	_ = docObj.Set("URL", docURL)
+	_ = docObj.Set("documentURI", docURL)
 	win.Set("document", docObj)
 
 	for _, script := range collectIFrameScripts(nt) {

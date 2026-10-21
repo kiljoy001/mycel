@@ -99,7 +99,7 @@ func TestHTMLIFrameElementContentWindow(t *testing.T) {
 				w1.parent === window,
 				initialHref === 'https://example.com/frame',
 				iframe.getAttribute('src') === 'https://example.org/next',
-				iframe.contentDocument === document
+				iframe.contentDocument === null
 			].join(',');
 		})()
 	`)
