@@ -3,6 +3,7 @@ package style
 import (
 	"math"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -37,9 +38,18 @@ func evalMathNumber(expr string) (float64, bool) {
 	return 0, false
 }
 
+var mathValueUnits = func() []string {
+	units := []string{"deg", "grad", "rad", "turn", "ms", "s", "cm", "mm", "q", "in", "pt", "pc", "em", "rem", "ex", "ch", "cap", "ic", "lh", "rlh", "vw", "vh", "vmin", "vmax", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax", "dppx", "dpi", "dpcm", "px", "x", "%"}
+	// Match the longest suffix first so that vmin is not seen as in and rem
+	// is not seen as em.
+	sort.SliceStable(units, func(i, j int) bool { return len(units[i]) > len(units[j]) })
+	return units
+}()
+
 func parseMathValue(arg string) (float64, string, bool) {
-	a := strings.TrimSpace(strings.ToLower(arg))
-	for _, u := range []string{"deg", "grad", "rad", "turn", "ms", "s", "cm", "mm", "q", "in", "pt", "pc", "em", "rem", "ex", "ch", "cap", "ic", "lh", "rlh", "vw", "vh", "vmin", "vmax", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax", "dppx", "dpi", "dpcm", "px", "x", "%"} {
+	orig := strings.TrimSpace(arg)
+	a := strings.ToLower(orig)
+	for _, u := range mathValueUnits {
 		if strings.HasSuffix(a, u) {
 			f, ok := evalMathNumber(strings.TrimSpace(strings.TrimSuffix(a, u)))
 			if !ok {
@@ -53,7 +63,8 @@ func parseMathValue(arg string) (float64, string, bool) {
 			case "x":
 				return f, "dppx", true
 			default:
-				return f, u, true
+				// Preserve the author spelling of the unit (for example Q).
+				return f, orig[len(orig)-len(u):], true
 			}
 		}
 	}
@@ -84,6 +95,105 @@ func formatMathValue(v float64, unit string) string {
 		return formatMathNumber(v)
 	}
 	return formatMathNumber(v) + unit
+}
+
+func mathUnitInfo(u string) (class string, factor float64, canonical string, ok bool) {
+	switch strings.ToLower(u) {
+	case "px":
+		return "length", 1, "px", true
+	case "cm":
+		return "length", 96 / 2.54, "px", true
+	case "mm":
+		return "length", 96 / 25.4, "px", true
+	case "q":
+		return "length", 96 / 101.6, "px", true
+	case "in":
+		return "length", 96, "px", true
+	case "pt":
+		return "length", 96.0 / 72.0, "px", true
+	case "pc":
+		return "length", 16, "px", true
+	case "em", "rem", "ic":
+		return "length", 16, "px", true
+	case "ex", "ch":
+		return "length", 8, "px", true
+	case "cap":
+		return "length", 11.2, "px", true
+	case "lh":
+		return "length", 19.2, "px", true
+	case "rlh":
+		return "length", 19.2, "px", true
+	case "vw", "vi", "svi", "lvi", "dvi":
+		return "length", float64(WindowWidth) / 100, "px", true
+	case "vh", "vb", "svb", "lvb", "dvb":
+		return "length", float64(WindowHeight) / 100, "px", true
+	case "vmin", "svmin", "lvmin", "dvmin":
+		m := WindowWidth
+		if WindowHeight < m {
+			m = WindowHeight
+		}
+		return "length", float64(m) / 100, "px", true
+	case "vmax", "svmax", "lvmax", "dvmax":
+		m := WindowWidth
+		if WindowHeight > m {
+			m = WindowHeight
+		}
+		return "length", float64(m) / 100, "px", true
+	case "cqw", "cqi", "cqmin", "cqmax", "cqh", "cqb":
+		return "length", float64(WindowWidth) / 100, "px", true
+	case "deg":
+		return "angle", 1, "deg", true
+	case "rad":
+		return "angle", 180 / math.Pi, "deg", true
+	case "grad":
+		return "angle", 0.9, "deg", true
+	case "turn":
+		return "angle", 360, "deg", true
+	case "s":
+		return "time", 1, "s", true
+	case "ms":
+		return "time", 0.001, "s", true
+	case "dppx", "x":
+		return "resolution", 1, "dppx", true
+	case "dpi":
+		return "resolution", 1.0 / 96.0, "dppx", true
+	case "dpcm":
+		return "resolution", 2.54 / 96.0, "dppx", true
+	case "%":
+		return "percentage", 1, "%", true
+	}
+	return "", 0, "", false
+}
+
+// convertMathUnits converts compatible units to a common unit. Values that
+// already share a unit are left untouched so author units such as Q survive.
+func convertMathUnits(vals []float64, units []string) ([]float64, string, bool) {
+	if len(units) == 0 {
+		return vals, "", true
+	}
+	same := true
+	for _, u := range units[1:] {
+		if u != units[0] {
+			same = false
+			break
+		}
+	}
+	if same {
+		return vals, units[0], true
+	}
+	class, _, canon, ok := mathUnitInfo(units[0])
+	if !ok || class == "percentage" {
+		return nil, "", false
+	}
+	out := make([]float64, len(vals))
+	for i, v := range vals {
+		c, f, _, ok := mathUnitInfo(units[i])
+		if !ok || c != class {
+			return nil, "", false
+		}
+		out[i] = v * f
+	}
+	return out, canon, true
 }
 
 func evalMathFunction(name, inner string) (string, bool) {
@@ -219,39 +329,55 @@ func evalMathFunction(name, inner string) (string, bool) {
 		if len(vals) == 0 {
 			return "", false
 		}
-		best := vals[0]
-		for _, v := range vals[1:] {
+		cv, cu, ok := convertMathUnits(vals, units)
+		if !ok {
+			return "", false
+		}
+		best := cv[0]
+		for _, v := range cv[1:] {
 			if name == "min" {
 				best = math.Min(best, v)
 			} else {
 				best = math.Max(best, v)
 			}
 		}
-		return formatMathValue(best, units[0]), true
+		return formatMathValue(best, cu), true
 	case "clamp":
 		if len(vals) != 3 {
 			return "", false
 		}
-		return formatMathValue(math.Min(math.Max(vals[0], vals[1]), vals[2]), units[1]), true
+		cv, cu, ok := convertMathUnits(vals, units)
+		if !ok {
+			return "", false
+		}
+		return formatMathValue(math.Min(math.Max(cv[0], cv[1]), cv[2]), cu), true
 	case "mod", "rem":
 		if len(vals) != 2 || vals[1] == 0 {
 			return "", false
 		}
+		cv, cu, ok := convertMathUnits(vals, units)
+		if !ok {
+			return "", false
+		}
 		var r float64
 		if name == "mod" {
-			r = vals[0] - vals[1]*math.Floor(vals[0]/vals[1])
+			r = cv[0] - cv[1]*math.Floor(cv[0]/cv[1])
 		} else {
-			r = vals[0] - vals[1]*math.Trunc(vals[0]/vals[1])
+			r = cv[0] - cv[1]*math.Trunc(cv[0]/cv[1])
 		}
-		return formatMathValue(r, units[0]), true
+		return formatMathValue(r, cu), true
 	case "round":
 		if len(vals) < 1 || len(vals) > 2 {
 			return "", false
 		}
-		v := vals[0]
+		cv, cu, ok := convertMathUnits(vals, units)
+		if !ok {
+			return "", false
+		}
+		v := cv[0]
 		step := 1.0
-		if len(vals) >= 2 {
-			step = vals[1]
+		if len(cv) >= 2 {
+			step = cv[1]
 		}
 		if step == 0 {
 			return "NaN", true
@@ -267,7 +393,7 @@ func evalMathFunction(name, inner string) (string, bool) {
 		default:
 			q = math.Floor(q + 0.5)
 		}
-		return formatMathValue(q*step, units[0]), true
+		return formatMathValue(q*step, cu), true
 	}
 	return "", false
 }
