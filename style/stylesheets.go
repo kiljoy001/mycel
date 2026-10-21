@@ -123,7 +123,18 @@ func MergeNodeMaps(m, addOn map[*html.Node]Map) {
 		// "zero" valued Map if it doesn't exist yet
 		initial := m[n]
 
-		m[n] = initial.ApplyChildStyle(mp, true)
+		res := initial.ApplyChildStyle(mp, true)
+		if len(mp.BeforeDeclarations) > 0 {
+			res.BeforeDeclarations = mp.BeforeDeclarations
+		} else {
+			res.BeforeDeclarations = initial.BeforeDeclarations
+		}
+		if len(mp.AfterDeclarations) > 0 {
+			res.AfterDeclarations = mp.AfterDeclarations
+		} else {
+			res.AfterDeclarations = initial.AfterDeclarations
+		}
+		m[n] = res
 	}
 }
 
@@ -3027,7 +3038,9 @@ func physicalLogicalProperty(cs Map, prop string) string {
 func (cs Map) Css(propName string) string {
 	val := cs.RawCss(propName)
 	if phys := physicalLogicalProperty(cs, propName); phys != propName {
-		val = cs.RawCss(phys)
+		if pv := cs.RawCss(phys); pv != "" {
+			val = pv
+		}
 	}
 	if strings.Contains(val, "calc-size(") {
 		if f, _, ok := ResolveCalcSize(&cs, propName, val); ok {

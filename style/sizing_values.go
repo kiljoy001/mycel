@@ -105,7 +105,8 @@ func formatNum(f float64) string {
 
 func IsSizingProperty(prop string) bool {
 	switch prop {
-	case "width", "height", "min-width", "min-height", "max-width", "max-height":
+	case "width", "height", "min-width", "min-height", "max-width", "max-height",
+		"inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size":
 		return true
 	}
 	return false

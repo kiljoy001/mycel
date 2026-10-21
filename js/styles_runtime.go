@@ -195,11 +195,19 @@ func (js *JS) applyComputedStyles(n *nodes.Node, parent style.Map, nodeMap map[*
 		Declarations: make(map[string]style.Declaration),
 	}
 	cs = parent.ApplyChildStyle(cs, false)
+	var nodeStyle style.Map
 	if m, ok := nodeMap[n.DomSubtree]; ok {
+		nodeStyle = m
 		cs = cs.ApplyChildStyle(m, true)
 	}
 	styleAttr := style.NewMap(n.DomSubtree)
 	cs = cs.ApplyChildStyle(styleAttr, true)
+	if len(nodeStyle.BeforeDeclarations) > 0 {
+		cs.BeforeDeclarations = nodeStyle.BeforeDeclarations
+	}
+	if len(nodeStyle.AfterDeclarations) > 0 {
+		cs.AfterDeclarations = nodeStyle.AfterDeclarations
+	}
 	if n.Type() == html.TextNode {
 		cs.Declarations["display"] = style.Declaration{
 			Prop: "display",
