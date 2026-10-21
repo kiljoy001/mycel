@@ -1165,6 +1165,17 @@ func (cs Map) FontSize() float64 {
 	}
 
 	val := fs.Val
+	switch strings.ToLower(strings.TrimSpace(val)) {
+	case "initial", "unset", "revert", "revert-layer":
+		return FontBaseSize
+	case "inherit":
+		if cs.DomTree != nil {
+			if p, ok := cs.DomTree.Parent(); ok {
+				return p.Style().FontSize()
+			}
+		}
+		return FontBaseSize
+	}
 	if (strings.HasSuffix(val, "em") && !strings.HasSuffix(val, "rem")) || strings.HasSuffix(val, "%") {
 		numStr := strings.TrimSuffix(strings.TrimSuffix(val, "em"), "%")
 		f, _ := strconv.ParseFloat(numStr, 64)
@@ -3095,6 +3106,11 @@ func physicalLogicalProperty(cs Map, prop string) string {
 func (cs Map) Css(propName string) string {
 	val := StripCSSComments(cs.RawCss(propName))
 	if propName == "font-size" {
+		if strings.HasSuffix(strings.ToLower(strings.TrimSpace(val)), "rem") && cs.DomTree != nil {
+			if _, hasParent := cs.DomTree.Parent(); !hasParent {
+				return fmt.Sprintf("%gpx", cs.FontSize())
+			}
+		}
 		switch strings.ToLower(strings.TrimSpace(val)) {
 		case "initial", "inherit", "unset", "revert", "revert-layer":
 			return fmt.Sprintf("%gpx", cs.FontSize())
