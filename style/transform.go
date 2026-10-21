@@ -15,6 +15,12 @@ func ComputedTransform(cs *Map, value string) string {
 		return v
 	}
 	low := strings.ToLower(v)
+	if strings.HasPrefix(low, "scale(") && strings.HasSuffix(v, ")") {
+		if res, ok := computedScale(cs, v[len("scale("):len(v)-1]); ok {
+			return res
+		}
+		return v
+	}
 	if !strings.HasPrefix(low, "rotate(") || !strings.HasSuffix(v, ")") {
 		return v
 	}
@@ -38,6 +44,43 @@ func ComputedTransform(cs *Map, value string) string {
 		strconv.FormatFloat(snap(s), 'g', 10, 64) + ", " +
 		strconv.FormatFloat(snap(-s), 'g', 10, 64) + ", " +
 		strconv.FormatFloat(snap(c), 'g', 10, 64) + ", 0, 0)"
+}
+
+func computedScale(cs *Map, inner string) (string, bool) {
+	args := splitTopLevelArgs(inner)
+	if len(args) < 1 || len(args) > 2 {
+		return "", false
+	}
+	s := &typedSimplifier{cs: cs, prop: "transform", computed: true}
+	sx, ok := scaleNumber(s, args[0])
+	if !ok {
+		return "", false
+	}
+	sy := sx
+	if len(args) == 2 {
+		sy, ok = scaleNumber(s, args[1])
+		if !ok {
+			return "", false
+		}
+	}
+	if math.IsNaN(sx) || math.IsInf(sx, 0) {
+		sx = 0
+	}
+	if math.IsNaN(sy) || math.IsInf(sy, 0) {
+		sy = 0
+	}
+	fmtNum := func(f float64) string {
+		return strconv.FormatFloat(f, 'g', 10, 64)
+	}
+	return "matrix(" + fmtNum(sx) + ", 0, 0, " + fmtNum(sy) + ", 0, 0)", true
+}
+
+func scaleNumber(s *typedSimplifier, arg string) (float64, bool) {
+	v, ok := s.evalExpr(arg)
+	if !ok || !v.d.zero() {
+		return 0, false
+	}
+	return v.v, true
 }
 
 func transformAngleRadians(cs *Map, s string) (float64, bool) {

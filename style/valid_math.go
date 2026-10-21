@@ -8,6 +8,7 @@ import (
 
 var reFuncCall = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9-]*\(`)
 var reNumericUnit = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)([a-zA-Z%]+)$`)
+var reCSSComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
 var reExponentUnit = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)[eE][+-]?\d+$`)
 
 func knownUnit(u string) bool {
@@ -79,7 +80,7 @@ func validMathExpression(arg string) bool {
 		}
 		if !reFuncCall.MatchString(a) {
 			switch strings.ToLower(t) {
-			case "pi", "e", "nan", "infinity", "size", "-infinity", "+infinity":
+			case "pi", "e", "nan", "infinity", "size", "none", "-infinity", "+infinity":
 			default:
 				if t != "" {
 					return false
@@ -286,4 +287,9 @@ func BalanceMathParens(value string) string {
 		v += strings.Repeat(")", depth)
 	}
 	return v
+}
+
+// StripCSSComments removes CSS comment tokens from a declaration value.
+func StripCSSComments(value string) string {
+	return reCSSComment.ReplaceAllString(value, " ")
 }

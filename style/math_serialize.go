@@ -114,6 +114,19 @@ func mathUnitsNeedContext(units []string) bool {
 	return false
 }
 
+func isSingleMathCall(s string) bool {
+	t := strings.ToLower(strings.TrimSpace(s))
+	for _, n := range []string{"calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp"} {
+		if !strings.HasPrefix(t, n+"(") {
+			continue
+		}
+		if matchParen(t, len(n)) == len(t)-1 {
+			return true
+		}
+	}
+	return false
+}
+
 func hasMathBinaryOperator(s string) bool {
 	if strings.ContainsAny(s, "*/") {
 		return true
@@ -237,9 +250,16 @@ func evalMathFunction(name, inner string) (string, bool) {
 			return "", false
 		}
 	}
+	noneIdx := make(map[int]bool)
 	vals := make([]float64, 0, len(args))
 	units := make([]string, 0, len(args))
-	for _, a := range args {
+	for idx, a := range args {
+		if name == "clamp" && strings.EqualFold(strings.TrimSpace(a), "none") {
+			noneIdx[idx] = true
+			vals = append(vals, 0)
+			units = append(units, "")
+			continue
+		}
 		v, u, ok := parseMathValue(a)
 		if !ok {
 			v, u, ok = evalSpecialExpression(strings.TrimSpace(a))
@@ -249,6 +269,23 @@ func evalMathFunction(name, inner string) (string, bool) {
 		}
 		vals = append(vals, v)
 		units = append(units, u)
+	}
+	if len(noneIdx) > 0 {
+		unit := ""
+		for i, u := range units {
+			if !noneIdx[i] && u != "" {
+				unit = u
+				break
+			}
+		}
+		for i := range noneIdx {
+			units[i] = unit
+			if i == 0 {
+				vals[i] = math.Inf(-1)
+			} else {
+				vals[i] = math.Inf(1)
+			}
+		}
 	}
 	num := func(i int) float64 { return vals[i] }
 	switch name {
@@ -393,7 +430,7 @@ func evalMathFunction(name, inner string) (string, bool) {
 		if !ok {
 			return "", false
 		}
-		return formatMathValue(math.Min(math.Max(cv[0], cv[1]), cv[2]), cu), true
+		return formatMathValue(math.Max(cv[0], math.Min(cv[1], cv[2])), cu), true
 	case "mod", "rem":
 		if len(vals) != 2 || vals[1] == 0 {
 			return "", false
@@ -532,6 +569,11 @@ func normalizeMathValue(v string, insideCalc bool) string {
 					i = end + 1
 					continue
 				}
+			}
+			if isSingleMathCall(ni) {
+				b.WriteString(ni)
+				i = end + 1
+				continue
 			}
 			if simpleMathValue(ni) {
 				if insideCalc {

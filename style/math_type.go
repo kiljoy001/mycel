@@ -115,6 +115,9 @@ func MathValueType(value string) string {
 		args := splitTopLevelArgs(v[idx+len(fn) : end])
 		t := ""
 		for _, a := range args {
+			if strings.EqualFold(strings.TrimSpace(a), "none") {
+				continue
+			}
 			at := MathValueTypeForArg(a)
 			if at == "" {
 				if strings.ContainsAny(a, "*/") {

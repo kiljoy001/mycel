@@ -493,6 +493,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	}
 	prop = strings.ToLower(strings.TrimSpace(prop))
 	val = strings.TrimSpace(val)
+	val = style.StripCSSComments(val)
 	if resolved, ok := js.resolveAttrFunction(n, prop, val); ok {
 		val = resolved
 	} else {

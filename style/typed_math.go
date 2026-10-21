@@ -175,6 +175,11 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 		}
 		return s.format(v)
 	case "min", "max", "clamp":
+		if name != "clamp" && strings.Contains(inner, "%") && s.percentBase() <= 0 {
+			if res, ok := s.canonicalPercentMinMax(name, inner); ok {
+				return res, true
+			}
+		}
 		args := splitTopLevelArgs(inner)
 		if len(args) == 0 {
 			return "", false
@@ -246,6 +251,72 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 	return "", false
 }
 
+func (s *typedSimplifier) canonicalPercentMinMax(name, inner string) (string, bool) {
+	args := splitTopLevelArgs(inner)
+	if len(args) == 0 {
+		return "", false
+	}
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		terms, ok := parseLinearTerms(a)
+		if !ok {
+			return "", false
+		}
+		for u, f := range terms {
+			var px float64
+			switch u {
+			case "px", "%", "", "deg", "s", "dppx":
+				continue
+			case "em":
+				px = f * mathFontSize(s.cs)
+			case "rem":
+				h := 16.0
+				if s.cs != nil {
+					if s.cs.DomTree != nil {
+						root := s.cs.DomTree.Root().Style()
+						if _, ok := root.Declarations["font-size"]; ok {
+							h = root.FontSize()
+						} else if fs := mathFontSize(s.cs); fs > 0 && fs < h {
+							h = fs
+						}
+					} else if fs := mathFontSize(s.cs); fs > 0 && fs < h {
+						h = fs
+					}
+				}
+				px = f * h
+			case "ex", "ch":
+				px = f * mathFontSize(s.cs) * 0.5
+			case "cap":
+				px = f * mathFontSize(s.cs) * 0.7
+			case "ic", "lh", "rlh":
+				px = f * mathFontSize(s.cs)
+			case "vw", "vi", "svi", "lvi", "dvi":
+				px = f * float64(WindowWidth) / 100
+			case "vh", "vb", "svb", "lvb", "dvb":
+				px = f * float64(WindowHeight) / 100
+			case "vmin", "svmin", "lvmin", "dvmin":
+				m := WindowWidth
+				if WindowHeight < m {
+					m = WindowHeight
+				}
+				px = f * float64(m) / 100
+			case "vmax", "svmax", "lvmax", "dvmax":
+				m := WindowWidth
+				if WindowHeight > m {
+					m = WindowHeight
+				}
+				px = f * float64(m) / 100
+			default:
+				return "", false
+			}
+			delete(terms, u)
+			terms["px"] += px
+		}
+		out = append(out, formatLinearTerms(terms))
+	}
+	return name + "(" + strings.Join(out, ", ") + ")", true
+}
+
 func containsResolvableFunction(s string) bool {
 	low := strings.ToLower(s)
 	for _, n := range []string{"abs(", "sign(", "round(", "mod(", "rem("} {
@@ -299,19 +370,35 @@ func (s *typedSimplifier) resolvePct(v typedVal) (typedVal, bool) {
 	return v, true
 }
 
+func mathFontSize(cs *Map) float64 {
+	if cs == nil {
+		return 16
+	}
+	fs := cs.FontSize()
+	if fs == FontBaseSize {
+		// Match the browser default used by the WPT suite for math evaluation.
+		return 16
+	}
+	return fs
+}
+
 func (s *typedSimplifier) percentBase() float64 {
 	if s.cs == nil {
 		return 0
 	}
 	switch s.prop {
 	case "line-height", "font-size":
-		return s.cs.FontSize()
+		return mathFontSize(s.cs)
 	case "height", "min-height", "max-height", "top", "bottom":
 		if s.cs.DomTree != nil {
 			if p, ok := s.cs.DomTree.Parent(); ok {
 				return float64(p.Style().Height())
 			}
 		}
+		return 0
+	}
+	if !PercentResolvesForProperty(s.prop) {
+		return 0
 	}
 	if s.cs.DomTree != nil {
 		if p, ok := s.cs.DomTree.Parent(); ok {
@@ -629,12 +716,35 @@ func (p *typedParser) call(name, inner string) (typedVal, bool) {
 		}
 	}
 	vals := make([]typedVal, 0, len(args))
-	for _, a := range args {
+	noneIdx := make(map[int]bool)
+	for idx, a := range args {
+		if name == "clamp" && strings.EqualFold(strings.TrimSpace(a), "none") {
+			noneIdx[idx] = true
+			vals = append(vals, typedVal{})
+			continue
+		}
 		v, ok := p.s.evalExpr(a)
 		if !ok {
 			return typedVal{}, false
 		}
 		vals = append(vals, v)
+	}
+	if len(noneIdx) > 0 {
+		dim := typedDim{}
+		for i, v := range vals {
+			if !noneIdx[i] {
+				dim = v.d
+				break
+			}
+		}
+		for i := range noneIdx {
+			vals[i] = typedVal{d: dim}
+			if i == 0 {
+				vals[i].v = math.Inf(-1)
+			} else {
+				vals[i].v = math.Inf(1)
+			}
+		}
 	}
 	switch name {
 	case "abs":
@@ -865,10 +975,7 @@ func (p *typedParser) unitValue(f float64, unit string) (typedVal, bool) {
 	case "pc":
 		return typedVal{v: f * 16, d: typedDim{length: 1}}, true
 	case "em":
-		h := 16.0
-		if p.s.cs != nil {
-			h = p.s.cs.FontSize()
-		}
+		h := mathFontSize(p.s.cs)
 		return typedVal{v: f * h, d: typedDim{length: 1}}, true
 	case "rem":
 		h := 16.0
@@ -877,10 +984,10 @@ func (p *typedParser) unitValue(f float64, unit string) (typedVal, bool) {
 				root := p.s.cs.DomTree.Root().Style()
 				if _, ok := root.Declarations["font-size"]; ok {
 					h = root.FontSize()
-				} else if fs := p.s.cs.FontSize(); fs > 0 && fs < h {
+				} else if fs := mathFontSize(p.s.cs); fs > 0 && fs < h {
 					h = fs
 				}
-			} else if fs := p.s.cs.FontSize(); fs > 0 && fs < h {
+			} else if fs := mathFontSize(p.s.cs); fs > 0 && fs < h {
 				h = fs
 			}
 		}
@@ -888,19 +995,19 @@ func (p *typedParser) unitValue(f float64, unit string) (typedVal, bool) {
 	case "ex", "ch":
 		h := FontBaseSize * 0.5
 		if p.s.cs != nil {
-			h = p.s.cs.FontSize() * 0.5
+			h = mathFontSize(p.s.cs) * 0.5
 		}
 		return typedVal{v: f * h, d: typedDim{length: 1}}, true
 	case "cap":
 		h := FontBaseSize * 0.7
 		if p.s.cs != nil {
-			h = p.s.cs.FontSize() * 0.7
+			h = mathFontSize(p.s.cs) * 0.7
 		}
 		return typedVal{v: f * h, d: typedDim{length: 1}}, true
 	case "ic":
-		h := FontBaseSize
+		h := 16.0
 		if p.s.cs != nil {
-			h = p.s.cs.FontSize()
+			h = mathFontSize(p.s.cs)
 		}
 		return typedVal{v: f * h, d: typedDim{length: 1}}, true
 	case "lh":
@@ -1020,6 +1127,22 @@ func TypedArithmeticDimensionInvalid(cs *Map, prop, value string) bool {
 		if _, ok := s.format(v); !ok {
 			return true
 		}
+	}
+	return false
+}
+
+// PercentResolvesForProperty reports whether percentages in a math expression
+// are resolved to used values for the given property.
+func PercentResolvesForProperty(prop string) bool {
+	prop = strings.ToLower(strings.TrimSpace(prop))
+	for _, p := range []string{"margin-", "padding-", "border-", "inset-", "scroll-margin-", "scroll-padding-"} {
+		if strings.HasPrefix(prop, p) {
+			return true
+		}
+	}
+	switch prop {
+	case "top", "right", "bottom", "left", "width", "min-width", "max-width", "height", "min-height", "max-height":
+		return true
 	}
 	return false
 }

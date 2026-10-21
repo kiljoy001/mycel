@@ -3038,7 +3038,7 @@ func physicalLogicalProperty(cs Map, prop string) string {
 }
 
 func (cs Map) Css(propName string) string {
-	val := cs.RawCss(propName)
+	val := StripCSSComments(cs.RawCss(propName))
 	if propName == "font-size" && strings.Contains(val, "var(") {
 		if resolved := cs.ResolveVars(val); strings.Contains(strings.ToLower(resolved), "em") && strings.ContainsAny(resolved, "*/") {
 			// A font-size depending on its own relative-unit cycle computes to
@@ -3118,6 +3118,8 @@ func (cs Map) Css(propName string) string {
 			} else {
 				val = inner
 			}
+		} else if strings.Contains(inner, "%") && mathHasLengthUnit(inner) && !PercentResolvesForProperty(propName) {
+			// Keep mixed percentage/length calc expressions symbolic.
 		} else if f, unit, err := calc(&cs, val); err == nil {
 			if unit == "rad" {
 				// Convert back to deg for serialization
@@ -3157,6 +3159,16 @@ func (cs Map) Css(propName string) string {
 		val = NormalizeMathSerialization(val)
 	}
 	return canonicalizeComputedLength(cs, propName, val)
+}
+
+func mathHasLengthUnit(s string) bool {
+	low := strings.ToLower(s)
+	for _, u := range []string{"px", "em", "rem", "ex", "ch", "cap", "ic", "lh", "rlh", "vw", "vh", "vmin", "vmax", "vi", "vb", "cm", "mm", "q", "in", "pt", "pc", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax"} {
+		if strings.Contains(low, u) {
+			return true
+		}
+	}
+	return false
 }
 
 func (cs Map) ResolveVars(val string) string {
