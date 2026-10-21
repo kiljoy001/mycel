@@ -2,6 +2,7 @@ package js
 
 import (
 	"fmt"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -117,6 +118,11 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 			}
 			if av, ok := js.animatedValue(n, cssProp, val); ok {
 				val = av
+			}
+			if cssmodel.IsIntegerProperty(cssProp) {
+				if f, err := strconv.ParseFloat(strings.TrimSpace(val), 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+					val = strconv.FormatFloat(math.Floor(f+0.5), 'f', 0, 64)
+				}
 			}
 			if cssmodel.IsColorProperty(cssProp) || cssProp == "box-shadow" || cssProp == "text-shadow" {
 				val = cssmodel.ResolveSystemColorsInValue(val, effectiveDarkScheme(n))
@@ -1038,6 +1044,11 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 			if av, ok := js.animatedValue(n, prop, val); ok {
 				val = av
 			}
+			if cssmodel.IsIntegerProperty(prop) {
+				if f, err := strconv.ParseFloat(strings.TrimSpace(val), 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+					val = strconv.FormatFloat(math.Floor(f+0.5), 'f', 0, 64)
+				}
+			}
 			return vm.ToValue(val)
 		}
 		if dm := js.styleDeclMap(call.This); dm != nil {
@@ -1057,6 +1068,11 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 			val := n.Css(prop)
 			if av, ok := js.animatedValue(n, prop, val); ok {
 				val = av
+			}
+			if cssmodel.IsIntegerProperty(prop) {
+				if f, err := strconv.ParseFloat(strings.TrimSpace(val), 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+					val = strconv.FormatFloat(math.Floor(f+0.5), 'f', 0, 64)
+				}
 			}
 			if cssmodel.IsColorProperty(prop) || prop == "box-shadow" || prop == "text-shadow" {
 				val = cssmodel.ResolveSystemColorsInValue(val, effectiveDarkScheme(n))

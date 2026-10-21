@@ -161,7 +161,96 @@ func animationStyleValue(n *nodes.Node, prop string) string {
 	if v := inlineStyleValue(n, prop); v != "" {
 		return v
 	}
-	return n.Css(prop)
+	if v := n.Css(prop); v != "" {
+		return v
+	}
+	sh := inlineStyleValue(n, "animation")
+	if sh == "" {
+		sh = n.Css("animation")
+	}
+	if sh == "" {
+		return ""
+	}
+	return animationShorthandLonghand(sh, prop)
+}
+
+func animationShorthandLonghand(sh, prop string) string {
+	toks := strings.Fields(sh)
+	var times []string
+	var names []string
+	var timing string
+	for _, tok := range toks {
+		low := strings.ToLower(tok)
+		if parseTime(low) != 0 || strings.HasSuffix(low, "s") && len(low) > 1 {
+			if isTimeToken(low) {
+				times = append(times, low)
+				continue
+			}
+		}
+		if isAnimationKeyword(low) {
+			continue
+		}
+		if strings.Contains(low, "(") || strings.Contains(low, "cubic-bezier") || low == "linear" || low == "ease" || low == "ease-in" || low == "ease-out" || low == "ease-in-out" || low == "step-start" || low == "step-end" {
+			if timing == "" {
+				timing = low
+			}
+			continue
+		}
+		if isNumberToken(low) {
+			continue
+		}
+		names = append(names, tok)
+	}
+	switch prop {
+	case "animation-name":
+		if len(names) > 0 {
+			return names[0]
+		}
+	case "animation-duration":
+		if len(times) > 0 {
+			return times[0]
+		}
+	case "animation-delay":
+		if len(times) > 1 {
+			return times[1]
+		}
+		if len(times) == 1 {
+			return "0s"
+		}
+	case "animation-timing-function":
+		if timing != "" {
+			return timing
+		}
+		return "ease"
+	}
+	return ""
+}
+
+func isTimeToken(s string) bool {
+	if !strings.HasSuffix(s, "s") || len(s) < 2 {
+		return false
+	}
+	n := s[:len(s)-1]
+	if strings.HasSuffix(n, "m") {
+		n = n[:len(n)-1]
+	}
+	_, err := strconv.ParseFloat(n, 64)
+	return err == nil
+}
+
+func isNumberToken(s string) bool {
+	if f, err := strconv.ParseFloat(s, 64); err == nil {
+		return f >= 0
+	}
+	return s == "infinite"
+}
+
+func isAnimationKeyword(s string) bool {
+	switch s {
+	case "normal", "reverse", "alternate", "alternate-reverse", "forwards", "backwards", "both", "none", "running", "paused", "infinite":
+		return true
+	}
+	return false
 }
 
 func (js *JS) initAnimationSupport(elementProto *goja.Object) {
