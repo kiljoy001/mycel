@@ -229,7 +229,7 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 			if strings.Contains(strings.ToLower(inner), "nan") && (strings.Contains(strings.ToLower(inner), "em") || strings.Contains(strings.ToLower(inner), "rem") || strings.Contains(inner, "%")) {
 				return "", false
 			}
-			if s.usedPercentContext() {
+			if s.usedPercentContext() && (hasNonPercentValue(vals) || !containsNestedMinMax(inner)) {
 				for i := range vals {
 					if vals[i].d.pct != 0 {
 						if r, ok := s.resolvePct(vals[i]); ok {
@@ -261,7 +261,7 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 			}
 			return s.format(typedVal{v: r, d: cm.d})
 		}
-		if s.usedPercentContext() {
+		if s.usedPercentContext() && (hasNonPercentValue(vals) || !containsNestedMinMax(inner)) {
 			for i := range vals {
 				if vals[i].d.pct != 0 {
 					if r, ok := s.resolvePct(vals[i]); ok {
@@ -414,6 +414,11 @@ func (s *typedSimplifier) resolveMixed(v typedVal) (typedVal, bool) {
 		return s.resolvePct(v)
 	}
 	return v, true
+}
+
+func containsNestedMinMax(inner string) bool {
+	low := strings.ToLower(inner)
+	return strings.Contains(low, "min(") || strings.Contains(low, "max(") || strings.Contains(low, "clamp(")
 }
 
 func hasNonPercentValue(vals []typedVal) bool {
