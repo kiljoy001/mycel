@@ -575,7 +575,10 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 			if i, err := strconv.Atoi(lv); err == nil {
 				_ = i
 				ok = true
-			} else if strings.Contains(lv, "sibling-index(") || strings.Contains(lv, "sibling-count(") {
+			} else if strings.Contains(lv, "sibling-index(") || strings.Contains(lv, "sibling-count(") ||
+				strings.Contains(lv, "calc(") || strings.Contains(lv, "abs(") || strings.Contains(lv, "sign(") ||
+				strings.Contains(lv, "min(") || strings.Contains(lv, "max(") || strings.Contains(lv, "clamp(") ||
+				strings.Contains(lv, "round(") {
 				ok = true
 			}
 		}

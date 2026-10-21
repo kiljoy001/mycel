@@ -82,6 +82,14 @@ func formatMathValue(v float64, unit string) string {
 
 func evalMathFunction(name, inner string) (string, bool) {
 	args := splitTopLevelArgs(inner)
+	roundMode := ""
+	if name == "round" && len(args) > 0 {
+		switch strings.ToLower(strings.TrimSpace(args[0])) {
+		case "nearest", "up", "down", "to-zero":
+			roundMode = strings.ToLower(strings.TrimSpace(args[0]))
+			args = args[1:]
+		}
+	}
 	vals := make([]float64, 0, len(args))
 	units := make([]string, 0, len(args))
 	for _, a := range args {
@@ -212,7 +220,7 @@ func evalMathFunction(name, inner string) (string, bool) {
 		}
 		return formatMathValue(r, units[0]), true
 	case "round":
-		if len(vals) < 1 || len(vals) > 3 {
+		if len(vals) < 1 || len(vals) > 2 {
 			return "", false
 		}
 		v := vals[0]
@@ -221,9 +229,20 @@ func evalMathFunction(name, inner string) (string, bool) {
 			step = vals[1]
 		}
 		if step == 0 {
-			return formatMathValue(v, units[0]), true
+			return "NaN", true
 		}
-		return formatMathValue(math.Round(v/step)*step, units[0]), true
+		q := v / step
+		switch roundMode {
+		case "up":
+			q = math.Ceil(q)
+		case "down":
+			q = math.Floor(q)
+		case "to-zero":
+			q = math.Trunc(q)
+		default:
+			q = math.Floor(q + 0.5)
+		}
+		return formatMathValue(q*step, units[0]), true
 	}
 	return "", false
 }
