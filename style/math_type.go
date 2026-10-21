@@ -115,8 +115,15 @@ func MathValueType(value string) string {
 			return MathValueType(v[idx : end+1])
 		}
 	}
+	firstFn, firstIdx := firstMathCall(low)
 	for _, fn := range []string{"atan2(", "atan(", "acos(", "asin(", "round(", "mod(", "rem(", "abs(", "sign(", "sqrt(", "hypot(", "log(", "exp(", "pow(", "sin(", "cos(", "tan("} {
+		if firstFn != "" && fn != firstFn {
+			continue
+		}
 		idx := findMathCall(low, fn)
+		if firstFn != "" {
+			idx = firstIdx
+		}
 		if idx < 0 {
 			continue
 		}
@@ -154,6 +161,12 @@ func MathValueType(value string) string {
 			}
 			at := MathValueTypeForArg(args[0])
 			bt := MathValueTypeForArg(args[1])
+			if at == "" {
+				at = MathValueType(args[0])
+			}
+			if bt == "" {
+				bt = MathValueType(args[1])
+			}
 			if at == "" && strings.ContainsAny(args[0], "*/") {
 				at = "number"
 			}
@@ -167,6 +180,12 @@ func MathValueType(value string) string {
 			}
 			at := MathValueTypeForArg(args[0])
 			bt := MathValueTypeForArg(args[1])
+			if at == "" {
+				at = MathValueType(args[0])
+			}
+			if bt == "" {
+				bt = MathValueType(args[1])
+			}
 			if at == "" && strings.ContainsAny(args[0], "*/") {
 				at = bt
 			}
@@ -462,4 +481,19 @@ func findMathCall(s, fn string) int {
 
 func isMathIdentChar(c byte) bool {
 	return c == '_' || c == '-' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
+func firstMathCall(s string) (string, int) {
+	names := []string{"round(", "mod(", "rem(", "abs(", "sign(", "atan2(", "atan(", "acos(", "asin(", "sqrt(", "hypot(", "log(", "exp(", "pow(", "sin(", "cos(", "tan(", "min(", "max(", "clamp("}
+	for i := 0; i < len(s); i++ {
+		if i > 0 && isMathIdentChar(s[i-1]) {
+			continue
+		}
+		for _, n := range names {
+			if strings.HasPrefix(s[i:], n) {
+				return n, i
+			}
+		}
+	}
+	return "", -1
 }
