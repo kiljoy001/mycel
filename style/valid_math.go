@@ -186,6 +186,11 @@ func validMathValue(v string) bool {
 				name == "exp" || name == "log" || name == "pow" || name == "sqrt" ||
 				name == "sin" || name == "cos" || name == "tan" {
 				for _, a := range args {
+					// Typed arithmetic may produce a unitless result from
+					// dimensioned operands, so only inspect plain arguments.
+					if strings.ContainsAny(a, "*/") {
+						continue
+					}
 					for _, tok := range strings.Fields(a) {
 						m := reNumericUnit.FindStringSubmatch(tok)
 						if m == nil {
@@ -197,7 +202,7 @@ func validMathValue(v string) bool {
 						case "sin", "cos", "tan":
 							ok = u == "deg" || u == "grad" || u == "rad" || u == "turn"
 						case "atan2":
-							ok = u == "s" || u == "ms"
+							ok = knownUnit(u)
 						}
 						if !ok {
 							return false

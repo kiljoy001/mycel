@@ -3138,6 +3138,7 @@ func (cs Map) Css(propName string) string {
 		return CanonicalizeColor(&cs, val)
 	}
 	if ContainsMathFunction(val) {
+		val = SimplifyTypedArithmetic(&cs, propName, val)
 		val = NormalizeMathSerialization(val)
 	}
 	return canonicalizeComputedLength(cs, propName, val)
