@@ -110,13 +110,19 @@ func evalMathFunction(name, inner string) (string, bool) {
 		if units[0] == "deg" {
 			r = r * math.Pi / 180
 		}
+		round6 := func(v float64) float64 {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				return v
+			}
+			return math.Round(v*1e6) / 1e6
+		}
 		switch name {
 		case "sin":
-			return formatMathNumber(math.Sin(r)), true
+			return formatMathNumber(round6(math.Sin(r))), true
 		case "cos":
-			return formatMathNumber(math.Cos(r)), true
+			return formatMathNumber(round6(math.Cos(r))), true
 		case "tan":
-			return formatMathNumber(math.Tan(r)), true
+			return formatMathNumber(round6(math.Tan(r))), true
 		}
 	case "asin", "acos", "atan":
 		if len(vals) != 1 || units[0] != "" {
@@ -296,6 +302,10 @@ func normalizeMathValue(v string, insideCalc bool) string {
 		inner := v[i+1 : end]
 		if name == "calc" {
 			ni := normalizeMathValue(inner, true)
+			if strings.HasPrefix(strings.ToLower(strings.TrimSpace(ni)), "calc(") && strings.HasSuffix(strings.TrimSpace(ni), ")") {
+				t := strings.TrimSpace(ni)
+				ni = strings.TrimSpace(t[len("calc(") : len(t)-1])
+			}
 			lowInner := strings.ToLower(ni)
 			if strings.Contains(lowInner, "nan") || strings.Contains(lowInner, "infinity") {
 				if v, u, ok := evalSpecialExpression(ni); ok {

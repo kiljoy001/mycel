@@ -303,13 +303,19 @@ func ResolveSpecialCalc(value string) (float64, string, bool) {
 
 func FormatComputedSpecial(prop string, v float64, unit string) string {
 	isTime := false
+	isNumber := false
 	switch prop {
 	case "animation-duration", "transition-duration", "animation-delay", "transition-delay":
 		isTime = true
+	case "scale", "opacity", "z-index", "order", "flex-grow", "flex-shrink", "line-height":
+		isNumber = true
 	}
 	if math.IsNaN(v) {
 		if isTime {
 			return "0s"
+		}
+		if isNumber {
+			return "0"
 		}
 		return "0px"
 	}
@@ -320,6 +326,9 @@ func FormatComputedSpecial(prop string, v float64, unit string) string {
 		}
 		if isTime {
 			return strconv.FormatFloat(x, 'g', -1, 64) + "s"
+		}
+		if isNumber {
+			return strconv.FormatFloat(x, 'g', -1, 64)
 		}
 		return strconv.FormatFloat(x, 'g', -1, 64) + "px"
 	}
