@@ -1157,6 +1157,13 @@ func (cs Map) FontSize() float64 {
 		return f * ph
 	}
 
+	if strings.HasSuffix(strings.ToLower(val), "rem") && cs.DomTree != nil {
+		if _, hasParent := cs.DomTree.Parent(); !hasParent {
+			if n, err := strconv.ParseFloat(strings.TrimSpace(val[:len(val)-3]), 64); err == nil {
+				return n * FontBaseSize
+			}
+		}
+	}
 	f, _, err := ParseLength(&cs, val)
 	if err != nil {
 		return FontBaseSize
@@ -2639,7 +2646,7 @@ func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 	case "px":
 	case "rem":
 		if cs != nil && cs.DomTree != nil {
-			f *= cs.DomTree.Root().Style().FontHeight()
+			f *= cs.DomTree.Root().Style().FontSize()
 		} else {
 			f *= FontBaseSize
 		}
@@ -3039,6 +3046,12 @@ func physicalLogicalProperty(cs Map, prop string) string {
 
 func (cs Map) Css(propName string) string {
 	val := StripCSSComments(cs.RawCss(propName))
+	if propName == "font-size" {
+		switch strings.ToLower(strings.TrimSpace(val)) {
+		case "initial", "inherit", "unset", "revert", "revert-layer":
+			return fmt.Sprintf("%gpx", cs.FontSize())
+		}
+	}
 	if propName == "font-size" && strings.Contains(val, "var(") {
 		if resolved := cs.ResolveVars(val); strings.Contains(strings.ToLower(resolved), "em") && strings.ContainsAny(resolved, "*/") {
 			// A font-size depending on its own relative-unit cycle computes to

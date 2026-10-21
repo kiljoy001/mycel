@@ -583,6 +583,7 @@ func evalMathFunction(name, inner string) (string, bool) {
 		if step == 0 {
 			return "NaN", true
 		}
+		step = math.Abs(step)
 		if math.IsInf(step, 0) {
 			if math.IsInf(v, 0) {
 				return "NaN", true
@@ -913,6 +914,9 @@ func formatLinearTerms(terms map[string]float64) string {
 		f, ok := terms[u]
 		if !ok || f == 0 {
 			return
+		}
+		if u == "" && math.Abs(f) < 1e15 {
+			f = math.Round(f*1e12) / 1e12
 		}
 		s := formatMathNumber(f) + u
 		if len(parts) == 0 {

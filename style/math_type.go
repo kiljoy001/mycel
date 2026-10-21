@@ -147,7 +147,15 @@ func MathValueType(value string) string {
 			if len(args) != 2 {
 				return "invalid"
 			}
-			return mathSameArgType(args[0], args[1])
+			at := MathValueTypeForArg(args[0])
+			bt := MathValueTypeForArg(args[1])
+			if at == "" && strings.ContainsAny(args[0], "*/") {
+				at = "number"
+			}
+			if bt == "" && strings.ContainsAny(args[1], "*/") {
+				bt = "number"
+			}
+			return mathSameArgTypeVals(at, bt)
 		case "mod", "rem":
 			if len(args) != 2 {
 				return "invalid"

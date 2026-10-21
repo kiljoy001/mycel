@@ -233,7 +233,10 @@ func validMathValue(v string) bool {
 			if name == "round" && len(args) > 0 {
 				switch strings.ToLower(strings.TrimSpace(args[0])) {
 				case "nearest", "up", "down", "to-zero":
-					if len(args) != 3 {
+					if len(args) != 2 && len(args) != 3 {
+						return false
+					}
+					if len(args) == 2 && hasDimensionedNumber(args[1]) {
 						return false
 					}
 					startArg = 1
@@ -323,4 +326,29 @@ func hasDimensionedNumber(s string) bool {
 		}
 	}
 	return false
+}
+
+// CanonicalIdentFunction validates and canonicalizes the ident() function.
+func CanonicalIdentFunction(value string) (string, bool) {
+	v := strings.TrimSpace(value)
+	low := strings.ToLower(v)
+	if !strings.HasPrefix(low, "ident(") || !strings.HasSuffix(v, ")") {
+		return value, true
+	}
+	inner := strings.TrimSpace(v[len("ident(") : len(v)-1])
+	if inner == "" {
+		return "", false
+	}
+	if reFuncCall.MatchString(inner) {
+		return "", false
+	}
+	for _, tok := range strings.FieldsFunc(inner, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == '\n' || r == '\r'
+	}) {
+		if reNumericUnit.MatchString(tok) {
+			return "", false
+		}
+	}
+	inner = strings.Join(strings.Fields(inner), " ")
+	return "ident(" + inner + ")", true
 }

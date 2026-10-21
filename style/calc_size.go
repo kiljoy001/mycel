@@ -168,7 +168,7 @@ func isComputedLengthProperty(prop string) bool {
 	switch prop {
 	case "width", "height", "min-width", "min-height", "max-width", "max-height",
 		"inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size",
-		"top", "right", "bottom", "left", "font-size", "letter-spacing", "word-spacing",
+		"top", "right", "bottom", "left", "font-size", "line-height", "letter-spacing", "word-spacing",
 		"border-radius", "border-top-left-radius", "border-top-right-radius", "border-bottom-left-radius", "border-bottom-right-radius",
 		"outline-width", "outline-offset", "text-indent", "gap", "row-gap", "column-gap", "flex-basis":
 		return true
@@ -304,6 +304,11 @@ func CanonicalizeRelativeCalcs(cs *Map, value string) string {
 		}
 		for u, f := range terms {
 			if u == "px" || u == "%" || u == "" || u == "deg" || u == "s" || u == "dppx" {
+				continue
+			}
+			if u == "em" {
+				delete(terms, u)
+				terms["px"] += f * mathFontSize(cs)
 				continue
 			}
 			if pf, pu, err := ParseLength(cs, formatMathNumber(f)+u); err == nil && pu == "px" {

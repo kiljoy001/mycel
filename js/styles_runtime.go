@@ -494,6 +494,11 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	prop = strings.ToLower(strings.TrimSpace(prop))
 	val = strings.TrimSpace(val)
 	val = style.StripCSSComments(val)
+	if canon, ok := style.CanonicalIdentFunction(val); !ok {
+		return
+	} else {
+		val = canon
+	}
 	if resolved, ok := js.resolveAttrFunction(n, prop, val); ok {
 		val = resolved
 	} else {

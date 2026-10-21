@@ -215,6 +215,9 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 			mn := vals[0]
 			val := vals[1]
 			mx := vals[2]
+			if math.IsNaN(mn.v) || math.IsNaN(val.v) || math.IsNaN(mx.v) {
+				return s.format(typedVal{v: math.NaN(), d: mn.d})
+			}
 			cv, cm, ok := s.comparable(val, mn)
 			if !ok {
 				return "", false
@@ -473,6 +476,10 @@ func (s *typedSimplifier) format(v typedVal) (string, bool) {
 			return s.formatScalar(v.v, "deg"), true
 		case v.d.time == 1 && v.d.length == 0 && v.d.angle == 0 && v.d.res == 0 && v.d.pct == 0:
 			return s.formatScalar(v.v, "s"), true
+		case v.d.res == 1 && v.d.length == 0 && v.d.angle == 0 && v.d.time == 0 && v.d.pct == 0:
+			return s.formatScalar(v.v, "dppx"), true
+		case v.d.fr == 1:
+			return s.formatScalar(v.v, "fr"), true
 		}
 		return "", false
 	}
@@ -806,6 +813,30 @@ func (p *typedParser) call(name, inner string) (typedVal, bool) {
 			}
 		}
 		return typedVal{v: v, hint: "sign"}, true
+	case "clamp":
+		if len(vals) != 3 {
+			return typedVal{}, false
+		}
+		mn, val, mx := vals[0], vals[1], vals[2]
+		if math.IsNaN(mn.v) || math.IsNaN(val.v) || math.IsNaN(mx.v) {
+			return typedVal{v: math.NaN(), d: mn.d}, true
+		}
+		cv, cm, ok := p.s.comparable(val, mn)
+		if !ok {
+			return typedVal{}, false
+		}
+		cx, _, ok := p.s.comparable(mx, cv)
+		if !ok {
+			return typedVal{}, false
+		}
+		r := cv.v
+		if r > cx.v {
+			r = cx.v
+		}
+		if r < cm.v {
+			r = cm.v
+		}
+		return typedVal{v: r, d: cm.d}, true
 	case "min", "max":
 		if len(vals) == 0 {
 			return typedVal{}, false
@@ -894,6 +925,7 @@ func (p *typedParser) call(name, inner string) (typedVal, bool) {
 		if step == 0 {
 			return typedVal{v: math.NaN(), d: dim}, true
 		}
+		step = math.Abs(step)
 		if math.IsInf(step, 0) {
 			if math.IsInf(v, 0) {
 				return typedVal{v: math.NaN(), d: dim}, true
