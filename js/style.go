@@ -98,7 +98,7 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 					} else {
 						val = raw
 					}
-				} else if strings.Contains(raw, "%") || strings.Contains(raw, "fit-content(") {
+				} else if (strings.Contains(raw, "%") || strings.Contains(raw, "fit-content(")) && !strings.Contains(strings.ToLower(raw), "nan") && !strings.Contains(strings.ToLower(raw), "infinity") {
 					val = raw
 				} else {
 					val = n.Css(cssProp)

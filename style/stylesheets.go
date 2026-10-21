@@ -3076,6 +3076,10 @@ func (cs Map) Css(propName string) string {
 	}
 	if v, unit, ok := ResolveSpecialCalc(val); ok {
 		val = FormatComputedSpecial(propName, v, unit)
+	} else if v, unit, ok := ResolveSpecialFunction(val); ok {
+		val = FormatComputedSpecial(propName, v, unit)
+	} else if strings.Contains(strings.ToLower(val), "nan") || strings.Contains(strings.ToLower(val), "infinity") {
+		val = FormatComputedSpecial(propName, math.NaN(), "")
 	}
 
 	if IsSingleCalcExpression(val) {

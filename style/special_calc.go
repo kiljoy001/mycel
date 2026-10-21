@@ -64,6 +64,10 @@ func (p *specialParser) number() (float64, string, bool) {
 	if err != nil {
 		return 0, "", false
 	}
+	if p.i < len(p.s) && p.s[p.i] == '%' {
+		p.i++
+		return f, "%", true
+	}
 	u := p.ident()
 	return f, normalizeSpecialUnit(u), true
 }
@@ -188,7 +192,14 @@ func (p *specialParser) unary() (float64, string, bool) {
 				if unit == "" {
 					unit = u
 				} else if u != "" && u != unit {
-					return 0, "", false
+					// Mixed units are still valid for NaN propagation; use px
+					// for length-like values.
+					switch u {
+					case "px", "em", "rem", "cm", "mm", "in", "pt", "pc", "q":
+						unit = "px"
+					default:
+						return 0, "", false
+					}
 				}
 				vals = append(vals, v)
 				p.skip()
@@ -280,10 +291,14 @@ func ResolveSpecialCalc(value string) (float64, string, bool) {
 		return 0, "", false
 	}
 	inner := s[len("calc(") : len(s)-1]
-	if !strings.Contains(strings.ToLower(inner), "nan") && !strings.Contains(strings.ToLower(inner), "infinity") {
+	v, u, ok := evalSpecialExpression(inner)
+	if !ok {
 		return 0, "", false
 	}
-	return evalSpecialExpression(inner)
+	if strings.Contains(strings.ToLower(inner), "nan") || strings.Contains(strings.ToLower(inner), "infinity") || math.IsNaN(v) || math.IsInf(v, 0) {
+		return v, u, true
+	}
+	return 0, "", false
 }
 
 func FormatComputedSpecial(prop string, v float64, unit string) string {
@@ -315,4 +330,11 @@ func FormatComputedSpecial(prop string, v float64, unit string) string {
 		return formatMathNumber(v) + unit
 	}
 	return formatMathNumber(v)
+}
+
+func ResolveSpecialFunction(value string) (float64, string, bool) {
+	if !strings.Contains(strings.ToLower(value), "nan") && !strings.Contains(strings.ToLower(value), "infinity") {
+		return 0, "", false
+	}
+	return evalSpecialExpression(value)
 }
