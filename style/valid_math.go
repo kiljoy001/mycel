@@ -1,0 +1,207 @@
+package style
+
+import (
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+var reNumericUnit = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)([a-zA-Z%]+)$`)
+var reExponentUnit = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)[eE][+-]?\d+$`)
+
+func knownUnit(u string) bool {
+	switch strings.ToLower(u) {
+	case "px", "%", "em", "rem", "ex", "ch", "cap", "ic", "lh", "rlh", "vw", "vh", "vmin", "vmax", "vi", "vb", "svi", "svb", "lvi", "lvb", "dvi", "dvb", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax", "cm", "mm", "q", "in", "pt", "pc", "deg", "grad", "rad", "turn", "s", "ms", "hz", "khz", "dpi", "dpcm", "dppx", "fr":
+		return true
+	}
+	return false
+}
+
+func splitTopLevelArgs(s string) []string {
+	var out []string
+	depth := 0
+	start := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ',':
+			if depth == 0 {
+				out = append(out, strings.TrimSpace(s[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, strings.TrimSpace(s[start:]))
+	return out
+}
+
+func validMathExpression(arg string) bool {
+	a := strings.TrimSpace(arg)
+	if a == "" {
+		return false
+	}
+	if strings.HasSuffix(a, "+") || strings.HasSuffix(a, "-") || strings.HasSuffix(a, "*") || strings.HasSuffix(a, "/") {
+		return false
+	}
+	if strings.HasPrefix(a, "*") || strings.HasPrefix(a, "/") {
+		return false
+	}
+	if len(strings.Fields(a)) > 1 && !strings.ContainsAny(a, "+-*/") {
+		return false
+	}
+	if strings.Contains(a, "()") {
+		return false
+	}
+	// Reject invalid numeric units, while allowing constants and identifiers.
+	for _, tok := range strings.FieldsFunc(a, func(r rune) bool {
+		return r == ' ' || r == '+' || r == '-' || r == '*' || r == '/' || r == '(' || r == ')' || r == ','
+	}) {
+		t := strings.TrimSpace(tok)
+		if t == "" {
+			continue
+		}
+		if reExponentUnit.MatchString(t) {
+			continue
+		}
+		if m := reNumericUnit.FindStringSubmatch(t); m != nil {
+			if !knownUnit(m[1]) {
+				return false
+			}
+			continue
+		}
+		// Bare numbers are fine; identifiers like pi/e/size/var are not units.
+		if _, err := strconv.ParseFloat(t, 64); err == nil {
+			continue
+		}
+	}
+	return true
+}
+
+func mathArityOK(name string, args []string) bool {
+	for _, a := range args {
+		if a == "" {
+			return false
+		}
+	}
+	switch name {
+	case "asin", "acos", "atan", "sin", "cos", "tan", "sqrt", "abs", "sign", "exp":
+		return len(args) == 1
+	case "atan2", "pow", "mod", "rem":
+		return len(args) == 2
+	case "log":
+		return len(args) == 1 || len(args) == 2
+	case "hypot", "min", "max":
+		return len(args) >= 1
+	case "clamp":
+		return len(args) == 3
+	case "round":
+		return len(args) >= 1 && len(args) <= 3
+	case "calc":
+		return len(args) == 1
+	}
+	return true
+}
+
+func mathFunction(name string) bool {
+	switch name {
+	case "calc", "min", "max", "clamp", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "abs", "sign":
+		return true
+	}
+	return false
+}
+
+// ValidMathSyntax rejects malformed math functions. Non-math values are
+// accepted unchanged.
+func ValidMathSyntax(value string) bool {
+	v := strings.TrimSpace(value)
+	if v == "" {
+		return true
+	}
+	lower := strings.ToLower(v)
+	hasMath := false
+	for _, n := range []string{"calc(", "min(", "max(", "clamp(", "round(", "mod(", "rem(", "sin(", "cos(", "tan(", "asin(", "acos(", "atan(", "atan2(", "pow(", "sqrt(", "hypot(", "log(", "exp(", "abs(", "sign("} {
+		if strings.Contains(lower, n) {
+			hasMath = true
+			break
+		}
+	}
+	if !hasMath || strings.Contains(lower, "if(") || strings.Contains(lower, "attr(") || strings.Contains(lower, "var(") || strings.Contains(lower, "random(") || strings.Contains(lower, "calc-size(") {
+		return true
+	}
+	return validMathValue(v)
+}
+
+func validMathValue(v string) bool {
+	for i := 0; i < len(v); i++ {
+		if !(v[i] == '_' || v[i] == '-' || (v[i] >= 'a' && v[i] <= 'z') || (v[i] >= 'A' && v[i] <= 'Z') || (v[i] >= '0' && v[i] <= '9')) {
+			continue
+		}
+		start := i
+		for i < len(v) && (v[i] == '_' || v[i] == '-' || (v[i] >= 'a' && v[i] <= 'z') || (v[i] >= 'A' && v[i] <= 'Z') || (v[i] >= '0' && v[i] <= '9')) {
+			i++
+		}
+		name := strings.ToLower(v[start:i])
+		if i >= len(v) || v[i] != '(' {
+			continue
+		}
+		depth := 0
+		end := -1
+		for j := i; j < len(v); j++ {
+			if v[j] == '(' {
+				depth++
+			} else if v[j] == ')' {
+				depth--
+				if depth == 0 {
+					end = j
+					break
+				}
+			}
+		}
+		if end < 0 {
+			return false
+		}
+		inner := v[i+1 : end]
+		if strings.TrimSpace(inner) == "" || strings.Contains(inner, "()") {
+			return false
+		}
+		if mathFunction(name) {
+			args := splitTopLevelArgs(inner)
+			if name == "asin" || name == "acos" || name == "atan" || name == "atan2" {
+				for _, a := range args {
+					for _, tok := range strings.Fields(a) {
+						if m := reNumericUnit.FindStringSubmatch(tok); m != nil && m[1] != "%" {
+							return false
+						}
+					}
+				}
+			}
+			if !mathArityOK(name, args) {
+				return false
+			}
+			for _, a := range args {
+				if !validMathExpression(a) || !validMathNested(a) {
+					return false
+				}
+			}
+		} else if !validMathNested(inner) {
+			return false
+		}
+		i = end
+	}
+	return true
+}
+
+func validMathNested(s string) bool {
+	low := strings.ToLower(s)
+	for _, n := range []string{"asin(", "acos(", "atan(", "atan2(", "sin(", "cos(", "tan(", "pow(", "sqrt(", "hypot(", "log(", "exp(", "abs(", "sign(", "calc(", "min(", "max(", "clamp(", "round(", "mod(", "rem("} {
+		if strings.Contains(low, n) {
+			return validMathValue(s)
+		}
+	}
+	return true
+}
