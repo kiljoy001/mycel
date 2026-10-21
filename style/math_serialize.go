@@ -230,6 +230,13 @@ func evalMathFunction(name, inner string) (string, bool) {
 			args = args[1:]
 		}
 	}
+	for _, a := range args {
+		if reFuncCall.MatchString(strings.ToLower(a)) {
+			// Nested math needs the computed-value context; leave the whole
+			// expression intact for SimplifyComputedMath.
+			return "", false
+		}
+	}
 	vals := make([]float64, 0, len(args))
 	units := make([]string, 0, len(args))
 	for _, a := range args {
