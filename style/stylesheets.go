@@ -2646,7 +2646,28 @@ func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 	case "px":
 	case "rem":
 		if cs != nil && cs.DomTree != nil {
-			f *= cs.DomTree.Root().Style().FontSize()
+			if _, hasParent := cs.DomTree.Parent(); !hasParent {
+				f *= cs.FontSize()
+			} else {
+				root := cs.DomTree.Root()
+				rootStyle := root.Style()
+				h := rootStyle.FontSize()
+				if len(rootStyle.Declarations) == 0 {
+					if el, ok := root.(interface{ Attr(string) string }); ok {
+						if fs := inlineFontSize(el.Attr("style")); fs > 0 {
+							h = fs
+						}
+					}
+				}
+				if h == FontBaseSize {
+					if p, ok := cs.DomTree.Parent(); ok {
+						if fs := p.Style().FontSize(); fs > 0 && fs != FontBaseSize {
+							h = fs
+						}
+					}
+				}
+				f *= h
+			}
 		} else {
 			f *= FontBaseSize
 		}
@@ -3411,4 +3432,20 @@ func effectiveLang(el *html.Node) string {
 		return v
 	}
 	return HTTPContentLanguage
+}
+
+func inlineFontSize(styleAttr string) float64 {
+	for _, part := range strings.Split(styleAttr, ";") {
+		colon := strings.Index(part, ":")
+		if colon <= 0 {
+			continue
+		}
+		if strings.TrimSpace(strings.ToLower(part[:colon])) != "font-size" {
+			continue
+		}
+		if f, _, err := ParseLength(nil, strings.TrimSpace(part[colon+1:])); err == nil {
+			return f
+		}
+	}
+	return 0
 }
