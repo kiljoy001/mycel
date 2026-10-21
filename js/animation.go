@@ -660,6 +660,12 @@ func formatLinear(m map[string]float64) string {
 }
 
 func (js *JS) finishAnimated(n *nodes.Node, prop, val string) string {
+	if isContainIntrinsicSizeProp(prop) {
+		parts := strings.Fields(strings.TrimSpace(val))
+		if len(parts) == 2 && parts[0] == parts[1] {
+			val = parts[0]
+		}
+	}
 	if prop == "opacity" {
 		if f, err := strconv.ParseFloat(strings.TrimSpace(val), 64); err == nil {
 			if f < 0 {
@@ -679,6 +685,13 @@ func (js *JS) resolveAnimatedLength(n *nodes.Node, prop, val string) string {
 		return val
 	}
 	low := strings.ToLower(strings.TrimSpace(val))
+	if low == "initial" || low == "unset" || low == "revert" || low == "revert-layer" {
+		switch prop {
+		case "contain-intrinsic-size", "contain-intrinsic-width", "contain-intrinsic-height",
+			"contain-intrinsic-inline-size", "contain-intrinsic-block-size":
+			return "none"
+		}
+	}
 	if low == "" || low == "auto" || low == "none" || low == "initial" || low == "inherit" || low == "unset" {
 		return val
 	}

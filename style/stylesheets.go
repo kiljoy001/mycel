@@ -3106,6 +3106,20 @@ func physicalLogicalProperty(cs Map, prop string) string {
 
 func (cs Map) Css(propName string) string {
 	val := StripCSSComments(cs.RawCss(propName))
+	switch strings.ToLower(strings.TrimSpace(val)) {
+	case "initial", "unset", "revert", "revert-layer":
+		switch propName {
+		case "width", "height", "min-width", "min-height", "inline-size", "block-size",
+			"min-inline-size", "min-block-size":
+			return "auto"
+		case "max-width", "max-height", "max-inline-size", "max-block-size",
+			"contain-intrinsic-size", "contain-intrinsic-width", "contain-intrinsic-height",
+			"contain-intrinsic-inline-size", "contain-intrinsic-block-size":
+			return "none"
+		case "aspect-ratio":
+			return "auto"
+		}
+	}
 	if propName == "font-size" {
 		if strings.HasSuffix(strings.ToLower(strings.TrimSpace(val)), "rem") && cs.DomTree != nil {
 			if _, hasParent := cs.DomTree.Parent(); !hasParent {
