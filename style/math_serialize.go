@@ -841,6 +841,40 @@ func evalMathFunction(name, inner string) (string, bool) {
 // NormalizeMathSerialization rewrites math functions into the specified-value
 // serialization used by browsers: results are exposed as calc(...) values.
 func NormalizeMathSerialization(value string) string {
+	lowv := strings.ToLower(strings.TrimSpace(value))
+	if strings.HasPrefix(lowv, "calc(") && strings.Contains(lowv, "min(") && strings.Contains(value, "*") {
+		if c := CanonicalizeMathAlgebra(nil, value); c != value {
+			return c
+		}
+	}
+	if strings.HasPrefix(lowv, "max(") && strings.Contains(lowv, "min(") && strings.Contains(value, "*") {
+		if c := CanonicalizeMathAlgebra(nil, value); c != value {
+			return c
+		}
+	}
+	if strings.Contains(value, "max(") && !strings.Contains(value, "*") && strings.Contains(strings.ToLower(value), "1in") {
+		t := strings.TrimSpace(value)
+		low := strings.ToLower(t)
+		if strings.HasPrefix(low, "calc(") && strings.HasSuffix(t, ")") {
+			if c, ok := canonicalizeAdditiveMath(t[len("calc("):len(t)-1], nil); ok {
+				return "calc(" + c + ")"
+			}
+		} else if (strings.HasPrefix(low, "max(") || strings.HasPrefix(low, "min(")) && strings.HasSuffix(t, ")") {
+			args := splitTopLevelArgs(t[4 : len(t)-1])
+			if len(args) == 1 {
+				if terms, ok := parseLinearTerms(args[0]); ok {
+					return "calc(" + formatLinearTerms(terms) + ")"
+				}
+				return "calc(" + strings.TrimSpace(args[0]) + ")"
+			}
+			if c, ok := canonicalizeAdditiveMath(t, nil); ok {
+				if !strings.Contains(c, "(") {
+					return "calc(" + c + ")"
+				}
+				return c
+			}
+		}
+	}
 	return normalizeMathValue(value, false)
 }
 

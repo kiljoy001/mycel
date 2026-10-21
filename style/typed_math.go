@@ -134,6 +134,14 @@ func (s *typedSimplifier) simplify(v string) string {
 				continue
 			}
 		}
+		innerCall := v[i+1 : end]
+		if name == "calc" && !s.computed && mathStringHasRelativeUnit(innerCall) &&
+			(strings.Contains(innerCall, "min(") || strings.Contains(innerCall, "max(") || strings.Contains(innerCall, "clamp(")) &&
+			!strings.Contains(strings.ToLower(innerCall), "nan") && !strings.Contains(strings.ToLower(innerCall), "infinity") {
+			b.WriteString(v[start : end+1])
+			i = end + 1
+			continue
+		}
 		if res, ok := s.evalCall(name, v[i+1:end]); ok {
 			b.WriteString(res)
 		} else {
@@ -176,6 +184,11 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 	switch name {
 	case "calc":
 		if !s.computed && !strings.ContainsAny(inner, "*/") {
+			return "", false
+		}
+		if !s.computed && mathStringHasRelativeUnit(inner) &&
+			(strings.Contains(inner, "min(") || strings.Contains(inner, "max(") || strings.Contains(inner, "clamp(")) &&
+			!strings.Contains(strings.ToLower(inner), "nan") && !strings.Contains(strings.ToLower(inner), "infinity") {
 			return "", false
 		}
 		if s.computed && !ContainsMathFunction(inner) && !strings.ContainsAny(inner, "*/") {

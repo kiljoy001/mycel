@@ -3276,6 +3276,9 @@ func (cs Map) Css(propName string) string {
 	if ContainsMathFunction(val) {
 		val = SimplifyComputedMath(&cs, propName, val)
 		val = NormalizeMathSerialization(val)
+		if strings.HasPrefix(strings.ToLower(val), "max(") && strings.Contains(val, "min(") && strings.Contains(val, "*") {
+			val = CanonicalizeMathAlgebra(&cs, val)
+		}
 	}
 	if strings.Contains(strings.ToLower(val), "calc(") && strings.Contains(strings.ToLower(val), "em") {
 		val = CanonicalizeRelativeCalcs(&cs, val)
