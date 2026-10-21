@@ -352,3 +352,38 @@ func CanonicalIdentFunction(value string) (string, bool) {
 	inner = strings.Join(strings.Fields(inner), " ")
 	return "ident(" + inner + ")", true
 }
+
+// ValidInheritFunction reports whether every inherit() function in value has a
+// valid custom-property name and optional fallback.
+func ValidInheritFunction(value string) bool {
+	low := strings.ToLower(value)
+	for off := 0; ; {
+		i := strings.Index(low[off:], "inherit(")
+		if i < 0 {
+			return true
+		}
+		i += off
+		end := mathMatchParen(value, i+len("inherit")-1)
+		if end < 0 {
+			return false
+		}
+		inner := strings.TrimSpace(value[i+len("inherit(") : end])
+		if !strings.HasPrefix(inner, "--") {
+			return false
+		}
+		j := 2
+		for j < len(inner) {
+			c := inner[j]
+			if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+				j++
+				continue
+			}
+			break
+		}
+		rest := strings.TrimSpace(inner[j:])
+		if rest != "" && !strings.HasPrefix(rest, ",") {
+			return false
+		}
+		off = end + 1
+	}
+}
