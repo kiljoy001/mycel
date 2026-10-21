@@ -1080,7 +1080,23 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			s := js.wrapCSSStyleDeclaration(n, false)
 			this.Set("__style", s)
 			return s
-		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return goja.Undefined()
+			}
+			val := call.Argument(0).String()
+			if strings.TrimSpace(val) == "" {
+				n.RemoveAttribute("style")
+			} else {
+				n.SetAttr("style", val)
+			}
+			this := call.This.ToObject(vm)
+			this.Set("__style", goja.Undefined())
+			js.refreshDocumentStyles()
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	htmlElementProto.DefineAccessorProperty("classList",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {

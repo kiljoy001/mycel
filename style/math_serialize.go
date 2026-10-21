@@ -316,6 +316,39 @@ func normalizeMathValue(v string, insideCalc bool) string {
 			}
 		} else if mathFunction(name) {
 			ni := normalizeMathValue(inner, true)
+			if name == "min" || name == "max" || name == "clamp" {
+				args, argsOK := canonicalMathArgs(ni)
+				if argsOK {
+					hasPct := false
+					classes := make(map[string]bool)
+					for _, a := range args {
+						if strings.Contains(a, "%") {
+							hasPct = true
+						}
+						if c, ok := mathArgClass(a); ok {
+							classes[c] = true
+						}
+					}
+					if hasPct {
+						if len(args) == 1 && (name == "min" || name == "max") {
+							res := "calc(" + args[0] + ")"
+							if insideCalc {
+								b.WriteString(args[0])
+							} else {
+								b.WriteString(res)
+							}
+							i = end + 1
+							continue
+						}
+						if len(classes) >= 1 {
+							res := name + "(" + strings.Join(args, ", ") + ")"
+							b.WriteString(res)
+							i = end + 1
+							continue
+						}
+					}
+				}
+			}
 			if res, ok := evalMathFunction(name, ni); ok {
 				if insideCalc {
 					b.WriteString(res)
@@ -343,4 +376,150 @@ func ContainsMathFunction(v string) bool {
 		}
 	}
 	return false
+}
+
+func parseLinearTerms(s string) (map[string]float64, bool) {
+	t := strings.TrimSpace(s)
+	if t == "" || strings.ContainsAny(t, "()*/") {
+		return nil, false
+	}
+	terms := make(map[string]float64)
+	// Split on top-level + and -.
+	var parts []string
+	start := 0
+	for i := 1; i < len(t); i++ {
+		if t[i] == '+' || t[i] == '-' {
+			parts = append(parts, strings.TrimSpace(t[start:i]))
+			start = i
+		}
+	}
+	parts = append(parts, strings.TrimSpace(t[start:]))
+	for _, part := range parts {
+		p := strings.TrimSpace(part)
+		if p == "" {
+			continue
+		}
+		sign := 1.0
+		if strings.HasPrefix(p, "+") {
+			p = strings.TrimSpace(p[1:])
+		} else if strings.HasPrefix(p, "-") {
+			sign = -1
+			p = strings.TrimSpace(p[1:])
+		}
+		f, u, ok := parseMathValue(p)
+		if !ok {
+			return nil, false
+		}
+		terms[normalizeSpecialUnit(u)] += sign * f
+	}
+	return terms, true
+}
+
+func formatLinearTerms(terms map[string]float64) string {
+	order := []string{"%", "rem", "em", "dppx", "deg", "s", "px", ""}
+	var parts []string
+	seen := make(map[string]bool)
+	add := func(u string) {
+		if seen[u] {
+			return
+		}
+		seen[u] = true
+		f, ok := terms[u]
+		if !ok || f == 0 {
+			return
+		}
+		s := formatMathNumber(f) + u
+		if len(parts) == 0 {
+			parts = append(parts, s)
+		} else if f < 0 {
+			parts = append(parts, "- "+formatMathNumber(-f)+u)
+		} else {
+			parts = append(parts, "+ "+s)
+		}
+	}
+	for _, u := range order {
+		add(u)
+	}
+	for u := range terms {
+		add(u)
+	}
+	if len(parts) == 0 {
+		if _, ok := terms[""]; ok {
+			return "0"
+		}
+		if _, ok := terms["%"]; ok {
+			return "0%"
+		}
+		if _, ok := terms["s"]; ok {
+			return "0s"
+		}
+		if _, ok := terms["deg"]; ok {
+			return "0deg"
+		}
+		return "0px"
+	}
+	return strings.Join(parts, " ")
+}
+
+func mathArgClass(arg string) (string, bool) {
+	terms, ok := parseLinearTerms(arg)
+	if !ok {
+		return "", false
+	}
+	units := make([]string, 0, len(terms))
+	for u, f := range terms {
+		if f != 0 || len(terms) == 1 {
+			units = append(units, u)
+		}
+	}
+	if len(units) == 0 {
+		return "number", true
+	}
+	single := units[0]
+	allSame := true
+	for _, u := range units {
+		if u != single {
+			allSame = false
+			break
+		}
+	}
+	if allSame {
+		switch single {
+		case "%":
+			return "percentage", true
+		case "deg", "rad", "grad", "turn":
+			return "angle", true
+		case "s", "ms":
+			return "time", true
+		case "dppx", "dpi", "dpcm", "x":
+			return "resolution", true
+		case "":
+			return "number", true
+		default:
+			return "length", true
+		}
+	}
+	onlyLenPct := true
+	for _, u := range units {
+		if u != "%" && u != "px" && u != "em" && u != "rem" {
+			onlyLenPct = false
+		}
+	}
+	if onlyLenPct {
+		return "length-percentage", true
+	}
+	return "", false
+}
+
+func canonicalMathArgs(inner string) ([]string, bool) {
+	args := splitTopLevelArgs(inner)
+	out := make([]string, 0, len(args))
+	for _, a := range args {
+		if terms, ok := parseLinearTerms(a); ok {
+			out = append(out, formatLinearTerms(terms))
+		} else {
+			return nil, false
+		}
+	}
+	return out, true
 }

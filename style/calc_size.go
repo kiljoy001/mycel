@@ -226,6 +226,11 @@ func ResolveNestedCalc(cs *Map, value string) string {
 		if end < 0 {
 			return v
 		}
+		inner := strings.TrimSpace(v[idx+len("calc(") : end])
+		if simpleMathValue(inner) {
+			v = v[:idx] + inner + v[end+1:]
+			continue
+		}
 		f, unit, err := calc(cs, v[idx:end+1])
 		if err != nil {
 			return v

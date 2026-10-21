@@ -3083,7 +3083,25 @@ func (cs Map) Css(propName string) string {
 	}
 
 	if IsSingleCalcExpression(val) {
-		if f, unit, err := calc(&cs, val); err == nil {
+		inner := strings.TrimSpace(val[len("calc(") : len(val)-1])
+		if simpleMathValue(inner) {
+			if propName == "opacity" && strings.HasSuffix(inner, "%") {
+				if f, err := strconv.ParseFloat(strings.TrimSuffix(inner, "%"), 64); err == nil {
+					f /= 100
+					if f > 1 {
+						f = 1
+					}
+					if f < 0 {
+						f = 0
+					}
+					val = fmt.Sprintf("%g", f)
+				} else {
+					val = inner
+				}
+			} else {
+				val = inner
+			}
+		} else if f, unit, err := calc(&cs, val); err == nil {
 			if unit == "rad" {
 				// Convert back to deg for serialization
 				f = f * 180 / math.Pi
