@@ -3203,6 +3203,9 @@ func (cs Map) Css(propName string) string {
 		val = SimplifyComputedMath(&cs, propName, val)
 		val = NormalizeMathSerialization(val)
 	}
+	if strings.Contains(strings.ToLower(val), "calc(") && strings.Contains(strings.ToLower(val), "em") {
+		val = CanonicalizeRelativeCalcs(&cs, val)
+	}
 	return canonicalizeComputedLength(cs, propName, val)
 }
 

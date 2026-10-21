@@ -226,7 +226,7 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 			if len(vals) != 3 {
 				return "", false
 			}
-			if s.usedPercentContext() && hasNonPercentValue(vals) {
+			if s.usedPercentContext() {
 				for i := range vals {
 					if vals[i].d.pct != 0 {
 						if r, ok := s.resolvePct(vals[i]); ok {
@@ -258,7 +258,7 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 			}
 			return s.format(typedVal{v: r, d: cm.d})
 		}
-		if s.usedPercentContext() && hasNonPercentValue(vals) {
+		if s.usedPercentContext() {
 			for i := range vals {
 				if vals[i].d.pct != 0 {
 					if r, ok := s.resolvePct(vals[i]); ok {
@@ -364,6 +364,9 @@ func (s *typedSimplifier) canonicalPercentMinMax(name, inner string) (string, bo
 			terms["px"] += px
 		}
 		out = append(out, formatLinearTerms(terms))
+	}
+	if len(out) == 1 {
+		return out[0], true
 	}
 	return name + "(" + strings.Join(out, ", ") + ")", true
 }
