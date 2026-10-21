@@ -218,6 +218,66 @@ func canonicalRotateAngle(s string) string {
 	return "calc(" + formatMathValue(f, "deg") + ")"
 }
 
+func reorderCalcAdditive(s string) (string, bool) {
+	if !strings.Contains(s, "%") {
+		return "", false
+	}
+	var parts []string
+	depth := 0
+	start := 0
+	for i := 1; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case '+', '-':
+			if depth == 0 {
+				if s[i] == '-' {
+					return "", false
+				}
+				parts = append(parts, strings.TrimSpace(s[start:i]))
+				start = i
+			}
+		}
+	}
+	parts = append(parts, strings.TrimSpace(s[start:]))
+	if len(parts) < 2 {
+		return "", false
+	}
+	var simple, funcs []string
+	for _, part := range parts {
+		p := strings.TrimSpace(part)
+		if p == "" {
+			return "", false
+		}
+		neg := strings.HasPrefix(p, "-")
+		p = strings.TrimSpace(strings.TrimPrefix(p, "+"))
+		if isSingleMathCall(p) {
+			if neg {
+				p = "- " + p
+			}
+			funcs = append(funcs, p)
+			continue
+		}
+		if strings.ContainsAny(p, "()*/") {
+			return "", false
+		}
+		if neg {
+			p = "- " + p
+		}
+		simple = append(simple, p)
+	}
+	if len(funcs) == 0 || len(simple) == 0 {
+		return "", false
+	}
+	reordered := strings.Join(append(simple, funcs...), " + ")
+	if reordered == strings.TrimSpace(s) {
+		return "", false
+	}
+	return reordered, true
+}
+
 func isSingleMathCall(s string) bool {
 	t := strings.ToLower(strings.TrimSpace(s))
 	for _, n := range []string{"calc", "min", "max", "clamp", "round", "mod", "rem", "abs", "sign", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp"} {
@@ -794,6 +854,15 @@ func normalizeMathValue(v string, insideCalc bool) string {
 					i = end + 1
 					continue
 				}
+			}
+			if reordered, ok := reorderCalcAdditive(ni); ok {
+				if insideCalc {
+					b.WriteString(reordered)
+				} else {
+					b.WriteString("calc(" + reordered + ")")
+				}
+				i = end + 1
+				continue
 			}
 			if isSingleMathCall(ni) {
 				b.WriteString(ni)

@@ -122,6 +122,11 @@ func (s *typedSimplifier) simplify(v string) string {
 			b.WriteString(v[start:])
 			break
 		}
+		if name == "calc" && s.computed && s.percentBase() <= 0 && additivePercentMinMax(v[i+1:end]) {
+			b.WriteString(v[start : end+1])
+			i = end + 1
+			continue
+		}
 		if res, ok := s.evalCall(name, v[i+1:end]); ok {
 			b.WriteString(res)
 		} else {
@@ -1283,4 +1288,30 @@ func SimplifyAbsoluteMath(cs *Map, prop, value string) string {
 		return "calc(" + res + ")"
 	}
 	return res
+}
+
+func additivePercentMinMax(inner string) bool {
+	if !strings.Contains(inner, "%") || !strings.Contains(inner, "+") {
+		return false
+	}
+	if strings.Contains(inner, "-") || strings.Contains(inner, "*") || strings.Contains(inner, "/") {
+		return false
+	}
+	return strings.Contains(inner, "min(") || strings.Contains(inner, "max(") || strings.Contains(inner, "clamp(")
+}
+
+// PercentUsedValueProperty reports box-model properties whose computed style
+// exposes percentages as used pixel values.
+func PercentUsedValueProperty(prop string) bool {
+	prop = strings.ToLower(strings.TrimSpace(prop))
+	for _, p := range []string{"margin-", "padding-", "inset-", "scroll-margin-", "scroll-padding-"} {
+		if strings.HasPrefix(prop, p) {
+			return true
+		}
+	}
+	switch prop {
+	case "top", "right", "bottom", "left":
+		return true
+	}
+	return false
 }

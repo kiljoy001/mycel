@@ -3206,6 +3206,8 @@ func (cs Map) Css(propName string) string {
 			}
 		} else if strings.Contains(inner, "%") && mathHasLengthUnit(inner) && !PercentResolvesForProperty(propName) {
 			// Keep mixed percentage/length calc expressions symbolic.
+		} else if additivePercentMinMax(inner) && !PercentResolvesForProperty(propName) {
+			// Keep additive percentage min/max expressions symbolic.
 		} else if f, unit, err := calc(&cs, val); err == nil {
 			if unit == "rad" {
 				// Convert back to deg for serialization
@@ -3237,6 +3239,11 @@ func (cs Map) Css(propName string) string {
 		}
 	}
 
+	if strings.HasSuffix(strings.TrimSpace(val), "%") && PercentUsedValueProperty(propName) {
+		if f, _, err := ParseLength(&cs, strings.TrimSpace(val)); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			val = fmt.Sprintf("%gpx", f)
+		}
+	}
 	if isColorProperty(propName) {
 		return CanonicalizeColor(&cs, val)
 	}
