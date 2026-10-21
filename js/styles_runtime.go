@@ -502,6 +502,9 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		return
 	}
 	if val != "" {
+		val = style.NormalizeMathSerialization(val)
+	}
+	if val != "" {
 		val = style.CanonicalTreeCounting(val)
 		if !style.ValidTreeCounting(val) {
 			return

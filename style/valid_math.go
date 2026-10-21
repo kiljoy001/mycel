@@ -171,7 +171,7 @@ func validMathValue(v string) bool {
 			if name == "asin" || name == "acos" || name == "atan" || name == "atan2" {
 				for _, a := range args {
 					for _, tok := range strings.Fields(a) {
-						if m := reNumericUnit.FindStringSubmatch(tok); m != nil && m[1] != "%" {
+						if m := reNumericUnit.FindStringSubmatch(tok); m != nil {
 							return false
 						}
 					}

@@ -1,0 +1,328 @@
+package style
+
+import (
+	"math"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+func formatMathNumber(v float64) string {
+	if math.IsNaN(v) {
+		return "NaN"
+	}
+	if math.IsInf(v, 1) {
+		return "infinity"
+	}
+	if math.IsInf(v, -1) {
+		return "-infinity"
+	}
+	return strconv.FormatFloat(v, 'g', 12, 64)
+}
+
+func evalMathNumber(expr string) (float64, bool) {
+	e := strings.TrimSpace(strings.ToLower(expr))
+	e = strings.ReplaceAll(e, "pi", strconv.FormatFloat(math.Pi, 'g', 17, 64))
+	e = strings.ReplaceAll(e, "infinity", strconv.FormatFloat(math.Inf(1), 'g', 17, 64))
+	e = strings.ReplaceAll(e, "nan", "NaN")
+	if e == "nan" {
+		return math.NaN(), true
+	}
+	if f, err := strconv.ParseFloat(e, 64); err == nil {
+		return f, true
+	}
+	if v, err := evalExpr(e); err == nil {
+		return v, true
+	}
+	return 0, false
+}
+
+func parseMathValue(arg string) (float64, string, bool) {
+	a := strings.TrimSpace(strings.ToLower(arg))
+	if f, ok := evalMathNumber(a); ok {
+		return f, "", true
+	}
+	for _, u := range []string{"deg", "grad", "rad", "turn", "ms", "s", "px", "%"} {
+		if strings.HasSuffix(a, u) {
+			f, ok := evalMathNumber(strings.TrimSpace(strings.TrimSuffix(a, u)))
+			if !ok {
+				return 0, "", false
+			}
+			switch u {
+			case "deg":
+				return f, "deg", true
+			case "grad":
+				return f * 0.9, "deg", true
+			case "rad":
+				return f * 180 / math.Pi, "deg", true
+			case "turn":
+				return f * 360, "deg", true
+			case "ms":
+				return f / 1000, "s", true
+			default:
+				return f, u, true
+			}
+		}
+	}
+	return 0, "", false
+}
+
+func formatMathValue(v float64, unit string) string {
+	if unit == "deg" {
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return formatMathNumber(v) + " * 1deg"
+		}
+		return formatMathNumber(v) + "deg"
+	}
+	if unit == "" {
+		return formatMathNumber(v)
+	}
+	return formatMathNumber(v) + unit
+}
+
+func evalMathFunction(name, inner string) (string, bool) {
+	args := splitTopLevelArgs(inner)
+	vals := make([]float64, 0, len(args))
+	units := make([]string, 0, len(args))
+	for _, a := range args {
+		v, u, ok := parseMathValue(a)
+		if !ok {
+			return "", false
+		}
+		vals = append(vals, v)
+		units = append(units, u)
+	}
+	num := func(i int) float64 { return vals[i] }
+	switch name {
+	case "sin", "cos", "tan":
+		if len(vals) != 1 {
+			return "", false
+		}
+		r := vals[0]
+		if units[0] == "deg" {
+			r = r * math.Pi / 180
+		}
+		switch name {
+		case "sin":
+			return formatMathNumber(math.Sin(r)), true
+		case "cos":
+			return formatMathNumber(math.Cos(r)), true
+		case "tan":
+			return formatMathNumber(math.Tan(r)), true
+		}
+	case "asin", "acos", "atan":
+		if len(vals) != 1 || units[0] != "" {
+			return "", false
+		}
+		v := vals[0]
+		var r float64
+		switch name {
+		case "asin":
+			r = math.Asin(v)
+		case "acos":
+			r = math.Acos(v)
+		case "atan":
+			r = math.Atan(v)
+		}
+		return formatMathValue(r*180/math.Pi, "deg"), true
+	case "atan2":
+		if len(vals) != 2 {
+			return "", false
+		}
+		a, b := vals[0], vals[1]
+		if units[0] == "s" && units[1] == "s" {
+			// both already in seconds
+		}
+		r := math.Atan2(a, b) * 180 / math.Pi
+		return formatMathValue(r, "deg"), true
+	case "abs":
+		if len(vals) != 1 {
+			return "", false
+		}
+		return formatMathValue(math.Abs(num(0)), units[0]), true
+	case "sign":
+		if len(vals) != 1 {
+			return "", false
+		}
+		v := num(0)
+		s := 0.0
+		if v > 0 {
+			s = 1
+		} else if v < 0 {
+			s = -1
+		}
+		return formatMathNumber(s), true
+	case "sqrt":
+		if len(vals) != 1 {
+			return "", false
+		}
+		return formatMathValue(math.Sqrt(num(0)), units[0]), true
+	case "pow":
+		if len(vals) != 2 {
+			return "", false
+		}
+		return formatMathValue(math.Pow(vals[0], vals[1]), units[0]), true
+	case "hypot":
+		if len(vals) < 1 {
+			return "", false
+		}
+		r := 0.0
+		for _, v := range vals {
+			r = math.Hypot(r, v)
+		}
+		return formatMathValue(r, units[0]), true
+	case "log":
+		if len(vals) == 1 {
+			return formatMathNumber(math.Log(num(0))), true
+		}
+		if len(vals) == 2 {
+			return formatMathNumber(math.Log(num(0)) / math.Log(num(1))), true
+		}
+		return "", false
+	case "exp":
+		if len(vals) != 1 {
+			return "", false
+		}
+		return formatMathNumber(math.Exp(num(0))), true
+	case "min", "max":
+		if len(vals) == 0 {
+			return "", false
+		}
+		best := vals[0]
+		for _, v := range vals[1:] {
+			if name == "min" {
+				best = math.Min(best, v)
+			} else {
+				best = math.Max(best, v)
+			}
+		}
+		return formatMathValue(best, units[0]), true
+	case "clamp":
+		if len(vals) != 3 {
+			return "", false
+		}
+		return formatMathValue(math.Min(math.Max(vals[0], vals[1]), vals[2]), units[1]), true
+	case "mod", "rem":
+		if len(vals) != 2 {
+			return "", false
+		}
+		r := math.Mod(vals[0], vals[1])
+		if name == "rem" && r != 0 && (r > 0) != (vals[0] > 0) {
+			r -= vals[1]
+		}
+		return formatMathValue(r, units[0]), true
+	case "round":
+		if len(vals) < 1 || len(vals) > 3 {
+			return "", false
+		}
+		v := vals[0]
+		step := 1.0
+		if len(vals) >= 2 {
+			step = vals[1]
+		}
+		if step == 0 {
+			return formatMathValue(v, units[0]), true
+		}
+		return formatMathValue(math.Round(v/step)*step, units[0]), true
+	}
+	return "", false
+}
+
+// NormalizeMathSerialization rewrites math functions into the specified-value
+// serialization used by browsers: results are exposed as calc(...) values.
+func NormalizeMathSerialization(value string) string {
+	return normalizeMathValue(value, false)
+}
+
+var reSimpleMathValue = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[a-zA-Z%]+)?$`)
+
+func simpleMathValue(s string) bool {
+	return reSimpleMathValue.MatchString(strings.TrimSpace(s))
+}
+
+func normalizeMathValue(v string, insideCalc bool) string {
+	var b strings.Builder
+	for i := 0; i < len(v); {
+		if !(v[i] == '_' || v[i] == '-' || (v[i] >= 'a' && v[i] <= 'z') || (v[i] >= 'A' && v[i] <= 'Z')) {
+			b.WriteByte(v[i])
+			i++
+			continue
+		}
+		start := i
+		for i < len(v) && (v[i] == '_' || v[i] == '-' || (v[i] >= 'a' && v[i] <= 'z') || (v[i] >= 'A' && v[i] <= 'Z')) {
+			i++
+		}
+		name := strings.ToLower(v[start:i])
+		if i >= len(v) || v[i] != '(' {
+			b.WriteString(v[start:i])
+			continue
+		}
+		depth := 0
+		end := -1
+		for j := i; j < len(v); j++ {
+			if v[j] == '(' {
+				depth++
+			} else if v[j] == ')' {
+				depth--
+				if depth == 0 {
+					end = j
+					break
+				}
+			}
+		}
+		if end < 0 {
+			b.WriteString(v[start:])
+			break
+		}
+		inner := v[i+1 : end]
+		if name == "calc" {
+			ni := normalizeMathValue(inner, true)
+			if simpleMathValue(ni) {
+				if insideCalc {
+					b.WriteString(ni)
+				} else {
+					b.WriteString("calc(" + ni + ")")
+				}
+				i = end + 1
+				continue
+			}
+			if f, unit, err := calc(&Map{}, "calc("+ni+")"); err == nil {
+				if unit == "rad" {
+					f = f * 180 / math.Pi
+					unit = "deg"
+				}
+				res := formatMathValue(f, unit)
+				if insideCalc {
+					b.WriteString(res)
+				} else {
+					b.WriteString("calc(" + res + ")")
+				}
+			} else if ni != strings.TrimSpace(inner) {
+				if insideCalc {
+					b.WriteString(ni)
+				} else {
+					b.WriteString("calc(" + ni + ")")
+				}
+			} else {
+				b.WriteString(v[start : end+1])
+			}
+		} else if mathFunction(name) {
+			ni := normalizeMathValue(inner, true)
+			if res, ok := evalMathFunction(name, ni); ok {
+				if insideCalc {
+					b.WriteString(res)
+				} else {
+					b.WriteString("calc(" + res + ")")
+				}
+			} else {
+				b.WriteString(v[start : end+1])
+			}
+		} else {
+			b.WriteString(v[start : i+1])
+			b.WriteString(normalizeMathValue(inner, insideCalc))
+			b.WriteString(")")
+		}
+		i = end + 1
+	}
+	return b.String()
+}
