@@ -6,6 +6,7 @@ import (
 	"strings"
 )
 
+var reFuncCall = regexp.MustCompile(`[a-zA-Z][a-zA-Z0-9-]*\(`)
 var reNumericUnit = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)([a-zA-Z%]+)$`)
 var reExponentUnit = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)[eE][+-]?\d+$`)
 
@@ -71,9 +72,19 @@ func validMathExpression(arg string) bool {
 			}
 			continue
 		}
-		// Bare numbers are fine; identifiers like pi/e/size/var are not units.
+		// Bare numbers are fine; only known math constants are allowed when
+		// the argument does not contain nested functions.
 		if _, err := strconv.ParseFloat(t, 64); err == nil {
 			continue
+		}
+		if !reFuncCall.MatchString(a) {
+			switch strings.ToLower(t) {
+			case "pi", "e", "nan", "infinity", "size", "-infinity", "+infinity":
+			default:
+				if t != "" {
+					return false
+				}
+			}
 		}
 	}
 	return true
@@ -127,7 +138,7 @@ func ValidMathSyntax(value string) bool {
 			break
 		}
 	}
-	if strings.ContainsAny(lower, "#@") {
+	if strings.ContainsAny(lower, "#@[]") {
 		return false
 	}
 	if !hasMath || strings.Contains(lower, "if(") || strings.Contains(lower, "attr(") || strings.Contains(lower, "var(") || strings.Contains(lower, "random(") || strings.Contains(lower, "calc-size(") {
@@ -197,7 +208,17 @@ func validMathValue(v string) bool {
 			if !mathArityOK(name, args) {
 				return false
 			}
-			for _, a := range args {
+			startArg := 0
+			if name == "round" && len(args) > 0 {
+				switch strings.ToLower(strings.TrimSpace(args[0])) {
+				case "nearest", "up", "down", "to-zero":
+					if len(args) != 3 {
+						return false
+					}
+					startArg = 1
+				}
+			}
+			for _, a := range args[startArg:] {
 				if !validMathExpression(a) || !validMathNested(a) {
 					return false
 				}

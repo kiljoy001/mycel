@@ -132,9 +132,12 @@ func (p *specialParser) add() (float64, string, bool) {
 			return 0, "", false
 		}
 		if u != "" && u2 != "" && u != u2 {
-			return 0, "", false
-		}
-		if u == "" {
+			if math.IsInf(v, 0) || math.IsNaN(v) || math.IsInf(v2, 0) || math.IsNaN(v2) {
+				u = "px"
+			} else {
+				return 0, "", false
+			}
+		} else if u == "" {
 			u = u2
 		}
 		if op == '+' {
@@ -234,7 +237,7 @@ func (p *specialParser) unary() (float64, string, bool) {
 					// Mixed units are still valid for NaN propagation; use px
 					// for length-like values.
 					switch u {
-					case "px", "em", "rem", "cm", "mm", "in", "pt", "pc", "q":
+					case "px", "%", "em", "rem", "cm", "mm", "in", "pt", "pc", "q":
 						unit = "px"
 					default:
 						return 0, "", false
