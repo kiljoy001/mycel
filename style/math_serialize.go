@@ -342,6 +342,16 @@ func normalizeMathValue(v string, insideCalc bool) string {
 				i = end + 1
 				continue
 			}
+			if terms, ok := parseLinearTerms(ni); ok && len(terms) > 1 {
+				res := formatLinearTerms(terms)
+				if insideCalc {
+					b.WriteString(res)
+				} else {
+					b.WriteString("calc(" + res + ")")
+				}
+				i = end + 1
+				continue
+			}
 			if f, unit, err := calc(&Map{}, "calc("+ni+")"); err == nil {
 				if unit == "rad" {
 					f = f * 180 / math.Pi
