@@ -578,7 +578,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		val = canon
 	}
 	if val != "" && style.IsContainIntrinsicSizeProperty(prop) {
-		canon, ok := style.CanonicalContainIntrinsicSize(val)
+		canon, ok := style.CanonicalContainIntrinsicSize(prop, val)
 		if !ok {
 			return
 		}

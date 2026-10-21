@@ -409,6 +409,11 @@ func (js *JS) animatedValue(n *nodes.Node, prop, base string) (string, bool) {
 			if prop == "opacity" && strings.EqualFold(strings.TrimSpace(tr.from), "initial") {
 				tr.from = "1"
 			}
+			if !tr.allowDiscrete {
+				if fv, ok := interpolateContainIntrinsic(n, prop, tr.from, tr.to, p); ok {
+					return js.finishAnimated(n, prop, fv), true
+				}
+			}
 			if fv, ok, compatible := interpolateSizing(n, prop, tr.from, tr.to, p); ok && compatible {
 				return fv, true
 			}
@@ -497,6 +502,9 @@ func interpolateKeyframes(prop, base string, n *nodes.Node, kfs []animKeyframe, 
 	tv = resolveInherited(n, prop, tv)
 	fv = resolveInitial(n, prop, fv)
 	tv = resolveInitial(n, prop, tv)
+	if v, ok := interpolateContainIntrinsic(n, prop, fv, tv, local); ok {
+		return v, true
+	}
 	if v, ok, compatible := interpolateSizing(n, prop, fv, tv, local); ok && compatible {
 		return v, true
 	}
@@ -1276,4 +1284,78 @@ func (js *JS) recordTransition(n *nodes.Node, prop, oldVal, newVal string) {
 	}
 	allowDiscrete := strings.Contains(strings.ToLower(animationStyleValue(n, "transition-behavior")), "allow-discrete")
 	js.transitions[n][prop] = &transition{from: oldVal, to: newVal, start: time.Now(), duration: dur, delay: delay, easing: easing, allowDiscrete: allowDiscrete}
+}
+
+func isContainIntrinsicSizeProp(prop string) bool {
+	switch prop {
+	case "contain-intrinsic-size", "contain-intrinsic-width", "contain-intrinsic-height",
+		"contain-intrinsic-inline-size", "contain-intrinsic-block-size":
+		return true
+	}
+	return false
+}
+
+func parseContainIntrinsicPair(n *nodes.Node, val string, shorthand bool) (bool, []float64, bool) {
+	switch strings.ToLower(strings.TrimSpace(val)) {
+	case "initial", "inherit", "unset", "revert", "revert-layer", "none":
+		return false, nil, false
+	}
+	parts := strings.Fields(strings.TrimSpace(val))
+	if len(parts) == 0 {
+		return false, nil, false
+	}
+	auto := false
+	if strings.EqualFold(parts[0], "auto") {
+		auto = true
+		parts = parts[1:]
+	}
+	if len(parts) == 0 {
+		return false, nil, false
+	}
+	if len(parts) > 2 || (!shorthand && len(parts) > 1) {
+		return false, nil, false
+	}
+	vals := make([]float64, 0, 2)
+	for _, p := range parts {
+		if strings.EqualFold(p, "none") {
+			return false, nil, false
+		}
+		f, unit, err := style.ParseLength(&n.Map, p)
+		if err != nil || unit == "%" {
+			return false, nil, false
+		}
+		if f < 0 {
+			f = 0
+		}
+		vals = append(vals, f)
+	}
+	if shorthand && len(vals) == 1 {
+		vals = append(vals, vals[0])
+	}
+	return auto, vals, true
+}
+
+func interpolateContainIntrinsic(n *nodes.Node, prop, from, to string, p float64) (string, bool) {
+	if n == nil || !isContainIntrinsicSizeProp(prop) {
+		return "", false
+	}
+	shorthand := prop == "contain-intrinsic-size"
+	a1, v1, ok1 := parseContainIntrinsicPair(n, from, shorthand)
+	a2, v2, ok2 := parseContainIntrinsicPair(n, to, shorthand)
+	if !ok1 || !ok2 || a1 != a2 || len(v1) != len(v2) {
+		return "", false
+	}
+	out := make([]string, len(v1))
+	for i := range v1 {
+		f := v1[i] + (v2[i]-v1[i])*p
+		if f < 0 {
+			f = 0
+		}
+		out[i] = strconv.FormatFloat(f, 'g', 6, 64) + "px"
+	}
+	res := strings.Join(out, " ")
+	if a1 {
+		res = "auto " + res
+	}
+	return res, true
 }

@@ -70,17 +70,66 @@ func IsContainIntrinsicSizeProperty(prop string) bool {
 	return false
 }
 
-func CanonicalContainIntrinsicSize(value string) (string, bool) {
+func CanonicalContainIntrinsicSize(prop, value string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "inherit", "initial", "unset", "revert", "revert-layer":
+		return strings.ToLower(strings.TrimSpace(value)), true
+	}
 	parts, ok := splitTopLevel(strings.TrimSpace(value))
 	if !ok || len(parts) == 0 {
 		return "", false
 	}
-	for _, p := range parts {
-		lp := strings.ToLower(p)
-		if lp == "none" || lp == "auto" || isInsetComponent(lp) {
-			continue
+	longhand := prop != "contain-intrinsic-size"
+	lengthOK := func(s string) bool {
+		lp := strings.ToLower(strings.TrimSpace(s))
+		return !strings.Contains(lp, "%") && isNonNegativeLengthPercentage(lp)
+	}
+	if longhand {
+		if len(parts) == 1 {
+			lp := strings.ToLower(parts[0])
+			if lp == "auto" {
+				return "", false
+			}
+			if lp != "none" && !lengthOK(parts[0]) {
+				return "", false
+			}
+		} else if len(parts) == 2 {
+			if !strings.EqualFold(parts[0], "auto") {
+				return "", false
+			}
+			lp := strings.ToLower(parts[1])
+			if lp != "none" && !lengthOK(parts[1]) {
+				return "", false
+			}
+		} else {
+			return "", false
 		}
-		return "", false
+	} else {
+		components := 0
+		for i := 0; i < len(parts); {
+			lp := strings.ToLower(parts[i])
+			if lp == "none" || lengthOK(parts[i]) {
+				i++
+				components++
+				continue
+			}
+			if lp == "auto" {
+				if i+1 >= len(parts) {
+					return "", false
+				}
+				next := strings.ToLower(parts[i+1])
+				if next != "none" && !lengthOK(parts[i+1]) {
+					return "", false
+				}
+				i += 2
+				components++
+				continue
+			}
+			return "", false
+		}
+		if components < 1 || components > 2 {
+			return "", false
+		}
 	}
 	// Collapse equal halves in the shorthand form.
 	if len(parts)%2 == 0 && len(parts) > 1 {
