@@ -501,6 +501,12 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	if val != "" && !style.ValidMathSyntax(val) {
 		return
 	}
+	if val != "" {
+		val = style.CanonicalTreeCounting(val)
+		if !style.ValidTreeCounting(val) {
+			return
+		}
+	}
 	if prop == "display" && val != "" {
 		canon, ok := style.CanonicalDisplay(val)
 		if !ok {
@@ -562,6 +568,8 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		if !ok {
 			if i, err := strconv.Atoi(lv); err == nil {
 				_ = i
+				ok = true
+			} else if strings.Contains(lv, "sibling-index(") || strings.Contains(lv, "sibling-count(") {
 				ok = true
 			}
 		}

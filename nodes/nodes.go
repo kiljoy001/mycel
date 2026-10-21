@@ -195,6 +195,35 @@ func (n *Node) ParentNode() *Node {
 	return n.parent
 }
 
+func (n *Node) SiblingIndex() int {
+	if n == nil || n.parent == nil {
+		return 0
+	}
+	idx := 0
+	for _, c := range n.parent.Children {
+		if c.Type() == html.ElementNode {
+			idx++
+		}
+		if c == n {
+			return idx
+		}
+	}
+	return 0
+}
+
+func (n *Node) SiblingCount() int {
+	if n == nil || n.parent == nil {
+		return 0
+	}
+	count := 0
+	for _, c := range n.parent.Children {
+		if c.Type() == html.ElementNode {
+			count++
+		}
+	}
+	return count
+}
+
 func (n *Node) shadowRootOf() *Node {
 	for p := n.ParentNode(); p != nil; p = p.ParentNode() {
 		if p.IsShadowRoot() {

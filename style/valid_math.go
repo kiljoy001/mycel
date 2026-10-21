@@ -54,9 +54,6 @@ func validMathExpression(arg string) bool {
 	if len(strings.Fields(a)) > 1 && !strings.ContainsAny(a, "+-*/") {
 		return false
 	}
-	if strings.Contains(a, "()") {
-		return false
-	}
 	// Reject invalid numeric units, while allowing constants and identifiers.
 	for _, tok := range strings.FieldsFunc(a, func(r rune) bool {
 		return r == ' ' || r == '+' || r == '-' || r == '*' || r == '/' || r == '(' || r == ')' || r == ','
@@ -166,7 +163,7 @@ func validMathValue(v string) bool {
 			return false
 		}
 		inner := v[i+1 : end]
-		if strings.TrimSpace(inner) == "" || strings.Contains(inner, "()") {
+		if strings.TrimSpace(inner) == "" {
 			return false
 		}
 		if mathFunction(name) {

@@ -135,6 +135,9 @@ func CanonicalSizing(prop, value string) (string, bool) {
 		}
 		return "", false
 	}
+	if strings.Contains(v, "sibling-index(") || strings.Contains(v, "sibling-count(") {
+		return v, true
+	}
 	if strings.Contains(v, "random(") {
 		return v, true
 	}
