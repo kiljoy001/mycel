@@ -46,28 +46,6 @@ func parseMathValue(arg string) (float64, string, bool) {
 				return 0, "", false
 			}
 			switch u {
-			case "deg":
-				return f, "deg", true
-			case "grad":
-				return f * 0.9, "deg", true
-			case "rad":
-				return f * 180 / math.Pi, "deg", true
-			case "turn":
-				return f * 360, "deg", true
-			case "ms":
-				return f / 1000, "s", true
-			case "cm":
-				return f * 96 / 2.54, "px", true
-			case "mm":
-				return f * 96 / 25.4, "px", true
-			case "q":
-				return f * 96 / 101.6, "px", true
-			case "in":
-				return f * 96, "px", true
-			case "pt":
-				return f * 96 / 72, "px", true
-			case "pc":
-				return f * 16, "px", true
 			case "dpi":
 				return f, "dppx", true
 			case "dpcm":
@@ -138,8 +116,13 @@ func evalMathFunction(name, inner string) (string, bool) {
 			return "", false
 		}
 		r := vals[0]
-		if units[0] == "deg" {
+		switch units[0] {
+		case "deg":
 			r = r * math.Pi / 180
+		case "grad":
+			r = r * math.Pi / 200
+		case "turn":
+			r = r * 2 * math.Pi
 		}
 		round6 := func(v float64) float64 {
 			if math.IsNaN(v) || math.IsInf(v, 0) {
@@ -175,8 +158,11 @@ func evalMathFunction(name, inner string) (string, bool) {
 			return "", false
 		}
 		a, b := vals[0], vals[1]
-		if units[0] == "s" && units[1] == "s" {
-			// both already in seconds
+		if units[0] == "ms" {
+			a /= 1000
+		}
+		if units[1] == "ms" {
+			b /= 1000
 		}
 		r := math.Atan2(a, b) * 180 / math.Pi
 		return formatMathValue(r, "deg"), true
