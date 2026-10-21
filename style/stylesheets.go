@@ -3230,14 +3230,10 @@ func (cs Map) Css(propName string) string {
 	return canonicalizeComputedLength(cs, propName, val)
 }
 
+var reMathLengthUnitToken = regexp.MustCompile(`(?i)(?:\d+(?:\.\d*)?|\.\d+)(?:px|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vmin|vmax|vi|vb|cm|mm|q|in|pt|pc|cqw|cqh|cqi|cqb|cqmin|cqmax)(?:\b|%)`)
+
 func mathHasLengthUnit(s string) bool {
-	low := strings.ToLower(s)
-	for _, u := range []string{"px", "em", "rem", "ex", "ch", "cap", "ic", "lh", "rlh", "vw", "vh", "vmin", "vmax", "vi", "vb", "cm", "mm", "q", "in", "pt", "pc", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax"} {
-		if strings.Contains(low, u) {
-			return true
-		}
-	}
-	return false
+	return reMathLengthUnitToken.MatchString(s)
 }
 
 func (cs Map) ResolveVars(val string) string {
