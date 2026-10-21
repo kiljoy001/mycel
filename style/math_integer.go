@@ -45,7 +45,7 @@ func HasNonIntegerBareNumber(v string) bool {
 
 func IsIntegerProperty(prop string) bool {
 	switch prop {
-	case "animation-timing-function", "transition-timing-function", "column-span",
+	case "column-span",
 		"counter-increment", "counter-reset", "counter-set", "font-feature-settings",
 		"grid-row", "grid-column", "grid-template-rows", "grid-template-columns",
 		"hyphenate-limit-chars", "hyphenate-limit-lines", "initial-letter", "max-lines",
