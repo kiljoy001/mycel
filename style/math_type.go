@@ -111,7 +111,7 @@ func MathValueType(value string) string {
 		}
 	}
 	for _, fn := range []string{"round(", "mod(", "rem(", "abs(", "sign(", "sin(", "cos(", "tan(", "asin(", "acos(", "atan(", "atan2(", "pow(", "sqrt(", "hypot(", "log(", "exp("} {
-		idx := strings.Index(low, fn)
+		idx := findMathCall(low, fn)
 		if idx < 0 {
 			continue
 		}
@@ -181,6 +181,9 @@ func MathValueType(value string) string {
 			if at == "" {
 				at = MathValueType(args[0])
 			}
+			if at == "" && strings.ContainsAny(args[0], "*/") {
+				at = "number"
+			}
 			if at == "" || at == "invalid" || at == "percentage" {
 				return "invalid"
 			}
@@ -205,6 +208,12 @@ func MathValueType(value string) string {
 			}
 			at := MathValueTypeForArg(args[0])
 			bt := MathValueTypeForArg(args[1])
+			if at == "" && strings.ContainsAny(args[0], "*/") {
+				at = "number"
+			}
+			if bt == "" && strings.ContainsAny(args[1], "*/") {
+				bt = "number"
+			}
 			if at == "" || bt == "" || at == "invalid" || bt == "invalid" || at != bt {
 				return "invalid"
 			}
@@ -243,6 +252,9 @@ func MathValueType(value string) string {
 				if at == "" {
 					at = MathValueType(a)
 				}
+				if at == "" && strings.ContainsAny(a, "*/") {
+					at = "number"
+				}
 				if at != "number" {
 					return "invalid"
 				}
@@ -251,7 +263,7 @@ func MathValueType(value string) string {
 		}
 	}
 	for _, fn := range []string{"min(", "max(", "clamp("} {
-		idx := strings.Index(low, fn)
+		idx := findMathCall(low, fn)
 		if idx < 0 {
 			continue
 		}
@@ -405,4 +417,23 @@ func mathMatchParen(s string, open int) int {
 		}
 	}
 	return -1
+}
+
+func findMathCall(s, fn string) int {
+	off := 0
+	for {
+		i := strings.Index(s[off:], fn)
+		if i < 0 {
+			return -1
+		}
+		i += off
+		if i == 0 || !isMathIdentChar(s[i-1]) {
+			return i
+		}
+		off = i + 1
+	}
+}
+
+func isMathIdentChar(c byte) bool {
+	return c == '_' || c == '-' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 }

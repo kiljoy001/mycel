@@ -3101,7 +3101,11 @@ func (cs Map) Css(propName string) string {
 
 	if IsSingleCalcExpression(val) {
 		inner := strings.TrimSpace(val[len("calc(") : len(val)-1])
-		if simpleMathValue(inner) {
+		if simpleMathValue(inner) && strings.Contains(inner, "%") && PercentResolvesForProperty(propName) {
+			if f, unit, err := ParseLength(&cs, inner); err == nil && unit != "%" {
+				val = fmt.Sprintf("%g%s", f, unit)
+			}
+		} else if simpleMathValue(inner) {
 			if propName == "opacity" && strings.HasSuffix(inner, "%") {
 				if f, err := strconv.ParseFloat(strings.TrimSuffix(inner, "%"), 64); err == nil {
 					f /= 100

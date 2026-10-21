@@ -173,7 +173,14 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 		if !ok {
 			return "", false
 		}
-		return s.format(v)
+		res, ok := s.format(v)
+		if !ok {
+			return "", false
+		}
+		if !s.computed && !strings.HasPrefix(res, "calc(") {
+			res = "calc(" + res + ")"
+		}
+		return res, true
 	case "min", "max", "clamp":
 		if name != "clamp" && strings.Contains(inner, "%") && s.percentBase() <= 0 {
 			if res, ok := s.canonicalPercentMinMax(name, inner); ok {
@@ -196,6 +203,15 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 			if len(vals) != 3 {
 				return "", false
 			}
+			if s.usedPercentContext() {
+				for i := range vals {
+					if vals[i].d.pct != 0 {
+						if r, ok := s.resolvePct(vals[i]); ok {
+							vals[i] = r
+						}
+					}
+				}
+			}
 			mn := vals[0]
 			val := vals[1]
 			mx := vals[2]
@@ -215,6 +231,15 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 				r = cm.v
 			}
 			return s.format(typedVal{v: r, d: cm.d})
+		}
+		if s.usedPercentContext() {
+			for i := range vals {
+				if vals[i].d.pct != 0 {
+					if r, ok := s.resolvePct(vals[i]); ok {
+						vals[i] = r
+					}
+				}
+			}
 		}
 		best := vals[0]
 		for _, v := range vals[1:] {
@@ -357,6 +382,10 @@ func (s *typedSimplifier) resolveMixed(v typedVal) (typedVal, bool) {
 		return s.resolvePct(v)
 	}
 	return v, true
+}
+
+func (s *typedSimplifier) usedPercentContext() bool {
+	return s.percentBase() > 0
 }
 
 func (s *typedSimplifier) resolvePct(v typedVal) (typedVal, bool) {
@@ -1153,4 +1182,27 @@ func PercentResolvesForProperty(prop string) bool {
 		return true
 	}
 	return false
+}
+
+// SimplifyAbsoluteMath evaluates math functions that only use absolute units,
+// where no element context is needed, while preserving a calc() wrapper for
+// top-level calc expressions.
+func SimplifyAbsoluteMath(cs *Map, prop, value string) string {
+	if !ContainsMathFunction(value) {
+		return value
+	}
+	low := strings.ToLower(value)
+	for _, u := range []string{"%", "em", "rem", "ex", "ch", "cap", "ic", "lh", "rlh", "vw", "vh", "vmin", "vmax", "vi", "vb", "cq"} {
+		if strings.Contains(low, u) {
+			return value
+		}
+	}
+	res := SimplifyComputedMath(cs, prop, value)
+	if res == value {
+		return value
+	}
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(value)), "calc(") && !strings.Contains(strings.ToLower(res), "calc(") {
+		return "calc(" + res + ")"
+	}
+	return res
 }

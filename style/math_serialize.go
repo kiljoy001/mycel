@@ -18,6 +18,9 @@ func formatMathNumber(v float64) string {
 	if math.IsInf(v, -1) {
 		return "-infinity"
 	}
+	if math.Abs(v) < 1e15 {
+		v = math.Round(v*1e12) / 1e12
+	}
 	return strconv.FormatFloat(v, 'g', -1, 64)
 }
 
@@ -88,6 +91,9 @@ func formatMathValue(v float64, unit string) string {
 	if unit != "" && (math.IsNaN(v) || math.IsInf(v, 0)) {
 		return formatMathNumber(v) + " * 1" + unit
 	}
+	if unit == "deg" && math.Abs(v) < 1e15 {
+		v = math.Round(v*1e6) / 1e6
+	}
 	if unit == "" {
 		return formatMathNumber(v)
 	}
@@ -132,6 +138,59 @@ func hasMathBinaryOperator(s string) bool {
 		return true
 	}
 	return strings.Contains(s, " + ") || strings.Contains(s, " - ")
+}
+
+func mathLinearArg(a string) (float64, string, bool) {
+	terms, ok := parseLinearTerms(a)
+	if !ok {
+		return 0, "", false
+	}
+	if len(terms) == 1 {
+		for u, v := range terms {
+			return v, u, true
+		}
+	}
+	return 0, "", false
+}
+
+func isAbsoluteLengthUnit(u string) bool {
+	switch strings.ToLower(u) {
+	case "cm", "mm", "q", "in", "pt", "pc":
+		return true
+	}
+	return false
+}
+
+func canonicalizeMinMaxUnit(vals []float64, unit string) ([]float64, string) {
+	switch strings.ToLower(unit) {
+	case "ms":
+		for i := range vals {
+			vals[i] *= 0.001
+		}
+		return vals, "s"
+	case "dpi":
+		for i := range vals {
+			vals[i] /= 96
+		}
+		return vals, "dppx"
+	case "dpcm":
+		for i := range vals {
+			vals[i] *= 2.54 / 96
+		}
+		return vals, "dppx"
+	}
+	if strings.EqualFold(unit, "px") {
+		return vals, "px"
+	}
+	if isAbsoluteLengthUnit(unit) {
+		if _, f, _, ok := mathUnitInfo(unit); ok && f != 1 {
+			for i := range vals {
+				vals[i] *= f
+			}
+		}
+		return vals, "px"
+	}
+	return vals, unit
 }
 
 func mathUnitInfo(u string) (class string, factor float64, canonical string, ok bool) {
@@ -260,7 +319,21 @@ func evalMathFunction(name, inner string) (string, bool) {
 			units = append(units, "")
 			continue
 		}
-		v, u, ok := parseMathValue(a)
+		var v float64
+		var u string
+		var ok bool
+		if hasMathBinaryOperator(a) {
+			if name == "min" || name == "max" || name == "clamp" {
+				v, u, ok = mathLinearArg(a)
+				if !ok {
+					return "", false
+				}
+			} else {
+				v, u, ok = parseMathValue(a)
+			}
+		} else {
+			v, u, ok = parseMathValue(a)
+		}
 		if !ok {
 			v, u, ok = evalSpecialExpression(strings.TrimSpace(a))
 		}
@@ -381,6 +454,11 @@ func evalMathFunction(name, inner string) (string, bool) {
 		if len(vals) < 1 {
 			return "", false
 		}
+		for _, u := range units[1:] {
+			if u != units[0] {
+				return "", false
+			}
+		}
 		r := 0.0
 		for _, v := range vals {
 			r = math.Hypot(r, v)
@@ -410,6 +488,7 @@ func evalMathFunction(name, inner string) (string, bool) {
 		if !ok {
 			return "", false
 		}
+		cv, cu = canonicalizeMinMaxUnit(cv, cu)
 		best := cv[0]
 		for _, v := range cv[1:] {
 			if name == "min" {
@@ -430,6 +509,7 @@ func evalMathFunction(name, inner string) (string, bool) {
 		if !ok {
 			return "", false
 		}
+		cv, cu = canonicalizeMinMaxUnit(cv, cu)
 		return formatMathValue(math.Max(cv[0], math.Min(cv[1], cv[2])), cu), true
 	case "mod", "rem":
 		if len(vals) != 2 || vals[1] == 0 {
@@ -724,6 +804,12 @@ func parseLinearTerms(s string) (map[string]float64, bool) {
 		f, u, ok := parseMathValue(p)
 		if !ok {
 			return nil, false
+		}
+		if isAbsoluteLengthUnit(u) {
+			if _, factor, _, ok := mathUnitInfo(u); ok {
+				f *= factor
+				u = "px"
+			}
 		}
 		terms[normalizeSpecialUnit(u)] += sign * f
 	}

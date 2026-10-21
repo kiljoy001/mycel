@@ -219,6 +219,16 @@ func validMathValue(v string) bool {
 			if !mathArityOK(name, args) {
 				return false
 			}
+			if name == "clamp" {
+				for i, a := range args {
+					low := strings.ToLower(strings.TrimSpace(a))
+					if strings.Contains(low, "none") {
+						if low != "none" || i == 1 {
+							return false
+						}
+					}
+				}
+			}
 			startArg := 0
 			if name == "round" && len(args) > 0 {
 				switch strings.ToLower(strings.TrimSpace(args[0])) {

@@ -15,6 +15,14 @@ func ComputedTransform(cs *Map, value string) string {
 		return v
 	}
 	low := strings.ToLower(v)
+	if (strings.HasPrefix(low, "matrix(") || strings.HasPrefix(low, "matrix3d(")) && strings.HasSuffix(v, ")") {
+		open := strings.IndexByte(v, '(')
+		parts := strings.Split(v[open+1:len(v)-1], ",")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		return v[:open+1] + strings.Join(parts, ", ") + ")"
+	}
 	if strings.HasPrefix(low, "scale(") && strings.HasSuffix(v, ")") {
 		if res, ok := computedScale(cs, v[len("scale("):len(v)-1]); ok {
 			return res
