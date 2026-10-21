@@ -2611,7 +2611,7 @@ func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 		return calc(cs, l)
 	}
 
-	for _, suffix := range []string{"cqmin", "cqmax", "cqw", "cqh", "cqi", "cqb", "rem", "rlh", "lh", "cap", "ic", "ch", "em", "ex", "vw", "vh", "vmin", "vmax", "cm", "mm", "in", "pt", "pc", "px", "%"} {
+	for _, suffix := range []string{"cqmin", "cqmax", "cqw", "cqh", "cqi", "cqb", "dvi", "dvb", "svi", "svb", "lvi", "lvb", "vi", "vb", "rem", "rlh", "lh", "cap", "ic", "ch", "em", "ex", "vw", "vh", "vmin", "vmax", "cm", "mm", "in", "pt", "pc", "px", "%"} {
 		if strings.HasSuffix(l, suffix) {
 			if s = strings.TrimSuffix(l, suffix); s != "" {
 				f, err = strconv.ParseFloat(s, 64)
@@ -2668,6 +2668,28 @@ func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 			f *= FontBaseSize
 		} else {
 			f *= cs.FontHeight()
+		}
+	case "vi", "svi", "lvi", "dvi":
+		vertical := false
+		if cs != nil && cs.DomTree != nil {
+			wm := strings.ToLower(strings.TrimSpace(cs.DomTree.Style().RawCss("writing-mode")))
+			vertical = strings.HasPrefix(wm, "vertical") || strings.HasPrefix(wm, "sideways")
+		}
+		if vertical {
+			f *= float64(WindowHeight) / 100.0
+		} else {
+			f *= float64(WindowWidth) / 100.0
+		}
+	case "vb", "svb", "lvb", "dvb":
+		vertical := false
+		if cs != nil && cs.DomTree != nil {
+			wm := strings.ToLower(strings.TrimSpace(cs.DomTree.Style().RawCss("writing-mode")))
+			vertical = strings.HasPrefix(wm, "vertical") || strings.HasPrefix(wm, "sideways")
+		}
+		if vertical {
+			f *= float64(WindowWidth) / 100.0
+		} else {
+			f *= float64(WindowHeight) / 100.0
 		}
 	case "vw":
 		f *= float64(WindowWidth) / 100.0
