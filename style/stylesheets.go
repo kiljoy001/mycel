@@ -3039,6 +3039,17 @@ func physicalLogicalProperty(cs Map, prop string) string {
 
 func (cs Map) Css(propName string) string {
 	val := cs.RawCss(propName)
+	if propName == "font-size" && strings.Contains(val, "var(") {
+		if resolved := cs.ResolveVars(val); strings.Contains(strings.ToLower(resolved), "em") && strings.ContainsAny(resolved, "*/") {
+			// A font-size depending on its own relative-unit cycle computes to
+			// the inherited size.
+			if cs.DomTree != nil {
+				if p, ok := cs.DomTree.Parent(); ok {
+					return fmt.Sprintf("%gpx", p.Style().FontSize())
+				}
+			}
+		}
+	}
 	if phys := physicalLogicalProperty(cs, propName); phys != propName {
 		if pv := cs.RawCss(phys); pv != "" {
 			val = pv

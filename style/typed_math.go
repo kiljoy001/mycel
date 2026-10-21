@@ -337,6 +337,9 @@ func (s *typedSimplifier) format(v typedVal) (string, bool) {
 		}
 	}
 	if v.d.zero() {
+		if v.v == 0 && v.hint == "sign" {
+			return "0", true
+		}
 		return s.formatScalar(v.v, ""), true
 	}
 	if math.IsNaN(v.v) || math.IsInf(v.v, 0) {
@@ -658,7 +661,7 @@ func (p *typedParser) call(name, inner string) (typedVal, bool) {
 				v = -1
 			}
 		}
-		return typedVal{v: v}, true
+		return typedVal{v: v, hint: "sign"}, true
 	case "min", "max":
 		if len(vals) == 0 {
 			return typedVal{}, false
@@ -869,10 +872,16 @@ func (p *typedParser) unitValue(f float64, unit string) (typedVal, bool) {
 		return typedVal{v: f * h, d: typedDim{length: 1}}, true
 	case "rem":
 		h := 16.0
-		if p.s.cs != nil && p.s.cs.DomTree != nil {
-			root := p.s.cs.DomTree.Root().Style()
-			if _, ok := root.Declarations["font-size"]; ok {
-				h = root.FontSize()
+		if p.s.cs != nil {
+			if p.s.cs.DomTree != nil {
+				root := p.s.cs.DomTree.Root().Style()
+				if _, ok := root.Declarations["font-size"]; ok {
+					h = root.FontSize()
+				} else if fs := p.s.cs.FontSize(); fs > 0 && fs < h {
+					h = fs
+				}
+			} else if fs := p.s.cs.FontSize(); fs > 0 && fs < h {
+				h = fs
 			}
 		}
 		return typedVal{v: f * h, d: typedDim{length: 1}}, true
@@ -982,4 +991,35 @@ func (p *typedParser) unitValue(f float64, unit string) (typedVal, bool) {
 		return typedVal{v: f, d: typedDim{res: 1}, hint: "dpcm"}, true
 	}
 	return typedVal{}, false
+}
+
+// TypedArithmeticDimensionInvalid reports calc() expressions whose dimension
+// algebra produces an impossible type, such as percent^3 divided by a length.
+func TypedArithmeticDimensionInvalid(cs *Map, prop, value string) bool {
+	if !strings.Contains(value, "*") || !strings.Contains(value, "%") {
+		return false
+	}
+	s := &typedSimplifier{cs: cs, prop: strings.ToLower(strings.TrimSpace(prop)), computed: true}
+	low := strings.ToLower(value)
+	for i := 0; i+4 <= len(value); i++ {
+		if !strings.HasPrefix(low[i:], "calc(") {
+			continue
+		}
+		end := matchParen(value, i+len("calc")-1)
+		if end < 0 {
+			continue
+		}
+		inner := value[i+len("calc(") : end]
+		if !strings.Contains(inner, "*") {
+			continue
+		}
+		v, ok := s.evalExpr(inner)
+		if !ok {
+			continue
+		}
+		if _, ok := s.format(v); !ok {
+			return true
+		}
+	}
+	return false
 }

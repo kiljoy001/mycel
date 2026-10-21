@@ -504,6 +504,9 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	if val != "" && !style.ValidMathSyntax(val) {
 		return
 	}
+	if val != "" && style.TypedArithmeticDimensionInvalid(&n.Map, prop, val) {
+		return
+	}
 	if val != "" {
 		val = style.SimplifyTypedArithmetic(&n.Map, prop, val)
 		val = style.SimplifyPercentMath(&n.Map, prop, val)
