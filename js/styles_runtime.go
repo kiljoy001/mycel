@@ -516,6 +516,9 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 			return
 		}
 	}
+	if val != "" && style.IsIntegerProperty(prop) && style.HasNonIntegerBareNumber(val) {
+		return
+	}
 	if prop == "display" && val != "" {
 		canon, ok := style.CanonicalDisplay(val)
 		if !ok {

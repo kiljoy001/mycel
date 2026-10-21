@@ -176,7 +176,7 @@ func isNonNegativeLengthPercentage(s string) bool {
 	if strings.HasPrefix(s, "calc(") || strings.HasPrefix(s, "min(") || strings.HasPrefix(s, "max(") || strings.HasPrefix(s, "clamp(") {
 		return strings.HasSuffix(s, ")")
 	}
-	for _, suffix := range []string{"cqmin", "cqmax", "cqw", "cqh", "cqi", "cqb", "rem", "rlh", "vmin", "vmax", "lh", "ch", "ex", "em", "vw", "vh", "px", "cm", "mm", "in", "pt", "pc", "%"} {
+	for _, suffix := range []string{"cqmin", "cqmax", "cqw", "cqh", "cqi", "cqb", "svw", "svh", "svi", "svb", "svmin", "svmax", "lvw", "lvh", "lvi", "lvb", "lvmin", "lvmax", "dvw", "dvh", "dvi", "dvb", "dvmin", "dvmax", "vi", "vb", "rem", "rlh", "vmin", "vmax", "lh", "ch", "ex", "em", "vw", "vh", "px", "cm", "mm", "in", "pt", "pc", "%"} {
 		if strings.HasSuffix(s, suffix) {
 			raw := strings.TrimSuffix(s, suffix)
 			if strings.HasPrefix(raw, "-") {

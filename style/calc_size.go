@@ -270,3 +270,50 @@ func IsSingleCalcExpression(v string) bool {
 	}
 	return false
 }
+
+func CanonicalizeRelativeCalcs(cs *Map, value string) string {
+	v := value
+	pos := 0
+	for pos < len(v) {
+		idxRel := strings.Index(strings.ToLower(v[pos:]), "calc(")
+		if idxRel < 0 {
+			return v
+		}
+		idx := pos + idxRel
+		depth := 0
+		end := -1
+		for i := idx + len("calc(") - 1; i < len(v); i++ {
+			if v[i] == '(' {
+				depth++
+			} else if v[i] == ')' {
+				depth--
+				if depth == 0 {
+					end = i
+					break
+				}
+			}
+		}
+		if end < 0 {
+			return v
+		}
+		inner := v[idx+len("calc(") : end]
+		terms, ok := parseLinearTerms(inner)
+		if !ok {
+			pos = end + 1
+			continue
+		}
+		for u, f := range terms {
+			if u == "px" || u == "%" || u == "" || u == "deg" || u == "s" || u == "dppx" {
+				continue
+			}
+			if pf, pu, err := ParseLength(cs, formatMathNumber(f)+u); err == nil && pu == "px" {
+				delete(terms, u)
+				terms["px"] += pf
+			}
+		}
+		repl := "calc(" + formatLinearTerms(terms) + ")"
+		v = v[:idx] + repl + v[end+1:]
+		pos = idx + len(repl)
+	}
+	return v
+}
