@@ -809,7 +809,7 @@ func evalMathFunction(name, inner string) (string, bool) {
 					return "calc(-infinity)", true
 				}
 				if v > 0 {
-					return "-0", true
+					return "0", true
 				}
 				if math.Signbit(v) {
 					return "-0", true

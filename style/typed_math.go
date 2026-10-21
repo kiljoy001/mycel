@@ -1015,7 +1015,7 @@ func (p *typedParser) call(name, inner string) (typedVal, bool) {
 					return typedVal{v: math.Inf(-1), d: dim}, true
 				}
 				if v > 0 {
-					return typedVal{v: math.Copysign(0, -1), d: dim}, true
+					return typedVal{v: 0, d: dim}, true
 				}
 				if math.Signbit(v) {
 					return typedVal{v: math.Copysign(0, -1), d: dim}, true

@@ -761,6 +761,7 @@ func smaller(d, dd Declaration) bool {
 	}
 }
 
+var reNegativeZeroValue = regexp.MustCompile(`^-0(?:\.0*)?(?:[a-zA-Z%]+)?$`)
 var reHover = regexp.MustCompile(`:hover\b`)
 var reBefore = regexp.MustCompile(`::?before\b`)
 var reAfter = regexp.MustCompile(`::?after\b`)
@@ -3282,6 +3283,9 @@ func (cs Map) Css(propName string) string {
 	}
 	if strings.Contains(strings.ToLower(val), "calc(") && strings.Contains(strings.ToLower(val), "em") {
 		val = CanonicalizeRelativeCalcs(&cs, val)
+	}
+	if reNegativeZeroValue.MatchString(strings.TrimSpace(val)) {
+		val = strings.TrimPrefix(strings.TrimSpace(val), "-")
 	}
 	return canonicalizeComputedLength(cs, propName, val)
 }
