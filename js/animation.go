@@ -44,6 +44,7 @@ type transition struct {
 	delay         float64
 	easing        string
 	allowDiscrete bool
+	fromInherit   bool
 }
 
 var reCubic = regexp.MustCompile(`cubic-bezier\(([^)]*)\)`)
@@ -409,6 +410,9 @@ func (js *JS) animatedValue(n *nodes.Node, prop, base string) (string, bool) {
 			if prop == "opacity" && strings.EqualFold(strings.TrimSpace(tr.from), "initial") {
 				tr.from = "1"
 			}
+			if tr.fromInherit && !tr.allowDiscrete {
+				return js.finishAnimated(n, prop, tr.to), true
+			}
 			if !tr.allowDiscrete {
 				if fv, ok := interpolateContainIntrinsic(n, prop, tr.from, tr.to, p); ok {
 					return js.finishAnimated(n, prop, fv), true
@@ -417,7 +421,13 @@ func (js *JS) animatedValue(n *nodes.Node, prop, base string) (string, bool) {
 			if fv, ok, compatible := interpolateSizing(n, prop, tr.from, tr.to, p); ok && compatible {
 				return fv, true
 			}
-			if !canInterpolate(prop, tr.from, tr.to) && !tr.allowDiscrete {
+			if tr.allowDiscrete {
+				if p < 0.5 {
+					return js.finishAnimated(n, prop, tr.from), true
+				}
+				return js.finishAnimated(n, prop, tr.to), true
+			}
+			if !canInterpolate(prop, tr.from, tr.to) {
 				return js.finishAnimated(n, prop, tr.to), true
 			}
 			return js.finishAnimated(n, prop, interpolateValues(prop, tr.from, tr.to, p)), true
@@ -495,6 +505,8 @@ func interpolateKeyframes(prop, base string, n *nodes.Node, kfs []animKeyframe, 
 		local = (p - from.offset) / span
 	}
 	fv, tv := from.values[prop], to.values[prop]
+	discreteInherit := isContainIntrinsicSizeProp(prop) &&
+		(strings.EqualFold(strings.TrimSpace(fv), "inherit") || strings.EqualFold(strings.TrimSpace(tv), "inherit"))
 	if prop == "display" && (strings.EqualFold(strings.TrimSpace(fv), "none") || strings.EqualFold(strings.TrimSpace(tv), "none")) {
 		return base, true
 	}
@@ -502,6 +514,12 @@ func interpolateKeyframes(prop, base string, n *nodes.Node, kfs []animKeyframe, 
 	tv = resolveInherited(n, prop, tv)
 	fv = resolveInitial(n, prop, fv)
 	tv = resolveInitial(n, prop, tv)
+	if discreteInherit {
+		if local < 0.5 {
+			return fv, true
+		}
+		return tv, true
+	}
 	if v, ok := interpolateContainIntrinsic(n, prop, fv, tv, local); ok {
 		return v, true
 	}
@@ -808,7 +826,14 @@ func resolveInherited(n *nodes.Node, prop, val string) string {
 		return val
 	}
 	if p := n.ParentNode(); p != nil {
-		return p.Css(prop)
+		if v := strings.TrimSpace(p.Css(prop)); v != "" && !strings.EqualFold(v, "inherit") {
+			return v
+		}
+	}
+	if isContainIntrinsicSizeProp(prop) {
+		if v := strings.TrimSpace(n.Css(prop)); v != "" && !strings.EqualFold(v, "inherit") {
+			return v
+		}
 	}
 	return val
 }
@@ -1264,6 +1289,7 @@ func (js *JS) recordTransition(n *nodes.Node, prop, oldVal, newVal string) {
 	if n == nil || prop == "" || strings.HasPrefix(prop, "transition") || strings.HasPrefix(prop, "animation") {
 		return
 	}
+	fromInherit := isContainIntrinsicSizeProp(prop) && strings.EqualFold(strings.TrimSpace(oldVal), "inherit")
 	oldVal = resolveInherited(n, prop, oldVal)
 	oldVal = resolveInitial(n, prop, oldVal)
 	if style.IsColorProperty(prop) && (strings.EqualFold(oldVal, "initial") || strings.EqualFold(oldVal, "unset")) {
@@ -1298,7 +1324,7 @@ func (js *JS) recordTransition(n *nodes.Node, prop, oldVal, newVal string) {
 		js.transitions[n] = make(map[string]*transition)
 	}
 	allowDiscrete := strings.Contains(strings.ToLower(animationStyleValue(n, "transition-behavior")), "allow-discrete")
-	js.transitions[n][prop] = &transition{from: oldVal, to: newVal, start: time.Now(), duration: dur, delay: delay, easing: easing, allowDiscrete: allowDiscrete}
+	js.transitions[n][prop] = &transition{from: oldVal, to: newVal, start: time.Now(), duration: dur, delay: delay, easing: easing, allowDiscrete: allowDiscrete, fromInherit: fromInherit}
 }
 
 func isContainIntrinsicSizeProp(prop string) bool {
