@@ -2,6 +2,7 @@ package js
 
 import (
 	"image"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -399,6 +400,11 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		var r image.Rectangle
 		if n.Rectangular != nil {
 			r = n.Rectangular.Rect()
+		}
+		if (r.Dx() == 0 || r.Dy() == 0) && isReplacedElementTag(n.Data()) {
+			if w, h, ok := replacedBoundingSize(n); ok {
+				r = image.Rect(r.Min.X, r.Min.Y, r.Min.X+int(math.Round(w)), r.Min.Y+int(math.Round(h)))
+			}
 		}
 
 		return js.wrapDOMRect(float64(r.Min.X), float64(r.Min.Y), float64(r.Dx()), float64(r.Dy()))
@@ -1152,8 +1158,8 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			js.ensureLayout()
 			n := js.unwrapNode(call.This)
-			if n != nil && n.Rectangular != nil {
-				return vm.ToValue(n.Rectangular.Rect().Dx())
+			if w, _, ok := elementBoxSize(n); ok {
+				return vm.ToValue(w)
 			}
 			return vm.ToValue(0)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -1161,8 +1167,8 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			js.ensureLayout()
 			n := js.unwrapNode(call.This)
-			if n != nil && n.Rectangular != nil {
-				return vm.ToValue(n.Rectangular.Rect().Dy())
+			if _, h, ok := elementBoxSize(n); ok {
+				return vm.ToValue(h)
 			}
 			return vm.ToValue(0)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -1173,8 +1179,8 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			js.ensureLayout()
 			n := js.unwrapNode(call.This)
-			if n != nil && n.Rectangular != nil {
-				return vm.ToValue(n.Rectangular.Rect().Dx())
+			if w, _, ok := elementBoxSize(n); ok {
+				return vm.ToValue(w)
 			}
 			return vm.ToValue(0)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -1182,8 +1188,8 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			js.ensureLayout()
 			n := js.unwrapNode(call.This)
-			if n != nil && n.Rectangular != nil {
-				return vm.ToValue(n.Rectangular.Rect().Dy())
+			if _, h, ok := elementBoxSize(n); ok {
+				return vm.ToValue(h)
 			}
 			return vm.ToValue(0)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -1192,16 +1198,16 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 	htmlElementProto.DefineAccessorProperty("scrollWidth",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
-			if n != nil && n.Rectangular != nil {
-				return vm.ToValue(n.Rectangular.Rect().Dx())
+			if w, _, ok := elementBoxSize(n); ok {
+				return vm.ToValue(w)
 			}
 			return vm.ToValue(0)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	htmlElementProto.DefineAccessorProperty("scrollHeight",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
-			if n != nil && n.Rectangular != nil {
-				return vm.ToValue(n.Rectangular.Rect().Dy())
+			if _, h, ok := elementBoxSize(n); ok {
+				return vm.ToValue(h)
 			}
 			return vm.ToValue(0)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
