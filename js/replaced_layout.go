@@ -387,13 +387,78 @@ func beforeIntrinsicSize(n *nodes.Node, prop string) float64 {
 	return 0
 }
 
+func containIntrinsicDimensionsEx(n *nodes.Node) (float64, float64, bool, bool, bool) {
+	if n == nil {
+		return 0, 0, false, false, false
+	}
+	parseDim := func(v string) (float64, bool, bool) {
+		v = strings.TrimSpace(v)
+		if v == "" || strings.EqualFold(v, "none") {
+			return 0, false, true
+		}
+		if f, unit, err := style.ParseLength(&n.Map, v); err == nil && unit != "%" {
+			return f, true, true
+		}
+		return 0, false, false
+	}
+	w, h, expanded := style.ExpandContainIntrinsicSize(n.Css("contain-intrinsic-size"))
+	if expanded {
+		wv, hasW, ok1 := parseDim(w)
+		hv, hasH, ok2 := parseDim(h)
+		if ok1 && ok2 {
+			return wv, hv, hasW, hasH, true
+		}
+	}
+	wv, hasW, ok1 := parseDim(n.Css("contain-intrinsic-width"))
+	hv, hasH, ok2 := parseDim(n.Css("contain-intrinsic-height"))
+	return wv, hv, hasW, hasH, ok1 || ok2
+}
+
+func containColumnWidth(n *nodes.Node) (float64, bool) {
+	parts := strings.Fields(strings.TrimSpace(n.Css("columns")))
+	width := 0.0
+	count := 1
+	hasWidth := false
+	for _, p := range parts {
+		if i, err := strconv.Atoi(p); err == nil && i > 0 {
+			count = i
+			continue
+		}
+		if f, unit, err := style.ParseLength(&n.Map, p); err == nil && unit != "%" {
+			width = f
+			hasWidth = true
+		}
+	}
+	if !hasWidth {
+		if f, unit, err := style.ParseLength(&n.Map, n.Css("column-width")); err == nil && unit != "%" {
+			width, hasWidth = f, true
+		}
+	}
+	if !hasWidth || count <= 0 {
+		return 0, false
+	}
+	gap := 0.0
+	if f, _, err := style.ParseLength(&n.Map, n.Css("column-gap")); err == nil {
+		gap = f
+	}
+	return width*float64(count) + gap*float64(maxInt(0, count-1)), true
+}
+
 func containIntrinsicClientSize(n *nodes.Node) (int, int, bool) {
 	if n == nil || !strings.Contains(strings.ToLower(n.Css("contain")), "size") {
 		return 0, 0, false
 	}
-	w, h, ok := containIntrinsicDimensions(n)
+	w, h, hasW, hasH, ok := containIntrinsicDimensionsEx(n)
 	if !ok {
 		return 0, 0, false
+	}
+	if !hasW {
+		if cw, ok := containColumnWidth(n); ok {
+			w, hasW = cw, true
+		}
+	}
+	if !hasH {
+		h = 0
 	}
 	return int(math.Round(w)), int(math.Round(h)), true
 }
