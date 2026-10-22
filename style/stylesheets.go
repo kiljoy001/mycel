@@ -1067,7 +1067,9 @@ func (cs Map) ApplyChildStyle(ccs Map, copyAll bool) (res Map) {
 	// overwrite with higher prio child props
 	for k, d := range ccs.Declarations {
 		if d.Val == "inherit" {
-			continue
+			if pv, ok := cs.Declarations[k]; ok && pv.Val != "inherit" {
+				d.Val = pv.Val
+			}
 		}
 		if exist, ok := res.Declarations[k]; ok && smaller(d, exist) {
 			continue
@@ -3126,7 +3128,13 @@ func (cs Map) Css(propName string) string {
 	switch strings.ToLower(strings.TrimSpace(val)) {
 	case "initial", "unset", "revert", "revert-layer":
 		switch propName {
-		case "width", "height", "min-width", "min-height", "inline-size", "block-size",
+		case "width", "height":
+			switch strings.ToLower(strings.TrimSpace(cs.Css("position"))) {
+			case "absolute", "fixed":
+				return "0px"
+			}
+			return "auto"
+		case "min-width", "min-height", "inline-size", "block-size",
 			"min-inline-size", "min-block-size":
 			return "auto"
 		case "max-width", "max-height", "max-inline-size", "max-block-size",
