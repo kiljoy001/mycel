@@ -35,30 +35,10 @@ func replacedSideLength(n *nodes.Node, prop string) float64 {
 	return 0
 }
 
-func replacedAvailableSize(n *nodes.Node, vertical bool) float64 {
-	var avail float64
-	for p := n.ParentNode(); p != nil; p = p.ParentNode() {
-		if vertical {
-			avail = float64(p.Style().Height())
-			if avail <= 0 {
-				if f, _, err := style.ParseLength(&p.Map, p.Css("height")); err == nil {
-					avail = f
-				}
-			}
-		} else {
-			avail = float64(p.Style().Width())
-			if avail <= 0 {
-				if f, _, err := style.ParseLength(&p.Map, p.Css("width")); err == nil {
-					avail = f
-				}
-			}
-		}
-		if avail > 0 {
-			break
-		}
-	}
-	if avail <= 0 {
-		return 0
+func replacedAvailableSize(n *nodes.Node, vertical bool) (float64, bool) {
+	avail, ok := containingBlockContentSize(n.ParentNode(), vertical)
+	if !ok {
+		return 0, false
 	}
 	if vertical {
 		avail -= replacedSideLength(n, "margin-top") + replacedSideLength(n, "margin-bottom")
@@ -68,27 +48,38 @@ func replacedAvailableSize(n *nodes.Node, vertical bool) float64 {
 		avail -= float64(n.Map.HorizontalPadding() + n.Map.HorizontalBorder())
 	}
 	if avail < 0 {
-		return 0
+		avail = 0
 	}
-	return avail
+	return avail, true
 }
 
-func replacedKeywordValue(n *nodes.Node, prop string, intrinsic, other, ratio float64) float64 {
+func replacedKeywordValueDef(n *nodes.Node, prop string, intrinsic, other, ratio float64) (float64, bool) {
 	v := strings.ToLower(strings.TrimSpace(n.Css(prop)))
 	switch v {
 	case "stretch", "-webkit-fill-available", "-moz-available":
 		vertical := strings.Contains(prop, "height")
-		if avail := replacedAvailableSize(n, vertical); avail > 0 {
-			return avail
+		if avail, ok := replacedAvailableSize(n, vertical); ok {
+			return avail, true
+		}
+		if strings.HasPrefix(prop, "min-") {
+			return 0, true
+		}
+		if strings.HasPrefix(prop, "max-") {
+			return 0, false
 		}
 	}
 	if other > 0 && ratio > 0 {
 		if strings.Contains(prop, "width") {
-			return other * ratio
+			return other * ratio, true
 		}
-		return other / ratio
+		return other / ratio, true
 	}
-	return intrinsic
+	return intrinsic, true
+}
+
+func replacedKeywordValue(n *nodes.Node, prop string, intrinsic, other, ratio float64) float64 {
+	f, _ := replacedKeywordValueDef(n, prop, intrinsic, other, ratio)
+	return f
 }
 
 func resolveReplacedCSSLength(n *nodes.Node, prop string, intrinsic float64) (float64, bool, bool) {
@@ -153,7 +144,11 @@ func replacedConstraintValue(n *nodes.Node, prop string, intrinsic, other, ratio
 		return 0, false
 	}
 	if isKeywordSize(v) {
-		return replacedKeywordValue(n, prop, intrinsic, other, ratio), true
+		f, applies := replacedKeywordValueDef(n, prop, intrinsic, other, ratio)
+		if strings.HasPrefix(prop, "max-") && !applies {
+			return 0, false
+		}
+		return f, true
 	}
 	f, _, ok := resolveReplacedCSSLength(n, prop, intrinsic)
 	return f, ok
@@ -258,6 +253,15 @@ func replacedBoundingSize(n *nodes.Node) (float64, float64, bool) {
 	}
 	if hasMinHD && hasMaxHD && minHDir > maxHDir {
 		h = minHDir
+	}
+	if ratio > 0 {
+		transferred := w / ratio
+		if intrinsicKeywordSize(n.Css("max-height")) && h > transferred {
+			h = transferred
+		}
+		if intrinsicKeywordSize(n.Css("min-height")) && h < transferred {
+			h = transferred
+		}
 	}
 	if math.IsNaN(w) || math.IsNaN(h) || w < 0 || h < 0 {
 		return 0, 0, false
