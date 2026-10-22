@@ -643,6 +643,24 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	styleAttr := n.Attr("style")
 	decls := parseInlineStyle(styleAttr)
 
+	setDecl := func(p, v string) {
+		for i := range decls {
+			if decls[i].prop == p {
+				decls[i].val = v
+				return
+			}
+		}
+		decls = append(decls, cssDecl{prop: p, val: v})
+	}
+	removeDecl := func(p string) {
+		var next []cssDecl
+		for _, d := range decls {
+			if d.prop != p {
+				next = append(next, d)
+			}
+		}
+		decls = next
+	}
 	if val == "" {
 		var nextDecls []cssDecl
 		for _, d := range decls {
@@ -662,6 +680,15 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		}
 		if !found {
 			decls = append(decls, cssDecl{prop: prop, val: val})
+		}
+	}
+	if prop == "contain-intrinsic-size" {
+		if val == "" {
+			removeDecl("contain-intrinsic-width")
+			removeDecl("contain-intrinsic-height")
+		} else if w, h, ok := style.ExpandContainIntrinsicSize(val); ok {
+			setDecl("contain-intrinsic-width", w)
+			setDecl("contain-intrinsic-height", h)
 		}
 	}
 

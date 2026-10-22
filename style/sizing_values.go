@@ -6,57 +6,69 @@ import (
 )
 
 func CanonicalAspectRatio(value string) (string, bool) {
-	value = strings.ReplaceAll(value, "/", " / ")
-	parts, ok := splitTopLevel(strings.TrimSpace(value))
-	if !ok || len(parts) == 0 {
-		return "", false
-	}
+	fields := strings.Fields(strings.ToLower(strings.TrimSpace(value)))
 	auto := false
-	if len(parts) > 0 && strings.EqualFold(parts[0], "auto") {
+	if len(fields) > 0 && fields[0] == "auto" {
 		auto = true
-		parts = parts[1:]
+		fields = fields[1:]
 	}
-	if len(parts) > 0 && strings.EqualFold(parts[len(parts)-1], "auto") {
+	if len(fields) > 0 && fields[len(fields)-1] == "auto" {
+		if auto {
+			return "", false
+		}
 		auto = true
-		parts = parts[:len(parts)-1]
+		fields = fields[:len(fields)-1]
 	}
-	if len(parts) == 0 {
+	if len(fields) == 0 {
 		if auto {
 			return "auto", true
 		}
 		return "", false
 	}
 	num := func(s string) (float64, bool) {
-		f, err := strconv.ParseFloat(s, 64)
+		f, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
 		return f, err == nil && f >= 0
 	}
-	w, ok := num(parts[0])
-	if !ok {
-		return "", false
-	}
-	h := 1.0
-	if len(parts) >= 2 {
-		if strings.ToLower(parts[1]) == "/" {
-			parts = append(parts[:1], parts[2:]...)
+	var w, h float64
+	var ok bool
+	if len(fields) == 1 {
+		if strings.Contains(fields[0], "/") {
+			parts := strings.Split(fields[0], "/")
+			if len(parts) != 2 {
+				return "", false
+			}
+			w, ok = num(parts[0])
+			if !ok {
+				return "", false
+			}
+			h, ok = num(parts[1])
+			if !ok {
+				return "", false
+			}
+		} else {
+			w, ok = num(fields[0])
+			if !ok {
+				return "", false
+			}
+			h = 1
 		}
-	}
-	if len(parts) >= 2 {
-		h, ok = num(parts[1])
+	} else if len(fields) == 3 && fields[1] == "/" {
+		w, ok = num(fields[0])
 		if !ok {
 			return "", false
 		}
-		parts = parts[2:]
+		h, ok = num(fields[2])
+		if !ok {
+			return "", false
+		}
 	} else {
-		parts = parts[1:]
-	}
-	if len(parts) > 0 {
 		return "", false
 	}
-	s := formatNum(w) + " / " + formatNum(h)
+	res := formatNum(w) + " / " + formatNum(h)
 	if auto {
-		s = "auto " + s
+		res = "auto " + res
 	}
-	return s, true
+	return res, true
 }
 
 func IsAspectRatioProperty(prop string) bool { return prop == "aspect-ratio" }
@@ -94,7 +106,8 @@ func CanonicalContainIntrinsicSize(prop, value string) (string, bool) {
 				return "", false
 			}
 		} else if len(parts) == 2 {
-			if !strings.EqualFold(parts[0], "auto") {
+			first := strings.ToLower(parts[0])
+			if first != "auto" && first != "from-element" {
 				return "", false
 			}
 			lp := strings.ToLower(parts[1])
@@ -113,7 +126,7 @@ func CanonicalContainIntrinsicSize(prop, value string) (string, bool) {
 				components++
 				continue
 			}
-			if lp == "auto" {
+			if lp == "auto" || lp == "from-element" {
 				if i+1 >= len(parts) {
 					return "", false
 				}
@@ -236,4 +249,46 @@ func isNonNegativeLengthPercentage(s string) bool {
 		}
 	}
 	return false
+}
+
+// ExpandContainIntrinsicSize expands the shorthand into width and height
+// longhand values.
+func ExpandContainIntrinsicSize(value string) (width, height string, ok bool) {
+	parts, ok := splitTopLevel(strings.TrimSpace(value))
+	if !ok || len(parts) == 0 {
+		return "", "", false
+	}
+	lengthOK := func(s string) bool {
+		lp := strings.ToLower(strings.TrimSpace(s))
+		return !strings.Contains(lp, "%") && isNonNegativeLengthPercentage(lp)
+	}
+	components := make([]string, 0, 2)
+	for i := 0; i < len(parts); {
+		lp := strings.ToLower(parts[i])
+		if lp == "none" || lengthOK(parts[i]) {
+			components = append(components, lp)
+			i++
+			continue
+		}
+		if lp == "auto" || lp == "from-element" {
+			if i+1 >= len(parts) {
+				return "", "", false
+			}
+			next := strings.ToLower(parts[i+1])
+			if next != "none" && !lengthOK(parts[i+1]) {
+				return "", "", false
+			}
+			components = append(components, lp+" "+next)
+			i += 2
+			continue
+		}
+		return "", "", false
+	}
+	if len(components) == 1 {
+		components = append(components, components[0])
+	}
+	if len(components) != 2 {
+		return "", "", false
+	}
+	return components[0], components[1], true
 }

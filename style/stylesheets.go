@@ -3298,6 +3298,11 @@ func (cs Map) Css(propName string) string {
 	if strings.Contains(strings.ToLower(val), "calc(") && strings.Contains(strings.ToLower(val), "em") {
 		val = CanonicalizeRelativeCalcs(&cs, val)
 	}
+	if propName == "aspect-ratio" {
+		if canon, ok := CanonicalAspectRatio(val); ok {
+			val = canon
+		}
+	}
 	if reNegativeZeroValue.MatchString(strings.TrimSpace(val)) {
 		val = strings.TrimPrefix(strings.TrimSpace(val), "-")
 	}
