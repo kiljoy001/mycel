@@ -3106,6 +3106,23 @@ func physicalLogicalProperty(cs Map, prop string) string {
 
 func (cs Map) Css(propName string) string {
 	val := StripCSSComments(cs.RawCss(propName))
+	if IsContainIntrinsicSizeProperty(propName) && strings.EqualFold(strings.TrimSpace(val), "inherit") {
+		if cs.DomTree != nil {
+			if parent, ok := cs.DomTree.Parent(); ok {
+				val = parent.Style().Css(propName)
+			}
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(val), "inherit") {
+		if cs.DomTree != nil {
+			if parent, ok := cs.DomTree.Parent(); ok {
+				val = parent.Style().Css(propName)
+				if strings.TrimSpace(val) == "" {
+					val = parent.Style().RawCss(propName)
+				}
+			}
+		}
+	}
 	switch strings.ToLower(strings.TrimSpace(val)) {
 	case "initial", "unset", "revert", "revert-layer":
 		switch propName {
@@ -3118,6 +3135,8 @@ func (cs Map) Css(propName string) string {
 			return "none"
 		case "aspect-ratio":
 			return "auto"
+		case "box-sizing":
+			return "content-box"
 		}
 	}
 	if propName == "font-size" {
@@ -3302,6 +3321,9 @@ func (cs Map) Css(propName string) string {
 		if canon, ok := CanonicalAspectRatio(val); ok {
 			val = canon
 		}
+	}
+	if IsContainIntrinsicSizeProperty(propName) {
+		val = CanonicalizeContainIntrinsicComputed(&cs, propName, val)
 	}
 	if reNegativeZeroValue.MatchString(strings.TrimSpace(val)) {
 		val = strings.TrimPrefix(strings.TrimSpace(val), "-")

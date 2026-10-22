@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/net/html"
+
 	"github.com/psilva261/mycel/nodes"
 	"github.com/psilva261/mycel/style"
 )
@@ -265,9 +267,63 @@ func replacedBoundingSize(n *nodes.Node) (float64, float64, bool) {
 	return w, h, true
 }
 
+func intrinsicKeywordSize(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "min-content", "max-content", "fit-content":
+		return true
+	}
+	return false
+}
+
+func intrinsicChildSize(n *nodes.Node) (float64, float64, bool) {
+	var cw, ch float64
+	found := false
+	for _, c := range n.Children {
+		if c == nil || c.Type() != html.ElementNode {
+			continue
+		}
+		var w, h float64
+		var ok bool
+		if isReplacedElementTag(c.Data()) {
+			w, h, ok = replacedBoundingSize(c)
+		} else if c.Rectangular != nil {
+			r := c.Rectangular.Rect()
+			w, h, ok = float64(r.Dx()), float64(r.Dy()), true
+		}
+		if !ok {
+			continue
+		}
+		found = true
+		if w > cw {
+			cw = w
+		}
+		ch += h
+	}
+	return cw, ch, found
+}
+
 func elementBoxSize(n *nodes.Node) (int, int, bool) {
 	if n == nil {
 		return 0, 0, false
+	}
+	wRaw := strings.ToLower(strings.TrimSpace(n.Css("width")))
+	hRaw := strings.ToLower(strings.TrimSpace(n.Css("height")))
+	if intrinsicKeywordSize(wRaw) || intrinsicKeywordSize(hRaw) {
+		if cw, ch, ok := intrinsicChildSize(n); ok {
+			w := cw + float64(n.Map.HorizontalPadding()+n.Map.HorizontalBorder())
+			h := ch + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder())
+			if !intrinsicKeywordSize(wRaw) && wRaw != "" && wRaw != "auto" {
+				if f, _, err := style.ParseLength(&n.Map, wRaw); err == nil {
+					w = f + float64(n.Map.HorizontalPadding()+n.Map.HorizontalBorder())
+				}
+			}
+			if !intrinsicKeywordSize(hRaw) && hRaw != "" && hRaw != "auto" {
+				if f, _, err := style.ParseLength(&n.Map, hRaw); err == nil {
+					h = f + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder())
+				}
+			}
+			return int(math.Round(w)), int(math.Round(h)), true
+		}
 	}
 	if w, h, ok := replacedBoundingSize(n); ok {
 		return int(math.Round(w)), int(math.Round(h)), true

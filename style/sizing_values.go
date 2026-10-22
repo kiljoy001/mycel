@@ -292,3 +292,40 @@ func ExpandContainIntrinsicSize(value string) (width, height string, ok bool) {
 	}
 	return components[0], components[1], true
 }
+
+func resolveContainIntrinsicComponent(cs *Map, s string) string {
+	s = strings.TrimSpace(s)
+	low := strings.ToLower(s)
+	if low == "" || low == "none" {
+		return low
+	}
+	if strings.HasPrefix(low, "auto ") {
+		return "auto " + resolveContainIntrinsicComponent(cs, s[len("auto "):])
+	}
+	if f, unit, err := ParseLength(cs, s); err == nil && unit != "%" {
+		return strconv.FormatFloat(f, 'g', 6, 64) + "px"
+	}
+	return s
+}
+
+// CanonicalizeContainIntrinsicComputed resolves relative units and collapses
+// equivalent shorthand components for computed style serialization.
+func CanonicalizeContainIntrinsicComputed(cs *Map, prop, value string) string {
+	v := strings.TrimSpace(value)
+	if v == "" {
+		return v
+	}
+	if prop == "contain-intrinsic-size" {
+		w, h, ok := ExpandContainIntrinsicSize(v)
+		if !ok {
+			return v
+		}
+		w = resolveContainIntrinsicComponent(cs, w)
+		h = resolveContainIntrinsicComponent(cs, h)
+		if w == h {
+			return w
+		}
+		return w + " " + h
+	}
+	return resolveContainIntrinsicComponent(cs, v)
+}
