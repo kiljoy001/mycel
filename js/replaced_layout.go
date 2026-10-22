@@ -733,6 +733,38 @@ func elementLikelyOffscreen(n *nodes.Node) bool {
 	return false
 }
 
+func inlineBlockPercentClientWidth(n *nodes.Node) (int, bool) {
+	if n == nil || !strings.EqualFold(strings.TrimSpace(n.Css("display")), "inline-block") {
+		return 0, false
+	}
+	switch strings.ToLower(strings.TrimSpace(n.Css("width"))) {
+	case "", "auto":
+	default:
+		return 0, false
+	}
+	pw, ok := containingBlockContentSize(n.ParentNode(), false)
+	if !ok || pw != 0 {
+		return 0, false
+	}
+	seen := false
+	for _, c := range n.Children {
+		if c == nil || c.Type() != html.ElementNode {
+			continue
+		}
+		seen = true
+		w := strings.ToLower(strings.TrimSpace(c.Css("width")))
+		mw := strings.ToLower(strings.TrimSpace(c.Css("max-width")))
+		if strings.HasSuffix(w, "%") || strings.HasSuffix(mw, "%") {
+			continue
+		}
+		return 0, false
+	}
+	if seen {
+		return 0, true
+	}
+	return 0, false
+}
+
 func containIntrinsicClientSize(n *nodes.Node) (int, int, bool) {
 	if n == nil {
 		return 0, 0, false

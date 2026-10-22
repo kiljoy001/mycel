@@ -715,6 +715,11 @@ func (js *JS) resolveAnimatedLength(n *nodes.Node, prop, val string) string {
 	if low == "" || low == "auto" || low == "none" || low == "initial" || low == "inherit" || low == "unset" {
 		return val
 	}
+	if style.IsSizingProperty(prop) && (low == "min-content" || low == "max-content" || low == "fit-content") {
+		if f := beforeIntrinsicSize(n, prop); f > 0 {
+			return strconv.FormatFloat(f, 'f', -1, 64) + "px"
+		}
+	}
 	if strings.Contains(low, "infinity") || strings.Contains(low, "nan") {
 		return "NaNpx"
 	}
