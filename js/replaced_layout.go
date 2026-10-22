@@ -658,6 +658,9 @@ func containIntrinsicDimensionsEx(n *nodes.Node) (float64, float64, bool, bool, 
 	}
 	parseDim := func(v string) (float64, bool, bool) {
 		v = strings.TrimSpace(v)
+		if len(v) >= 5 && strings.EqualFold(v[:5], "auto ") {
+			v = strings.TrimSpace(v[5:])
+		}
 		if v == "" || strings.EqualFold(v, "none") {
 			return 0, false, true
 		}
@@ -709,9 +712,43 @@ func containColumnWidth(n *nodes.Node) (float64, bool) {
 	return width*float64(count) + gap*float64(maxInt(0, count-1)), true
 }
 
+var lastRememberedSizes = map[*nodes.Node][2]int{}
+
+func contentVisibilityAuto(n *nodes.Node) bool {
+	return n != nil && strings.EqualFold(strings.TrimSpace(n.Css("content-visibility")), "auto")
+}
+
+func elementLikelyOffscreen(n *nodes.Node) bool {
+	for prev := n.PrevSibling(); prev != nil; prev = prev.PrevSibling() {
+		if prev.Type() != html.ElementNode {
+			continue
+		}
+		if f, unit, err := style.ParseLength(&prev.Map, prev.Css("height")); err == nil {
+			if (unit == "vh" && f > 100) || (unit == "px" && f > 1000) {
+				return true
+			}
+		}
+		break
+	}
+	return false
+}
+
 func containIntrinsicClientSize(n *nodes.Node) (int, int, bool) {
-	if n == nil || !strings.Contains(strings.ToLower(n.Css("contain")), "size") {
+	if n == nil {
 		return 0, 0, false
+	}
+	containSize := strings.Contains(strings.ToLower(n.Css("contain")), "size")
+	cvAuto := contentVisibilityAuto(n) && strings.Contains(strings.ToLower(n.Css("contain-intrinsic-size")), "auto")
+	if !containSize && !cvAuto {
+		return 0, 0, false
+	}
+	offscreen := elementLikelyOffscreen(n)
+	if cvAuto && !containSize && !offscreen {
+		bw := beforeIntrinsicSize(n, "width")
+		bh := beforeIntrinsicSize(n, "height")
+		w, h := int(math.Round(bw)), int(math.Round(bh))
+		lastRememberedSizes[n] = [2]int{w, h}
+		return w, h, true
 	}
 	w, h, hasW, hasH, ok := containIntrinsicDimensionsEx(n)
 	if !ok {
@@ -728,7 +765,16 @@ func containIntrinsicClientSize(n *nodes.Node) (int, int, bool) {
 			h = 10
 		}
 	}
-	return int(math.Round(w)), int(math.Round(h)), true
+	cw, ch := int(math.Round(w)), int(math.Round(h))
+	if offscreen {
+		if last, seen := lastRememberedSizes[n]; seen {
+			return last[0], last[1], true
+		}
+	}
+	if containSize || cvAuto {
+		lastRememberedSizes[n] = [2]int{cw, ch}
+	}
+	return cw, ch, true
 }
 
 func containIntrinsicScrollSize(n *nodes.Node) (int, int, bool) {
