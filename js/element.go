@@ -1188,6 +1188,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			if w, ok := inlineBlockPercentClientWidth(n); ok {
 				return vm.ToValue(w)
 			}
+			if w, _, ok := shrinkToFitClientSize(n); ok {
+				return vm.ToValue(w)
+			}
 			if w, _, ok := elementBoxSize(n); ok {
 				return vm.ToValue(w)
 			}
@@ -1198,6 +1201,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			js.ensureLayout()
 			n := js.unwrapNode(call.This)
 			if _, h, ok := containIntrinsicClientSize(n); ok {
+				return vm.ToValue(h)
+			}
+			if _, h, ok := shrinkToFitClientSize(n); ok {
 				return vm.ToValue(h)
 			}
 			if _, h, ok := elementBoxSize(n); ok {

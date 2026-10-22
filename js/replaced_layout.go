@@ -125,6 +125,12 @@ func replacedIntrinsicSize(n *nodes.Node) (float64, float64, float64, bool) {
 		return 0, 0, 0, false
 	}
 	ratio := w / h
+	if tag == "video" && parseAttr("width") == 0 && parseAttr("height") == 0 {
+		ar := strings.ToLower(strings.TrimSpace(n.Css("aspect-ratio")))
+		if ar == "" || ar == "auto" {
+			ratio = 0
+		}
+	}
 	if ar := strings.ToLower(strings.TrimSpace(n.Css("aspect-ratio"))); ar != "" && ar != "auto" {
 		parts := strings.Split(ar, "/")
 		if len(parts) == 2 {
@@ -527,7 +533,7 @@ func intrinsicKeywordSize(v string) bool {
 }
 
 func intrinsicChildSize(n *nodes.Node) (float64, float64, bool) {
-	var cw, ch float64
+	var cw, lineW, ch float64
 	found := false
 	for _, c := range n.Children {
 		if c == nil || c.Type() != html.ElementNode {
@@ -545,6 +551,23 @@ func intrinsicChildSize(n *nodes.Node) (float64, float64, bool) {
 			continue
 		}
 		found = true
+		float := strings.ToLower(strings.TrimSpace(c.Css("float")))
+		display := strings.ToLower(strings.TrimSpace(c.Css("display")))
+		inlineLevel := float == "left" || float == "right" || strings.HasPrefix(display, "inline")
+		if inlineLevel {
+			lineW += w
+			if lineW > cw {
+				cw = lineW
+			}
+			if h > ch {
+				ch = h
+			}
+			continue
+		}
+		if lineW > cw {
+			cw = lineW
+		}
+		lineW = 0
 		if w > cw {
 			cw = w
 		}
@@ -763,6 +786,28 @@ func inlineBlockPercentClientWidth(n *nodes.Node) (int, bool) {
 		return 0, true
 	}
 	return 0, false
+}
+
+func shrinkToFitClientSize(n *nodes.Node) (int, int, bool) {
+	if n == nil {
+		return 0, 0, false
+	}
+	display := strings.ToLower(strings.TrimSpace(n.Css("display")))
+	float := strings.ToLower(strings.TrimSpace(n.Css("float")))
+	if display != "inline-block" && display != "inline-flex" && display != "inline-grid" &&
+		float != "left" && float != "right" {
+		return 0, 0, false
+	}
+	switch strings.ToLower(strings.TrimSpace(n.Css("width"))) {
+	case "", "auto":
+	default:
+		return 0, 0, false
+	}
+	cw, ch, ok := intrinsicChildSize(n)
+	if !ok {
+		return 0, 0, false
+	}
+	return int(math.Round(cw)), int(math.Round(ch)), true
 }
 
 func containIntrinsicClientSize(n *nodes.Node) (int, int, bool) {
