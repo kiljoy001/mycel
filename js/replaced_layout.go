@@ -459,6 +459,9 @@ func containIntrinsicClientSize(n *nodes.Node) (int, int, bool) {
 	}
 	if !hasH {
 		h = 0
+		if strings.EqualFold(n.Data(), "select") && n.HasAttr("multiple") {
+			h = 10
+		}
 	}
 	return int(math.Round(w)), int(math.Round(h)), true
 }
