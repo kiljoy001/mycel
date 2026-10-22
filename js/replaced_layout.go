@@ -145,32 +145,16 @@ func replacedIntrinsicSize(n *nodes.Node) (float64, float64, float64, bool) {
 	return w, h, ratio, true
 }
 
-func applyReplacedConstraint(n *nodes.Node, prop string, intrinsic, other, ratio, current float64) float64 {
+func replacedConstraintValue(n *nodes.Node, prop string, intrinsic, other, ratio float64) (float64, bool) {
 	v := strings.TrimSpace(n.Css(prop))
 	if v == "" || strings.EqualFold(v, "auto") || strings.EqualFold(v, "none") {
-		return current
+		return 0, false
 	}
-	var f float64
 	if isKeywordSize(v) {
-		f = replacedKeywordValue(n, prop, intrinsic, other, ratio)
-	} else {
-		var ok bool
-		f, _, ok = resolveReplacedCSSLength(n, prop, intrinsic)
-		if !ok {
-			return current
-		}
+		return replacedKeywordValue(n, prop, intrinsic, other, ratio), true
 	}
-	switch {
-	case strings.HasPrefix(prop, "min-"):
-		if current < f {
-			return f
-		}
-	case strings.HasPrefix(prop, "max-"):
-		if current > f {
-			return f
-		}
-	}
-	return current
+	f, _, ok := resolveReplacedCSSLength(n, prop, intrinsic)
+	return f, ok
 }
 
 func replacedBoundingSize(n *nodes.Node) (float64, float64, bool) {
@@ -197,27 +181,54 @@ func replacedBoundingSize(n *nodes.Node) (float64, float64, bool) {
 			w = h * ratio
 		}
 	default:
-		w, h = iw, ih
+		if !strings.EqualFold(strings.TrimSpace(n.Css("width")), "stretch") {
+			w = iw
+		}
+		if ratio > 0 && !strings.EqualFold(strings.TrimSpace(n.Css("height")), "stretch") {
+			h = w / ratio
+		}
 	}
 	otherH := 0.0
 	if hExplicit {
 		otherH = h
 	}
-	w = applyReplacedConstraint(n, "min-width", iw, otherH, ratio, w)
-	w = applyReplacedConstraint(n, "max-width", iw, otherH, ratio, w)
-	if !hExplicit && ratio > 0 {
-		h = w / ratio
-	}
+	minW, hasMinW := replacedConstraintValue(n, "min-width", iw, otherH, ratio)
+	maxW, hasMaxW := replacedConstraintValue(n, "max-width", iw, otherH, ratio)
 	otherW := 0.0
 	if wExplicit {
 		otherW = w
 	}
-	h = applyReplacedConstraint(n, "min-height", ih, otherW, ratio, h)
-	h = applyReplacedConstraint(n, "max-height", ih, otherW, ratio, h)
-	// Preserve the ratio when only one axis was constrained by a keyword or
-	// auto value.
-	if !wExplicit && !hExplicit {
-		w, h = iw, ih
+	minH, hasMinH := replacedConstraintValue(n, "min-height", ih, otherW, ratio)
+	maxH, hasMaxH := replacedConstraintValue(n, "max-height", ih, otherW, ratio)
+	if hasMinH && ratio > 0 && minH*ratio > minW {
+		minW, hasMinW = minH*ratio, true
+	}
+	if hasMaxH && ratio > 0 {
+		v := maxH * ratio
+		if !hasMaxW || v < maxW {
+			maxW, hasMaxW = v, true
+		}
+	}
+	if hasMinW && w < minW {
+		w = minW
+	}
+	if hasMaxW && w > maxW && (!hasMinW || maxW >= minW) {
+		w = maxW
+	}
+	if hasMinW && hasMaxW && minW > maxW {
+		w = minW
+	}
+	if !hExplicit && ratio > 0 {
+		h = w / ratio
+	}
+	if hasMinH && h < minH {
+		h = minH
+	}
+	if hasMaxH && h > maxH && (!hasMinH || maxH >= minH) {
+		h = maxH
+	}
+	if hasMinH && hasMaxH && minH > maxH {
+		h = minH
 	}
 	if math.IsNaN(w) || math.IsNaN(h) || w < 0 || h < 0 {
 		return 0, 0, false
