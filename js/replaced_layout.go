@@ -160,6 +160,82 @@ func replacedConstraintValue(n *nodes.Node, prop string, intrinsic, other, ratio
 	return f, ok
 }
 
+func replacedBorderBoxAspectSize(n *nodes.Node, iw, ih, ratio float64) (float64, float64, bool) {
+	if n == nil || ratio <= 0 {
+		return 0, 0, false
+	}
+	minWDir, hasMinW := replacedConstraintValue(n, "min-width", iw, 0, ratio)
+	maxWDir, hasMaxW := replacedConstraintValue(n, "max-width", iw, 0, ratio)
+	minHDir, hasMinH := replacedConstraintValue(n, "min-height", ih, 0, ratio)
+	maxHDir, hasMaxH := replacedConstraintValue(n, "max-height", ih, 0, ratio)
+	if !hasMinW && !hasMaxW && !hasMinH && !hasMaxH {
+		return 0, 0, false
+	}
+	w0 := iw + float64(n.Map.HorizontalPadding()+n.Map.HorizontalBorder())
+	h0 := w0 / ratio
+	if h0 <= 0 {
+		h0 = ih + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder())
+	}
+	w, h := w0, h0
+	minW, maxW := 0.0, math.Inf(1)
+	minH, maxH := 0.0, math.Inf(1)
+	if hasMinW {
+		minW = minWDir
+	}
+	if hasMaxW {
+		maxW = maxWDir
+	}
+	if hasMinH {
+		minH = minHDir
+	}
+	if hasMaxH {
+		maxH = maxHDir
+	}
+	if maxW < minW {
+		maxW = minW
+	}
+	if maxH < minH {
+		maxH = minH
+	}
+	switch {
+	case w > maxW && h > maxH:
+		if maxW/w <= maxH/h {
+			w = maxW
+			h = w * h0 / w0
+		} else {
+			h = maxH
+			w = h * w0 / h0
+		}
+	case w > maxW:
+		w = maxW
+		h = w * h0 / w0
+	case h > maxH:
+		h = maxH
+		w = h * w0 / h0
+	case w < minW && h < minH:
+		if minW/w <= minH/h {
+			h = minH
+			w = h * w0 / h0
+		} else {
+			w = minW
+			h = w * h0 / w0
+		}
+	case w < minW:
+		w = minW
+		h = w * h0 / w0
+	case h < minH:
+		h = minH
+		w = h * w0 / h0
+	}
+	if w < 0 {
+		w = 0
+	}
+	if h < 0 {
+		h = 0
+	}
+	return w, h, true
+}
+
 func replacedBoundingSize(n *nodes.Node) (float64, float64, bool) {
 	if n == nil || !isReplacedElementTag(n.Data()) {
 		return 0, 0, false
@@ -167,6 +243,15 @@ func replacedBoundingSize(n *nodes.Node) (float64, float64, bool) {
 	iw, ih, ratio, ok := replacedIntrinsicSize(n)
 	if !ok {
 		return 0, 0, false
+	}
+	wRaw := strings.ToLower(strings.TrimSpace(n.Css("width")))
+	hRaw := strings.ToLower(strings.TrimSpace(n.Css("height")))
+	ar := strings.ToLower(strings.TrimSpace(n.Css("aspect-ratio")))
+	if n.Map.BoxSizing() == "border-box" && ar != "" && ar != "auto" &&
+		(wRaw == "" || wRaw == "auto") && (hRaw == "" || hRaw == "auto") {
+		if bw, bh, ok := replacedBorderBoxAspectSize(n, iw, ih, ratio); ok {
+			return bw, bh, true
+		}
 	}
 	w, wExplicit, okW := resolveReplacedCSSLength(n, "width", iw)
 	h, hExplicit, okH := resolveReplacedCSSLength(n, "height", ih)
