@@ -242,14 +242,14 @@ func elementBoxSize(n *nodes.Node) (int, int, bool) {
 	if n == nil {
 		return 0, 0, false
 	}
+	if w, h, ok := replacedBoundingSize(n); ok {
+		return int(math.Round(w)), int(math.Round(h)), true
+	}
 	if n.Rectangular != nil {
 		r := n.Rectangular.Rect()
 		if r.Dx() != 0 || r.Dy() != 0 {
 			return r.Dx(), r.Dy(), true
 		}
-	}
-	if w, h, ok := replacedBoundingSize(n); ok {
-		return int(math.Round(w)), int(math.Round(h)), true
 	}
 	return 0, 0, false
 }

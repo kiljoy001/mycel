@@ -401,7 +401,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if n.Rectangular != nil {
 			r = n.Rectangular.Rect()
 		}
-		if (r.Dx() == 0 || r.Dy() == 0) && isReplacedElementTag(n.Data()) {
+		if isReplacedElementTag(n.Data()) {
 			if w, h, ok := replacedBoundingSize(n); ok {
 				r = image.Rect(r.Min.X, r.Min.Y, r.Min.X+int(math.Round(w)), r.Min.Y+int(math.Round(h)))
 			}
