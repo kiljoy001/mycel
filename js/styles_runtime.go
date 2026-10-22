@@ -691,6 +691,11 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 			setDecl("contain-intrinsic-height", h)
 		}
 	}
+	if prop == "flex" && val != "" {
+		for _, d := range style.ExpandShorthand(style.Declaration{Prop: "flex", Val: val}) {
+			setDecl(d.Prop, d.Val)
+		}
+	}
 
 	s := serializeInlineStyle(decls)
 	if s == "" {

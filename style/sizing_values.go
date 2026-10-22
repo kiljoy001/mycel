@@ -6,7 +6,13 @@ import (
 )
 
 func CanonicalAspectRatio(value string) (string, bool) {
-	fields := strings.Fields(strings.ToLower(strings.TrimSpace(value)))
+	v := strings.ToLower(strings.TrimSpace(value))
+	switch v {
+	case "inherit", "initial", "unset", "revert", "revert-layer":
+		return v, true
+	}
+	v = strings.ReplaceAll(v, "/", " / ")
+	fields := strings.Fields(v)
 	auto := false
 	if len(fields) > 0 && fields[0] == "auto" {
 		auto = true
