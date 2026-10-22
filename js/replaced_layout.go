@@ -192,43 +192,55 @@ func replacedBoundingSize(n *nodes.Node) (float64, float64, bool) {
 	if hExplicit {
 		otherH = h
 	}
-	minW, hasMinW := replacedConstraintValue(n, "min-width", iw, otherH, ratio)
-	maxW, hasMaxW := replacedConstraintValue(n, "max-width", iw, otherH, ratio)
+	minWDir, hasMinWD := replacedConstraintValue(n, "min-width", iw, otherH, ratio)
+	maxWDir, hasMaxWD := replacedConstraintValue(n, "max-width", iw, otherH, ratio)
 	otherW := 0.0
 	if wExplicit {
 		otherW = w
 	}
-	minH, hasMinH := replacedConstraintValue(n, "min-height", ih, otherW, ratio)
-	maxH, hasMaxH := replacedConstraintValue(n, "max-height", ih, otherW, ratio)
-	if hasMinH && ratio > 0 && minH*ratio > minW {
-		minW, hasMinW = minH*ratio, true
+	minHDir, hasMinHD := replacedConstraintValue(n, "min-height", ih, otherW, ratio)
+	maxHDir, hasMaxHD := replacedConstraintValue(n, "max-height", ih, otherW, ratio)
+	// Direct constraints on the preferred axis win over transferred constraints.
+	if hasMinWD && w < minWDir {
+		w = minWDir
 	}
-	if hasMaxH && ratio > 0 {
-		v := maxH * ratio
-		if !hasMaxW || v < maxW {
-			maxW, hasMaxW = v, true
+	if hasMaxWD && w > maxWDir && (!hasMinWD || maxWDir >= minWDir) {
+		w = maxWDir
+	}
+	if hasMinWD && hasMaxWD && minWDir > maxWDir {
+		w = minWDir
+	}
+	if hasMinHD && ratio > 0 {
+		req := minHDir * ratio
+		if w < req {
+			if hasMaxWD && req > maxWDir {
+				w = maxWDir
+			} else {
+				w = req
+			}
 		}
 	}
-	if hasMinW && w < minW {
-		w = minW
-	}
-	if hasMaxW && w > maxW && (!hasMinW || maxW >= minW) {
-		w = maxW
-	}
-	if hasMinW && hasMaxW && minW > maxW {
-		w = minW
+	if hasMaxHD && ratio > 0 {
+		req := maxHDir * ratio
+		if w > req && (!hasMinHD || req >= minHDir) {
+			if hasMinWD && req < minWDir {
+				w = minWDir
+			} else {
+				w = req
+			}
+		}
 	}
 	if !hExplicit && ratio > 0 {
 		h = w / ratio
 	}
-	if hasMinH && h < minH {
-		h = minH
+	if hasMinHD && h < minHDir {
+		h = minHDir
 	}
-	if hasMaxH && h > maxH && (!hasMinH || maxH >= minH) {
-		h = maxH
+	if hasMaxHD && h > maxHDir && (!hasMinHD || maxHDir >= minHDir) {
+		h = maxHDir
 	}
-	if hasMinH && hasMaxH && minH > maxH {
-		h = minH
+	if hasMinHD && hasMaxHD && minHDir > maxHDir {
+		h = minHDir
 	}
 	if math.IsNaN(w) || math.IsNaN(h) || w < 0 || h < 0 {
 		return 0, 0, false
