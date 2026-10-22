@@ -181,11 +181,26 @@ func replacedBoundingSize(n *nodes.Node) (float64, float64, bool) {
 			w = h * ratio
 		}
 	default:
-		if !strings.EqualFold(strings.TrimSpace(n.Css("width")), "stretch") {
+		wRaw := strings.ToLower(strings.TrimSpace(n.Css("width")))
+		hRaw := strings.ToLower(strings.TrimSpace(n.Css("height")))
+		wStretch := wRaw == "stretch" || wRaw == "-webkit-fill-available" || wRaw == "-moz-available"
+		hStretch := hRaw == "stretch" || hRaw == "-webkit-fill-available" || hRaw == "-moz-available"
+		switch {
+		case wStretch && hStretch:
+			// Keep the available sizes from each axis.
+		case wStretch:
+			if ratio > 0 {
+				h = w / ratio
+			}
+		case hStretch:
+			if ratio > 0 {
+				w = h * ratio
+			}
+		default:
 			w = iw
-		}
-		if ratio > 0 && !strings.EqualFold(strings.TrimSpace(n.Css("height")), "stretch") {
-			h = w / ratio
+			if ratio > 0 {
+				h = w / ratio
+			}
 		}
 	}
 	otherH := 0.0
