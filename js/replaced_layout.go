@@ -253,3 +253,82 @@ func elementBoxSize(n *nodes.Node) (int, int, bool) {
 	}
 	return 0, 0, false
 }
+
+func containIntrinsicDimensions(n *nodes.Node) (float64, float64, bool) {
+	if n == nil {
+		return 0, 0, false
+	}
+	parseDim := func(v string) (float64, bool) {
+		v = strings.TrimSpace(v)
+		if v == "" || strings.EqualFold(v, "none") {
+			return 0, true
+		}
+		if f, unit, err := style.ParseLength(&n.Map, v); err == nil && unit != "%" {
+			return f, true
+		}
+		return 0, false
+	}
+	w, h, expanded := style.ExpandContainIntrinsicSize(n.Css("contain-intrinsic-size"))
+	if expanded {
+		wv, ok1 := parseDim(w)
+		hv, ok2 := parseDim(h)
+		if ok1 && ok2 {
+			return wv, hv, true
+		}
+	}
+	wv := 0.0
+	hv := 0.0
+	ok := false
+	if v := n.Css("contain-intrinsic-width"); v != "" {
+		if f, good := parseDim(v); good {
+			wv, ok = f, true
+		}
+	}
+	if v := n.Css("contain-intrinsic-height"); v != "" {
+		if f, good := parseDim(v); good {
+			hv, ok = f, true
+		}
+	}
+	return wv, hv, ok
+}
+
+func beforeIntrinsicSize(n *nodes.Node, prop string) float64 {
+	if n == nil {
+		return 0
+	}
+	if d, ok := n.Map.BeforeDeclarations[prop]; ok {
+		if f, unit, err := style.ParseLength(&n.Map, d.Val); err == nil && unit != "%" {
+			return f
+		}
+	}
+	return 0
+}
+
+func containIntrinsicClientSize(n *nodes.Node) (int, int, bool) {
+	if n == nil || !strings.Contains(strings.ToLower(n.Css("contain")), "size") {
+		return 0, 0, false
+	}
+	w, h, ok := containIntrinsicDimensions(n)
+	if !ok {
+		return 0, 0, false
+	}
+	return int(math.Round(w)), int(math.Round(h)), true
+}
+
+func containIntrinsicScrollSize(n *nodes.Node) (int, int, bool) {
+	cw, ch, ok := containIntrinsicClientSize(n)
+	if !ok {
+		return 0, 0, false
+	}
+	bw := beforeIntrinsicSize(n, "width")
+	bh := beforeIntrinsicSize(n, "height")
+	sw := cw
+	if int(math.Round(bw)) > sw {
+		sw = int(math.Round(bw))
+	}
+	sh := ch
+	if int(math.Round(bh)) > sh {
+		sh = int(math.Round(bh))
+	}
+	return sw, sh, true
+}

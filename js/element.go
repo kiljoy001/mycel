@@ -1179,6 +1179,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			js.ensureLayout()
 			n := js.unwrapNode(call.This)
+			if w, _, ok := containIntrinsicClientSize(n); ok {
+				return vm.ToValue(w)
+			}
 			if w, _, ok := elementBoxSize(n); ok {
 				return vm.ToValue(w)
 			}
@@ -1188,6 +1191,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			js.ensureLayout()
 			n := js.unwrapNode(call.This)
+			if _, h, ok := containIntrinsicClientSize(n); ok {
+				return vm.ToValue(h)
+			}
 			if _, h, ok := elementBoxSize(n); ok {
 				return vm.ToValue(h)
 			}
@@ -1198,6 +1204,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 	htmlElementProto.DefineAccessorProperty("scrollWidth",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
+			if w, _, ok := containIntrinsicScrollSize(n); ok {
+				return vm.ToValue(w)
+			}
 			if w, _, ok := elementBoxSize(n); ok {
 				return vm.ToValue(w)
 			}
@@ -1206,6 +1215,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 	htmlElementProto.DefineAccessorProperty("scrollHeight",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
+			if _, h, ok := containIntrinsicScrollSize(n); ok {
+				return vm.ToValue(h)
+			}
 			if _, h, ok := elementBoxSize(n); ok {
 				return vm.ToValue(h)
 			}
