@@ -591,6 +591,27 @@ func stretchOffsetTop(n *nodes.Node) (int, bool) {
 	if !blockVertical {
 		return 0, false
 	}
+	for prev := n.PrevSibling(); prev != nil; prev = prev.PrevSibling() {
+		if prev.Type() != html.ElementNode {
+			continue
+		}
+		floatSide := strings.ToLower(strings.TrimSpace(prev.Css("float")))
+		if floatSide == "left" || floatSide == "right" {
+			_, fh, fok := elementBoxSize(prev)
+			clear := strings.ToLower(strings.TrimSpace(n.Css("clear")))
+			if fok && (clear == "both" || clear == floatSide) {
+				return fh, true
+			}
+			if fok && establishesBFC(n) {
+				childW, wok := declaredBoxSize(n, false)
+				floatW, fwok := declaredBoxSize(prev, false)
+				if pw, pok := containingBlockContentSize(parent, false); wok && fwok && pok && childW > pw-floatW {
+					return fh, true
+				}
+			}
+		}
+		break
+	}
 	countStart := establishesBFC(parent) || sideBoxSpace(parent, startSide) > 0
 	if !countStart && startSide == "top" {
 		for prev := n.PrevSibling(); prev != nil; prev = prev.PrevSibling() {
