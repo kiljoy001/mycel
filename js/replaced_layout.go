@@ -537,6 +537,9 @@ func declaredBoxSize(n *nodes.Node, vertical bool) (float64, bool) {
 			return f, true
 		}
 	}
+	if v != "" && isKeywordSize(v) && !strings.EqualFold(v, "auto") {
+		return 0, false
+	}
 	if n.Rectangular != nil {
 		r := n.Rectangular.Rect()
 		if vertical && r.Dy() != 0 {
@@ -631,9 +634,33 @@ func intrinsicChildSize(n *nodes.Node) (float64, float64, bool) {
 		} else if c.Rectangular != nil {
 			r := c.Rectangular.Rect()
 			w, h, ok = float64(r.Dx()), float64(r.Dy()), true
+			wv := strings.ToLower(strings.TrimSpace(c.Css("width")))
+			hv := strings.ToLower(strings.TrimSpace(c.Css("height")))
+			if wv == "" || hv == "" || isKeywordSize(wv) || isKeywordSize(hv) {
+				ok = false
+			}
+		}
+		if !ok || (w == 0 && h == 0) {
+			var wok, hok bool
+			w, wok = declaredBoxSize(c, false)
+			h, hok = declaredBoxSize(c, true)
+			ok = wok || hok
 		}
 		if !ok {
-			continue
+			w, h, ok = intrinsicChildSize(c)
+		}
+		if !ok {
+			ok = true
+		}
+		if strings.EqualFold(strings.TrimSpace(c.Css("width")), "stretch") {
+			if iw, _, iok := intrinsicChildSize(c); iok {
+				w = iw
+			}
+		}
+		if strings.EqualFold(strings.TrimSpace(c.Css("height")), "stretch") {
+			if _, ih, iok := intrinsicChildSize(c); iok {
+				h = ih
+			}
 		}
 		found = true
 		float := strings.ToLower(strings.TrimSpace(c.Css("float")))
