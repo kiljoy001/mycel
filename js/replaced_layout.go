@@ -1,6 +1,12 @@
 package js
 
 import (
+	"bytes"
+	"encoding/base64"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"math"
 	"strconv"
 	"strings"
@@ -102,6 +108,30 @@ func resolveReplacedCSSLength(n *nodes.Node, prop string, intrinsic float64) (fl
 	return 0, false, false
 }
 
+func dataURIImageSize(src string) (float64, float64, bool) {
+	src = strings.TrimSpace(src)
+	if !strings.HasPrefix(strings.ToLower(src), "data:image/") {
+		return 0, 0, false
+	}
+	comma := strings.Index(src, ",")
+	if comma < 0 {
+		return 0, 0, false
+	}
+	meta, payload := src[:comma], src[comma+1:]
+	if !strings.Contains(strings.ToLower(meta), ";base64") {
+		return 0, 0, false
+	}
+	raw, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil {
+		return 0, 0, false
+	}
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil || cfg.Width <= 0 || cfg.Height <= 0 {
+		return 0, 0, false
+	}
+	return float64(cfg.Width), float64(cfg.Height), true
+}
+
 func replacedIntrinsicSize(n *nodes.Node) (float64, float64, float64, bool) {
 	tag := strings.ToLower(n.Data())
 	var w, h float64
@@ -129,6 +159,11 @@ func replacedIntrinsicSize(n *nodes.Node) (float64, float64, float64, bool) {
 	}
 	if ah := parseAttr("height"); ah > 0 {
 		h = ah
+	}
+	if tag == "img" && (w <= 0 || h <= 0) {
+		if dw, dh, ok := dataURIImageSize(n.Attr("src")); ok {
+			w, h = dw, dh
+		}
 	}
 	if w <= 0 || h <= 0 {
 		return 0, 0, 0, false
@@ -467,7 +502,17 @@ func containingBlockContentSize(parent *nodes.Node, vertical bool) (float64, boo
 	if strings.TrimSpace(val) != "" {
 		v := strings.ToLower(strings.TrimSpace(val))
 		if v != "" && v != "auto" && !isKeywordSize(v) {
-			if f, unit, err := style.ParseLength(&parent.Map, val); err == nil && unit != "%" {
+			if f, unit, err := style.ParseLength(&parent.Map, val); err == nil {
+				if unit == "%" {
+					pct, perr := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(v, "%")), 64)
+					base, ok := containingBlockContentSize(parent.ParentNode(), vertical)
+					if perr != nil || !ok {
+						return 0, false
+					}
+					f = base * pct / 100
+				} else if unit != "px" && unit != "" {
+					return 0, false
+				}
 				if parent.Map.BoxSizing() == "border-box" {
 					if vertical {
 						f -= float64(parent.Map.VerticalPadding() + parent.Map.VerticalBorder())
