@@ -267,6 +267,253 @@ func replacedBoundingSize(n *nodes.Node) (float64, float64, bool) {
 	return w, h, true
 }
 
+func effectiveWritingMode(n *nodes.Node) string {
+	for p := n; p != nil; p = p.ParentNode() {
+		v := strings.ToLower(strings.TrimSpace(p.Css("writing-mode")))
+		switch v {
+		case "horizontal-tb", "vertical-rl", "vertical-lr", "sideways-rl", "sideways-lr":
+			return v
+		}
+	}
+	return "horizontal-tb"
+}
+
+func establishesBFC(n *nodes.Node) bool {
+	if n == nil {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(n.Css("display"))) {
+	case "flow-root", "inline-block", "inline-flex", "inline-grid", "table", "table-cell",
+		"table-caption", "flex", "grid":
+		return true
+	}
+	if o := strings.ToLower(strings.TrimSpace(n.Css("overflow"))); o != "" && o != "visible" && o != "clip" {
+		return true
+	}
+	if f := strings.ToLower(strings.TrimSpace(n.Css("float"))); f != "" && f != "none" {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(n.Css("position"))) {
+	case "absolute", "fixed":
+		return true
+	}
+	return false
+}
+
+func borderSideWidth(n *nodes.Node, side string) float64 {
+	if n == nil {
+		return 0
+	}
+	if f, _, err := style.ParseLength(&n.Map, n.Css("border-"+side+"-width")); err == nil && f > 0 {
+		return f
+	}
+	for _, prop := range []string{"border-" + side, "border"} {
+		fields := strings.Fields(strings.TrimSpace(n.Css(prop)))
+		hasStyle := false
+		for _, f := range fields {
+			lf := strings.ToLower(f)
+			if lf == "none" || lf == "hidden" {
+				return 0
+			}
+			switch lf {
+			case "solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset":
+				hasStyle = true
+			}
+			if w, unit, err := style.ParseLength(&n.Map, f); err == nil && unit != "%" {
+				if w > 0 {
+					return w
+				}
+			}
+		}
+		if hasStyle {
+			return 3
+		}
+	}
+	return 0
+}
+
+func sideBoxSpace(n *nodes.Node, side string) float64 {
+	if n == nil {
+		return 0
+	}
+	pad, _, _ := style.ParseLength(&n.Map, n.Css("padding-"+side))
+	return pad + borderSideWidth(n, side)
+}
+
+func containingBlockContentSize(parent *nodes.Node, vertical bool) (float64, bool) {
+	if parent == nil {
+		return 0, false
+	}
+	prop := "width"
+	if vertical {
+		prop = "height"
+	}
+	if d, ok := parent.Map.Declarations[prop]; ok {
+		v := strings.ToLower(strings.TrimSpace(d.Val))
+		if v != "" && v != "auto" && !isKeywordSize(v) {
+			if f, unit, err := style.ParseLength(&parent.Map, d.Val); err == nil && unit != "%" {
+				if parent.Map.BoxSizing() == "border-box" {
+					if vertical {
+						f -= float64(parent.Map.VerticalPadding() + parent.Map.VerticalBorder())
+					} else {
+						f -= float64(parent.Map.HorizontalPadding() + parent.Map.HorizontalBorder())
+					}
+					if f < 0 {
+						f = 0
+					}
+				}
+				return f, true
+			}
+		}
+	}
+	if vertical {
+		if h := parent.Style().Height(); h > 0 {
+			return float64(h), true
+		}
+	} else if w := parent.Style().Width(); w > 0 {
+		return float64(w), true
+	}
+	return 0, false
+}
+
+func blockAxisSides(n *nodes.Node) (vertical bool, start, end string) {
+	switch effectiveWritingMode(n) {
+	case "vertical-rl", "sideways-rl":
+		return false, "right", "left"
+	case "vertical-lr", "sideways-lr":
+		return false, "left", "right"
+	default:
+		return true, "top", "bottom"
+	}
+}
+
+func blockStretchMargins(n *nodes.Node, vertical bool) float64 {
+	prop := "width"
+	if vertical {
+		prop = "height"
+	}
+	if !strings.EqualFold(strings.TrimSpace(n.Css(prop)), "stretch") || isReplacedElementTag(n.Data()) {
+		return 0
+	}
+	parent := n.ParentNode()
+	if parent == nil {
+		return 0
+	}
+	blockVertical, startSide, endSide := blockAxisSides(parent)
+	var sides []string
+	if vertical == blockVertical {
+		if establishesBFC(parent) {
+			sides = []string{startSide, endSide}
+		} else {
+			if sideBoxSpace(parent, startSide) > 0 {
+				sides = append(sides, startSide)
+			}
+			if sideBoxSpace(parent, endSide) > 0 {
+				sides = append(sides, endSide)
+			}
+		}
+	} else {
+		if vertical {
+			sides = []string{"top", "bottom"}
+		} else {
+			sides = []string{"left", "right"}
+		}
+	}
+	var total float64
+	for _, side := range sides {
+		total += replacedSideLength(n, "margin-"+side)
+	}
+	return total
+}
+
+func declaredBoxSize(n *nodes.Node, vertical bool) (float64, bool) {
+	prop := "width"
+	if vertical {
+		prop = "height"
+	}
+	v := strings.TrimSpace(n.Css(prop))
+	if v != "" && !isKeywordSize(v) {
+		if f, unit, err := style.ParseLength(&n.Map, v); err == nil && unit != "%" {
+			if vertical {
+				f += float64(n.Map.VerticalPadding() + n.Map.VerticalBorder())
+			} else {
+				f += float64(n.Map.HorizontalPadding() + n.Map.HorizontalBorder())
+			}
+			return f, true
+		}
+	}
+	if n.Rectangular != nil {
+		r := n.Rectangular.Rect()
+		if vertical && r.Dy() != 0 {
+			return float64(r.Dy()), true
+		}
+		if !vertical && r.Dx() != 0 {
+			return float64(r.Dx()), true
+		}
+	}
+	return 0, false
+}
+
+func blockStretchSize(n *nodes.Node, vertical bool) (float64, bool) {
+	if n == nil || isReplacedElementTag(n.Data()) {
+		return 0, false
+	}
+	prop := "width"
+	if vertical {
+		prop = "height"
+	}
+	if !strings.EqualFold(strings.TrimSpace(n.Css(prop)), "stretch") {
+		return 0, false
+	}
+	parent := n.ParentNode()
+	avail, ok := containingBlockContentSize(parent, vertical)
+	if !ok {
+		return 0, false
+	}
+	avail -= blockStretchMargins(n, vertical)
+	if avail < 0 {
+		avail = 0
+	}
+	return avail, true
+}
+
+func stretchOffsetTop(n *nodes.Node) (int, bool) {
+	if n == nil || isReplacedElementTag(n.Data()) {
+		return 0, false
+	}
+	if !strings.EqualFold(strings.TrimSpace(n.Css("width")), "stretch") &&
+		!strings.EqualFold(strings.TrimSpace(n.Css("height")), "stretch") {
+		return 0, false
+	}
+	parent := n.ParentNode()
+	if parent == nil {
+		return 0, false
+	}
+	blockVertical, startSide, _ := blockAxisSides(parent)
+	if !blockVertical {
+		return 0, false
+	}
+	countStart := establishesBFC(parent) || sideBoxSpace(parent, startSide) > 0
+	if !countStart && startSide == "top" {
+		for prev := n.PrevSibling(); prev != nil; prev = prev.PrevSibling() {
+			if prev.Type() != html.ElementNode {
+				continue
+			}
+			o := strings.ToLower(strings.TrimSpace(prev.Css("overflow")))
+			if o != "" && o != "visible" && o != "clip" {
+				countStart = true
+			}
+			break
+		}
+	}
+	margin := 0.0
+	if countStart && startSide == "top" {
+		margin = replacedSideLength(n, "margin-top")
+	}
+	pad, _, _ := style.ParseLength(&parent.Map, parent.Css("padding-top"))
+	return int(math.Round(pad + margin)), true
+}
+
 func intrinsicKeywordSize(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "min-content", "max-content", "fit-content":
@@ -308,6 +555,20 @@ func elementBoxSize(n *nodes.Node) (int, int, bool) {
 	}
 	wRaw := strings.ToLower(strings.TrimSpace(n.Css("width")))
 	hRaw := strings.ToLower(strings.TrimSpace(n.Css("height")))
+	if blockW, okW := blockStretchSize(n, false); okW {
+		blockH, okH := blockStretchSize(n, true)
+		if !okH {
+			blockH, _ = declaredBoxSize(n, true)
+		}
+		return int(math.Round(blockW)), int(math.Round(blockH)), true
+	}
+	if blockH, okH := blockStretchSize(n, true); okH {
+		blockW, okW := blockStretchSize(n, false)
+		if !okW {
+			blockW, _ = declaredBoxSize(n, false)
+		}
+		return int(math.Round(blockW)), int(math.Round(blockH)), true
+	}
 	if intrinsicKeywordSize(wRaw) || intrinsicKeywordSize(hRaw) {
 		if cw, ch, ok := intrinsicChildSize(n); ok {
 			w := cw + float64(n.Map.HorizontalPadding()+n.Map.HorizontalBorder())

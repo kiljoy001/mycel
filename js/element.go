@@ -1134,6 +1134,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 				if v, ok := js.anchorPosition(n, "top"); ok {
 					return vm.ToValue(v)
 				}
+				if v, ok := stretchOffsetTop(n); ok {
+					return vm.ToValue(v)
+				}
 			}
 			if n != nil && n.Rectangular != nil {
 				return vm.ToValue(n.Rectangular.Rect().Min.Y)
