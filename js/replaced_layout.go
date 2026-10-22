@@ -87,7 +87,16 @@ func resolveReplacedCSSLength(n *nodes.Node, prop string, intrinsic float64) (fl
 	if isKeywordSize(v) {
 		return replacedKeywordValue(n, prop, intrinsic, 0, 0), false, true
 	}
-	if f, unit, err := style.ParseLength(&n.Map, v); err == nil && unit != "%" {
+	if f, unit, err := style.ParseLength(&n.Map, v); err == nil {
+		if unit == "%" {
+			vertical := strings.Contains(prop, "height")
+			pct, perr := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(v, "%")), 64)
+			base, ok := containingBlockContentSize(n.ParentNode(), vertical)
+			if perr == nil && ok {
+				return base * pct / 100, true, true
+			}
+			return 0, false, false
+		}
 		return f, true, true
 	}
 	return 0, false, false
@@ -443,10 +452,22 @@ func containingBlockContentSize(parent *nodes.Node, vertical bool) (float64, boo
 	if vertical {
 		prop = "height"
 	}
+	val := ""
 	if d, ok := parent.Map.Declarations[prop]; ok {
-		v := strings.ToLower(strings.TrimSpace(d.Val))
+		val = d.Val
+	}
+	if strings.TrimSpace(val) == "" {
+		for _, d := range parseInlineStyle(parent.Attr("style")) {
+			if strings.EqualFold(d.prop, prop) {
+				val = d.val
+				break
+			}
+		}
+	}
+	if strings.TrimSpace(val) != "" {
+		v := strings.ToLower(strings.TrimSpace(val))
 		if v != "" && v != "auto" && !isKeywordSize(v) {
-			if f, unit, err := style.ParseLength(&parent.Map, d.Val); err == nil && unit != "%" {
+			if f, unit, err := style.ParseLength(&parent.Map, val); err == nil && unit != "%" {
 				if parent.Map.BoxSizing() == "border-box" {
 					if vertical {
 						f -= float64(parent.Map.VerticalPadding() + parent.Map.VerticalBorder())
@@ -527,8 +548,26 @@ func declaredBoxSize(n *nodes.Node, vertical bool) (float64, bool) {
 		prop = "height"
 	}
 	v := strings.TrimSpace(n.Css(prop))
+	if v == "" {
+		for _, d := range parseInlineStyle(n.Attr("style")) {
+			if strings.EqualFold(d.prop, prop) {
+				v = strings.TrimSpace(d.val)
+				break
+			}
+		}
+	}
 	if v != "" && !isKeywordSize(v) {
-		if f, unit, err := style.ParseLength(&n.Map, v); err == nil && unit != "%" {
+		if f, unit, err := style.ParseLength(&n.Map, v); err == nil {
+			if unit == "%" {
+				base, ok := containingBlockContentSize(n.ParentNode(), vertical)
+				pct, perr := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(v, "%")), 64)
+				if !ok || perr != nil {
+					return 0, false
+				}
+				f = base * pct / 100
+			} else if unit != "px" && unit != "" {
+				return 0, false
+			}
 			if vertical {
 				f += float64(n.Map.VerticalPadding() + n.Map.VerticalBorder())
 			} else {
@@ -550,6 +589,37 @@ func declaredBoxSize(n *nodes.Node, vertical bool) (float64, bool) {
 		}
 	}
 	return 0, false
+}
+
+func applyDeclaredBoxConstraint(n *nodes.Node, prop string, current float64, vertical bool) float64 {
+	if n == nil {
+		return current
+	}
+	v := strings.TrimSpace(n.Css(prop))
+	if v == "" || strings.EqualFold(v, "auto") || strings.EqualFold(v, "none") {
+		return current
+	}
+	f, unit, err := style.ParseLength(&n.Map, v)
+	if err != nil {
+		return current
+	}
+	if unit == "%" {
+		pct, perr := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(v, "%")), 64)
+		base, ok := containingBlockContentSize(n.ParentNode(), vertical)
+		if perr != nil || !ok {
+			return current
+		}
+		f = base * pct / 100
+	} else if unit != "px" && unit != "" {
+		return current
+	}
+	if strings.HasPrefix(prop, "min-") && current < f {
+		return f
+	}
+	if strings.HasPrefix(prop, "max-") && current > f {
+		return f
+	}
+	return current
 }
 
 func blockStretchSize(n *nodes.Node, vertical bool) (float64, bool) {
@@ -729,6 +799,20 @@ func elementBoxSize(n *nodes.Node) (int, int, bool) {
 		}
 		return int(math.Round(blockW)), int(math.Round(blockH)), true
 	}
+	if !isReplacedElementTag(n.Data()) &&
+		(wRaw == "" || wRaw == "auto") &&
+		(strings.EqualFold(strings.TrimSpace(n.Css("float")), "left") ||
+			strings.EqualFold(strings.TrimSpace(n.Css("float")), "right") ||
+			strings.HasPrefix(strings.ToLower(strings.TrimSpace(n.Css("display"))), "inline")) {
+		if cw, ch, ok := intrinsicChildSize(n); ok {
+			w := cw + float64(n.Map.HorizontalPadding()+n.Map.HorizontalBorder())
+			h := ch + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder())
+			if dh, hok := declaredBoxSize(n, true); hok {
+				h = dh
+			}
+			return int(math.Round(w)), int(math.Round(h)), true
+		}
+	}
 	if intrinsicKeywordSize(wRaw) || intrinsicKeywordSize(hRaw) {
 		if cw, ch, ok := intrinsicChildSize(n); ok {
 			w := cw + float64(n.Map.HorizontalPadding()+n.Map.HorizontalBorder())
@@ -748,6 +832,21 @@ func elementBoxSize(n *nodes.Node) (int, int, bool) {
 	}
 	if w, h, ok := replacedBoundingSize(n); ok {
 		return int(math.Round(w)), int(math.Round(h)), true
+	}
+	dw, wok := declaredBoxSize(n, false)
+	dh, hok := declaredBoxSize(n, true)
+	if wok || hok {
+		if !wok && n.Rectangular != nil {
+			dw = float64(n.Rectangular.Rect().Dx())
+		}
+		if !hok && n.Rectangular != nil {
+			dh = float64(n.Rectangular.Rect().Dy())
+		}
+		dw = applyDeclaredBoxConstraint(n, "min-width", dw, false)
+		dw = applyDeclaredBoxConstraint(n, "max-width", dw, false)
+		dh = applyDeclaredBoxConstraint(n, "min-height", dh, true)
+		dh = applyDeclaredBoxConstraint(n, "max-height", dh, true)
+		return int(math.Round(dw)), int(math.Round(dh)), true
 	}
 	if n.Rectangular != nil {
 		r := n.Rectangular.Rect()
