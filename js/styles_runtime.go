@@ -556,6 +556,13 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		}
 		val = canon
 	}
+	if val != "" && prop == "overlay" {
+		switch strings.ToLower(val) {
+		case "auto", "none", "inherit", "initial", "unset", "revert", "revert-layer":
+		default:
+			return
+		}
+	}
 	if val != "" && prop == "box-sizing" {
 		switch strings.ToLower(val) {
 		case "content-box", "border-box", "inherit", "initial", "unset", "revert":

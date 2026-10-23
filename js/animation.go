@@ -45,6 +45,7 @@ type transition struct {
 	easing        string
 	allowDiscrete bool
 	fromInherit   bool
+	viaAll        bool
 }
 
 var reCubic = regexp.MustCompile(`cubic-bezier\(([^)]*)\)`)
@@ -404,6 +405,21 @@ func (js *JS) animatedValue(n *nodes.Node, prop, base string) (string, bool) {
 				raw = (elapsed - tr.delay) / tr.duration
 			}
 			p := easingProgress(tr.easing, raw)
+			if prop == "overlay" {
+				if tr.viaAll {
+					return tr.to, true
+				}
+				if strings.EqualFold(strings.TrimSpace(tr.from), strings.TrimSpace(tr.to)) {
+					return tr.from, true
+				}
+				if p <= 0 {
+					return tr.from, true
+				}
+				if p >= 1 {
+					return tr.to, true
+				}
+				return "auto", true
+			}
 			if prop == "display" && strings.EqualFold(strings.TrimSpace(tr.from), "none") {
 				return tr.to, true
 			}
@@ -505,6 +521,18 @@ func interpolateKeyframes(prop, base string, n *nodes.Node, kfs []animKeyframe, 
 		local = (p - from.offset) / span
 	}
 	fv, tv := from.values[prop], to.values[prop]
+	if prop == "overlay" {
+		if strings.EqualFold(strings.TrimSpace(fv), strings.TrimSpace(tv)) {
+			return fv, true
+		}
+		if local <= 0 {
+			return fv, true
+		}
+		if local >= 1 {
+			return tv, true
+		}
+		return "auto", true
+	}
 	discreteInherit := isContainIntrinsicSizeProp(prop) &&
 		(strings.EqualFold(strings.TrimSpace(fv), "inherit") || strings.EqualFold(strings.TrimSpace(tv), "inherit"))
 	if prop == "display" && (strings.EqualFold(strings.TrimSpace(fv), "none") || strings.EqualFold(strings.TrimSpace(tv), "none")) {
@@ -1306,16 +1334,24 @@ func (js *JS) recordTransition(n *nodes.Node, prop, oldVal, newVal string) {
 	}
 	props := splitComma(list)
 	matched := false
+	explicit := false
+	viaAll := false
 	for _, p := range props {
 		p = strings.ToLower(strings.TrimSpace(p))
-		if p == "all" || p == prop {
+		if p == prop {
 			matched = true
+			explicit = true
 			break
+		}
+		if p == "all" {
+			matched = true
+			viaAll = true
 		}
 	}
 	if !matched {
 		return
 	}
+	viaAll = viaAll && !explicit
 	dur := parseTime(pick(splitComma(animationStyleValue(n, "transition-duration")), 0))
 	if dur <= 0 {
 		return
@@ -1329,7 +1365,7 @@ func (js *JS) recordTransition(n *nodes.Node, prop, oldVal, newVal string) {
 		js.transitions[n] = make(map[string]*transition)
 	}
 	allowDiscrete := strings.Contains(strings.ToLower(animationStyleValue(n, "transition-behavior")), "allow-discrete")
-	js.transitions[n][prop] = &transition{from: oldVal, to: newVal, start: time.Now(), duration: dur, delay: delay, easing: easing, allowDiscrete: allowDiscrete, fromInherit: fromInherit}
+	js.transitions[n][prop] = &transition{from: oldVal, to: newVal, start: time.Now(), duration: dur, delay: delay, easing: easing, allowDiscrete: allowDiscrete, fromInherit: fromInherit, viaAll: viaAll}
 }
 
 func isContainIntrinsicSizeProp(prop string) bool {

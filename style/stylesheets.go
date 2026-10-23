@@ -3183,6 +3183,12 @@ func (cs Map) Css(propName string) string {
 		val = cs.BorderColor()
 	}
 
+	if propName == "overlay" {
+		switch strings.ToLower(strings.TrimSpace(val)) {
+		case "", "inherit", "initial", "unset", "revert", "revert-layer", "none":
+			return "none"
+		}
+	}
 	if propName == "position" {
 		switch strings.ToLower(strings.TrimSpace(val)) {
 		case "", "static", "relative", "absolute", "fixed", "sticky", "-webkit-sticky", "inherit", "initial", "unset", "revert", "revert-layer":
