@@ -1359,10 +1359,14 @@ func CanonicalizeColor(cs *Map, val string) string {
 		if split >= 0 {
 			light := strings.TrimSpace(inner[:split])
 			dark := strings.TrimSpace(inner[split+1:])
+			chosen := light
 			if systemColorDark(cs) {
-				return CanonicalizeColor(cs, dark)
+				chosen = dark
 			}
-			return CanonicalizeColor(cs, light)
+			if strings.EqualFold(strings.TrimSpace(chosen), "currentcolor") {
+				return "currentColor"
+			}
+			return CanonicalizeColor(cs, chosen)
 		}
 	}
 	if IsSystemColor(val) {
@@ -3411,7 +3415,24 @@ func (cs Map) Css(propName string) string {
 		}
 	}
 	if isColorProperty(propName) {
-		return CanonicalizeColor(&cs, val)
+		res := CanonicalizeColor(&cs, val)
+		if strings.EqualFold(strings.TrimSpace(res), "currentcolor") {
+			if propName == "color" {
+				if cs.DomTree != nil {
+					if parent, ok := cs.DomTree.Parent(); ok {
+						if pc := strings.TrimSpace(parent.Style().Css("color")); pc != "" {
+							return pc
+						}
+					}
+				}
+				return "rgb(0, 0, 0)"
+			}
+			if own := strings.TrimSpace(cs.Css("color")); own != "" {
+				return own
+			}
+			return "rgb(0, 0, 0)"
+		}
+		return res
 	}
 	if propName == "opacity" {
 		if f, err := strconv.ParseFloat(strings.TrimSpace(val), 64); err == nil {
