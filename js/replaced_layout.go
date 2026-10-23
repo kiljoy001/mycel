@@ -441,7 +441,7 @@ func absoluteSVGRatioSize(n *nodes.Node, ratio float64) (float64, float64, bool)
 	if parent == nil {
 		return 0, 0, false
 	}
-	cbW, ok := containingBlockContentSize(parent, false)
+	cbW, ok := absoluteContainingBoxSize(parent, false)
 	if !ok {
 		return 0, 0, false
 	}
@@ -745,6 +745,88 @@ func containingBlockContentSize(parent *nodes.Node, vertical bool) (float64, boo
 	return 0, false
 }
 
+func absoluteContainingBoxSize(parent *nodes.Node, vertical bool) (float64, bool) {
+	sz, ok := containingBlockContentSize(parent, vertical)
+	if !ok {
+		return 0, false
+	}
+	if vertical {
+		sz += float64(parent.Map.VerticalPadding())
+	} else {
+		sz += float64(parent.Map.HorizontalPadding())
+	}
+	return sz, true
+}
+
+func blockAvailableContentWidth(n *nodes.Node) (float64, bool) {
+	if n == nil {
+		return 0, false
+	}
+	p := n.ParentNode()
+	if p == nil {
+		return 0, false
+	}
+	if cw, ok := containingBlockContentSize(p, false); ok {
+		return cw, true
+	}
+	if pw, ok := blockAvailableContentWidth(p); ok {
+		cw := pw - float64(p.Map.HorizontalPadding()+p.Map.HorizontalBorder())
+		if cw >= 0 {
+			return cw, true
+		}
+	}
+	return 0, false
+}
+
+func absoluteFillSize(n *nodes.Node) (int, int, bool) {
+	if n == nil {
+		return 0, 0, false
+	}
+	pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
+	if pos != "absolute" && pos != "fixed" {
+		return 0, 0, false
+	}
+	parent := positionedAncestor(n)
+	if parent == nil {
+		return 0, 0, false
+	}
+	wRaw := strings.TrimSpace(n.Css("width"))
+	hRaw := strings.TrimSpace(n.Css("height"))
+	if !(wRaw == "" || strings.EqualFold(wRaw, "auto")) || !(hRaw == "" || strings.EqualFold(hRaw, "auto")) {
+		return 0, 0, false
+	}
+	left, right := strings.TrimSpace(insetValue(n, "left")), strings.TrimSpace(insetValue(n, "right"))
+	top, bottom := strings.TrimSpace(insetValue(n, "top")), strings.TrimSpace(insetValue(n, "bottom"))
+	if left == "" || right == "" || top == "" || bottom == "" ||
+		strings.EqualFold(left, "auto") || strings.EqualFold(right, "auto") ||
+		strings.EqualFold(top, "auto") || strings.EqualFold(bottom, "auto") {
+		return 0, 0, false
+	}
+	lf, _, e1 := style.ParseLength(&n.Map, left)
+	rf, _, e2 := style.ParseLength(&n.Map, right)
+	tf, _, e3 := style.ParseLength(&n.Map, top)
+	bf, _, e4 := style.ParseLength(&n.Map, bottom)
+	if e1 != nil || e2 != nil || e3 != nil || e4 != nil {
+		return 0, 0, false
+	}
+	cbW, okW := absoluteContainingBoxSize(parent, false)
+	cbH, okH := absoluteContainingBoxSize(parent, true)
+	if !okW || !okH {
+		return 0, 0, false
+	}
+	w := cbW - lf - rf - replacedSideLength(n, "margin-left") - replacedSideLength(n, "margin-right")
+	h := cbH - tf - bf - replacedSideLength(n, "margin-top") - replacedSideLength(n, "margin-bottom")
+	minW := float64(n.Map.HorizontalPadding() + n.Map.HorizontalBorder())
+	minH := float64(n.Map.VerticalPadding() + n.Map.VerticalBorder())
+	if w < minW {
+		w = minW
+	}
+	if h < minH {
+		h = minH
+	}
+	return int(math.Round(w)), int(math.Round(h)), true
+}
+
 func blockAxisSides(n *nodes.Node) (vertical bool, start, end string) {
 	switch effectiveWritingMode(n) {
 	case "vertical-rl", "sideways-rl":
@@ -1045,6 +1127,21 @@ func resolvePercentCalc(n *nodes.Node, v string, base float64) (float64, bool) {
 	return f, err == nil
 }
 
+func nodeHasText(n *nodes.Node) bool {
+	if n == nil {
+		return false
+	}
+	if n.Type() == html.TextNode && strings.TrimSpace(n.Text) != "" {
+		return true
+	}
+	for _, c := range n.Children {
+		if nodeHasText(c) {
+			return true
+		}
+	}
+	return false
+}
+
 func intrinsicChildSize(n *nodes.Node) (float64, float64, bool) {
 	var cw, lineW, ch float64
 	found := false
@@ -1132,8 +1229,30 @@ func elementBoxSize(n *nodes.Node) (int, int, bool) {
 	if cw, ch, ok := containIntrinsicClientSize(n); ok {
 		return cw + n.Map.HorizontalBorder(), ch + n.Map.VerticalBorder(), true
 	}
+	if aw, ah, ok := absoluteFillSize(n); ok {
+		return aw, ah, true
+	}
 	wRaw := strings.ToLower(strings.TrimSpace(n.Css("width")))
 	hRaw := strings.ToLower(strings.TrimSpace(n.Css("height")))
+	display := strings.ToLower(strings.TrimSpace(n.Css("display")))
+	blockLevel := display == "" || display == "block" || display == "flow-root" || display == "list-item"
+	if blockLevel && (wRaw == "" || wRaw == "auto") {
+		if avail, ok := blockAvailableContentWidth(n); ok {
+			w := avail - replacedSideLength(n, "margin-left") - replacedSideLength(n, "margin-right")
+			if w < 0 {
+				w = 0
+			}
+			h := 0.0
+			if hRaw == "" || hRaw == "auto" {
+				if nodeHasText(n) {
+					h = float64(n.Map.FontSize()) + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder())
+				}
+			} else if f, _, err := style.ParseLength(&n.Map, hRaw); err == nil {
+				h = f + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder())
+			}
+			return int(math.Round(w)), int(math.Round(h)), true
+		}
+	}
 	if blockW, okW := blockStretchSize(n, false); okW {
 		blockH, okH := blockStretchSize(n, true)
 		if !okH {
@@ -1360,6 +1479,21 @@ func positionedAncestor(n *nodes.Node) *nodes.Node {
 		case "relative", "absolute", "fixed", "sticky", "-webkit-sticky":
 			return p
 		}
+		if tr := strings.ToLower(strings.TrimSpace(p.Css("transform"))); tr != "" && tr != "none" {
+			return p
+		}
+		if wc := strings.ToLower(strings.TrimSpace(p.Css("will-change"))); strings.Contains(wc, "transform") {
+			return p
+		}
+		if fl := strings.ToLower(strings.TrimSpace(p.Css("filter"))); fl != "" && fl != "none" {
+			return p
+		}
+		if pp := strings.ToLower(strings.TrimSpace(p.Css("perspective"))); pp != "" && pp != "none" {
+			return p
+		}
+		if ct := strings.ToLower(strings.TrimSpace(p.Css("contain"))); strings.Contains(ct, "paint") {
+			return p
+		}
 	}
 	return nil
 }
@@ -1413,8 +1547,8 @@ func absoluteOffsetPosition(n *nodes.Node, vertical bool) (int, bool) {
 		return 0, false
 	}
 	cw, ch := float64(boxW), float64(boxH)
-	cbW, hasW := containingBlockContentSize(parent, false)
-	cbH, hasH := containingBlockContentSize(parent, true)
+	cbW, hasW := absoluteContainingBoxSize(parent, false)
+	cbH, hasH := absoluteContainingBoxSize(parent, true)
 	if vertical {
 		if !hasH {
 			return 0, false
