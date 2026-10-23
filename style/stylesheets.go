@@ -3608,6 +3608,9 @@ func (cs Map) Css(propName string) string {
 			val = fmt.Sprintf("%gpx", f)
 		}
 	}
+	if propName == "object-position" {
+		return CanonicalObjectPosition(&cs, val)
+	}
 	if isColorProperty(propName) {
 		res := CanonicalizeColor(&cs, val)
 		if strings.EqualFold(strings.TrimSpace(res), "currentcolor") {

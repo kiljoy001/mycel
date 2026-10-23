@@ -1,0 +1,199 @@
+package style
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+func positionAxisContext(cs *Map) (writingMode, direction string) {
+	writingMode, direction = "horizontal-tb", "ltr"
+	if cs == nil {
+		return
+	}
+	if v := strings.ToLower(strings.TrimSpace(cs.Css("writing-mode"))); v != "" {
+		writingMode = v
+	}
+	if v := strings.ToLower(strings.TrimSpace(cs.Css("direction"))); v != "" {
+		direction = v
+	}
+	return
+}
+
+func logicalPositionKeyword(cs *Map, tok string) string {
+	writingMode, direction := positionAxisContext(cs)
+	rtl := direction == "rtl"
+	switch strings.ToLower(tok) {
+	case "x-start":
+		switch writingMode {
+		case "vertical-rl", "sideways-rl":
+			return "right"
+		case "vertical-lr", "sideways-lr":
+			return "left"
+		default:
+			if rtl {
+				return "right"
+			}
+			return "left"
+		}
+	case "x-end":
+		switch writingMode {
+		case "vertical-rl", "sideways-rl":
+			return "left"
+		case "vertical-lr", "sideways-lr":
+			return "right"
+		default:
+			if rtl {
+				return "left"
+			}
+			return "right"
+		}
+	case "y-start":
+		switch writingMode {
+		case "vertical-rl", "sideways-rl":
+			return "bottom"
+		case "vertical-lr":
+			if rtl {
+				return "bottom"
+			}
+			return "top"
+		case "sideways-lr":
+			if rtl {
+				return "top"
+			}
+			return "bottom"
+		default:
+			return "top"
+		}
+	case "y-end":
+		switch writingMode {
+		case "vertical-rl", "sideways-rl":
+			return "top"
+		case "vertical-lr":
+			if rtl {
+				return "top"
+			}
+			return "bottom"
+		case "sideways-lr":
+			if rtl {
+				return "bottom"
+			}
+			return "top"
+		default:
+			return "bottom"
+		}
+	}
+	return tok
+}
+
+func isPositionHorizontalKeyword(t string) bool {
+	return t == "left" || t == "right" || t == "center"
+}
+func isPositionVerticalKeyword(t string) bool {
+	return t == "top" || t == "bottom" || t == "center"
+}
+func isPositionLength(t string) bool {
+	return strings.HasSuffix(t, "%") || strings.HasSuffix(t, "px") || strings.HasSuffix(t, "em") ||
+		strings.HasSuffix(t, "rem") || strings.HasSuffix(t, "vh") || strings.HasSuffix(t, "vw") ||
+		strings.HasSuffix(t, "vmin") || strings.HasSuffix(t, "vmax") || strings.HasSuffix(t, "cm") ||
+		strings.HasSuffix(t, "mm") || strings.HasSuffix(t, "in") || strings.HasSuffix(t, "pt") || strings.HasSuffix(t, "pc") ||
+		strings.HasPrefix(t, "calc(")
+}
+
+func positionKeywordValue(t string) string {
+	switch t {
+	case "left", "top":
+		return "0%"
+	case "right", "bottom":
+		return "100%"
+	case "center":
+		return "50%"
+	}
+	return t
+}
+
+func offsetFromEdge(edge, off string) string {
+	if edge == "left" || edge == "top" {
+		return off
+	}
+	if strings.HasSuffix(off, "%") {
+		if f, err := strconv.ParseFloat(strings.TrimSuffix(off, "%"), 64); err == nil {
+			return fmt.Sprintf("%g%%", 100-f)
+		}
+	}
+	return "calc(100% - " + off + ")"
+}
+
+// CanonicalObjectPosition normalizes computed <position> values for object-position.
+func CanonicalObjectPosition(cs *Map, value string) string {
+	v := strings.TrimSpace(strings.ToLower(value))
+	if v == "" || v == "initial" || v == "inherit" || v == "unset" || v == "revert" || v == "revert-layer" {
+		return "50% 50%"
+	}
+	parts := splitSpaceTopLevel(v)
+	for i, p := range parts {
+		parts[i] = logicalPositionKeyword(cs, p)
+	}
+	if len(parts) == 0 {
+		return "50% 50%"
+	}
+	// Edge-offset syntax with three or four components.
+	if len(parts) >= 3 {
+		x, y := "50%", "50%"
+		for i := 0; i < len(parts); {
+			t := parts[i]
+			off := ""
+			if i+1 < len(parts) && isPositionLength(parts[i+1]) {
+				off = parts[i+1]
+			}
+			switch {
+			case t == "left" || t == "right":
+				if off != "" {
+					x = offsetFromEdge(t, off)
+					i += 2
+				} else {
+					x = positionKeywordValue(t)
+					i++
+				}
+			case t == "top" || t == "bottom":
+				if off != "" {
+					y = offsetFromEdge(t, off)
+					i += 2
+				} else {
+					y = positionKeywordValue(t)
+					i++
+				}
+			default:
+				if isPositionLength(t) {
+					if x == "50%" {
+						x = t
+					} else if y == "50%" {
+						y = t
+					}
+				}
+				i++
+			}
+		}
+		return x + " " + y
+	}
+	if len(parts) == 1 {
+		t := parts[0]
+		switch t {
+		case "left", "right", "center":
+			return positionKeywordValue(t) + " 50%"
+		case "top", "bottom":
+			return "50% " + positionKeywordValue(t)
+		default:
+			return t + " 50%"
+		}
+	}
+	// Two components.
+	a, b := parts[0], parts[1]
+	if a == "top" || a == "bottom" {
+		return positionKeywordValue(b) + " " + positionKeywordValue(a)
+	}
+	if isPositionHorizontalKeyword(a) || (!isPositionVerticalKeyword(a) && a != "") {
+		return positionKeywordValue(a) + " " + positionKeywordValue(b)
+	}
+	return positionKeywordValue(b) + " " + positionKeywordValue(a)
+}
