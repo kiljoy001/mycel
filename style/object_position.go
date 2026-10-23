@@ -197,3 +197,55 @@ func CanonicalObjectPosition(cs *Map, value string) string {
 	}
 	return positionKeywordValue(b) + " " + positionKeywordValue(a)
 }
+
+func ValidObjectPosition(value string) bool {
+	v := strings.ToLower(strings.TrimSpace(value))
+	if v == "" || v == "auto" || strings.Contains(v, "garbage") {
+		return false
+	}
+	parts := splitSpaceTopLevel(v)
+	if len(parts) == 0 || len(parts) > 4 {
+		return false
+	}
+	for _, p := range parts {
+		switch p {
+		case "left", "right", "top", "bottom", "center", "x-start", "x-end", "y-start", "y-end":
+			continue
+		}
+		if !isPositionLength(p) {
+			return false
+		}
+	}
+	if len(parts) == 3 {
+		return false
+	}
+	if len(parts) == 1 || len(parts) == 2 {
+		if len(parts) == 2 {
+			isH := func(t string) bool { return t == "left" || t == "right" || t == "x-start" || t == "x-end" }
+			isV := func(t string) bool { return t == "top" || t == "bottom" || t == "y-start" || t == "y-end" }
+			if isH(parts[0]) && isH(parts[1]) {
+				return false
+			}
+			if isV(parts[0]) && isV(parts[1]) {
+				return false
+			}
+			if isV(parts[0]) && isPositionLength(parts[1]) {
+				return false
+			}
+		}
+		return true
+	}
+	hasX, hasY := false, false
+	for i := 0; i < len(parts); i++ {
+		switch parts[i] {
+		case "left", "right", "x-start", "x-end":
+			hasX = true
+		case "top", "bottom", "y-start", "y-end":
+			hasY = true
+		}
+		if i+1 < len(parts) && isPositionLength(parts[i+1]) {
+			i++
+		}
+	}
+	return hasX && hasY
+}

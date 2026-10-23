@@ -506,6 +506,11 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	}
 	if val != "" {
 		val = style.BalanceMathParens(val)
+	}
+	if val != "" && strings.Contains(strings.ToLower(val), "progress(") && !style.ValidProgress(prop, val) {
+		return
+	}
+	if val != "" {
 		val = style.SimplifyProgress(nil, val, false)
 	}
 	relativeColor := val != "" && style.IsColorProperty(prop) && style.SupportedRelativeColor(val)
@@ -560,6 +565,11 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 			return
 		}
 		val = canon
+	}
+	if val != "" && prop == "object-position" {
+		if !style.ValidObjectPosition(val) {
+			return
+		}
 	}
 	if val != "" && prop == "overlay" {
 		switch strings.ToLower(val) {

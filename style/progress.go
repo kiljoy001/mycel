@@ -105,3 +105,101 @@ func SimplifyProgress(cs *Map, value string, computed bool) string {
 	}
 	return value
 }
+
+func progressCategory(v string) (string, bool) {
+	s := strings.TrimSpace(v)
+	if s == "" {
+		return "", false
+	}
+	low := strings.ToLower(s)
+	if strings.Contains(low, "from") || strings.Contains(low, " to ") {
+		return "", false
+	}
+	units := []struct {
+		suffix string
+		cat    string
+	}{
+		{"deg", "angle"}, {"grad", "angle"}, {"rad", "angle"}, {"turn", "angle"},
+		{"ms", "time"}, {"s", "time"},
+		{"dppx", "resolution"}, {"dpcm", "resolution"}, {"dpi", "resolution"},
+		{"cqmin", "length"}, {"cqmax", "length"}, {"cqw", "length"}, {"cqh", "length"}, {"cqi", "length"}, {"cqb", "length"},
+		{"vmin", "length"}, {"vmax", "length"}, {"vw", "length"}, {"vh", "length"}, {"vi", "length"}, {"vb", "length"},
+		{"rem", "length"}, {"em", "length"}, {"ex", "length"}, {"ch", "length"}, {"cap", "length"}, {"ic", "length"}, {"lh", "length"}, {"rlh", "length"},
+		{"px", "length"}, {"cm", "length"}, {"mm", "length"}, {"q", "length"}, {"in", "length"}, {"pt", "length"}, {"pc", "length"},
+		{"%", "percent"},
+	}
+	cat := "number"
+	found := ""
+	count := 0
+	for _, u := range units {
+		if strings.HasSuffix(s, u.suffix) || strings.Contains(low, u.suffix) {
+			// Only count unit tokens, not unit-like letters inside identifiers.
+			if strings.HasSuffix(s, u.suffix) || strings.Contains(low, " "+u.suffix) || strings.Contains(low, u.suffix+" ") || strings.Contains(low, u.suffix+")") || strings.Contains(low, u.suffix+"+") || strings.Contains(low, u.suffix+"-") || strings.Contains(low, u.suffix+"*") || strings.Contains(low, u.suffix+"/") {
+				cat = u.cat
+				found = u.suffix
+				count++
+				break
+			}
+		}
+	}
+	_ = found
+	if strings.Contains(low, "*") {
+		n := 0
+		for _, u := range []string{"px", "em", "rem", "%", "deg", "s", "ms"} {
+			n += strings.Count(low, u)
+		}
+		if n >= 2 {
+			return "", false
+		}
+	}
+	if cat == "number" {
+		if _, err := strconv.ParseFloat(strings.TrimSpace(s), 64); err != nil {
+			if !strings.Contains(low, "calc(") && !strings.Contains(low, "(") {
+				return "", false
+			}
+		}
+	}
+	return cat, true
+}
+
+func ValidProgress(prop, value string) bool {
+	res := value
+	for {
+		low := strings.ToLower(res)
+		idx := strings.Index(low, "progress(")
+		if idx < 0 {
+			return true
+		}
+		depth := 0
+		end := -1
+		for i := idx + len("progress("); i < len(res); i++ {
+			switch res[i] {
+			case '(':
+				depth++
+			case ')':
+				if depth == 0 {
+					end = i
+				} else {
+					depth--
+				}
+			}
+			if end >= 0 {
+				break
+			}
+		}
+		if end < 0 {
+			return false
+		}
+		args := splitColorMixArgs(res[idx+len("progress(") : end])
+		if len(args) != 3 || strings.TrimSpace(args[0]) == "" || strings.TrimSpace(args[1]) == "" || strings.TrimSpace(args[2]) == "" {
+			return false
+		}
+		c0, ok0 := progressCategory(args[0])
+		c1, ok1 := progressCategory(args[1])
+		c2, ok2 := progressCategory(args[2])
+		if !ok0 || !ok1 || !ok2 || c0 != c1 || c1 != c2 {
+			return false
+		}
+		res = res[end+1:]
+	}
+}
