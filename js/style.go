@@ -54,6 +54,25 @@ func serializeLegacyComputedColor(val string) string {
 	return val
 }
 
+func inheritedSystemColor(n *nodes.Node, prop string) string {
+	if n == nil {
+		return ""
+	}
+	d, ok := n.Map.Declarations[prop]
+	if !ok || !strings.EqualFold(strings.TrimSpace(d.Val), "inherit") {
+		return ""
+	}
+	p := n.ParentNode()
+	if p == nil {
+		return ""
+	}
+	switch prop {
+	case "color", "box-shadow", "text-shadow", "fill", "stroke":
+		return cssmodel.ResolveSystemColorsInValue(p.Css(prop), effectiveDarkScheme(p))
+	}
+	return ""
+}
+
 func uaDefaultColor(n *nodes.Node, prop string) string {
 	if n == nil {
 		return ""
@@ -160,10 +179,13 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 					}
 				}
 			} else {
-				if d, ok := n.Map.Declarations[cssProp]; ok && cssmodel.IsSystemColor(strings.TrimSpace(d.Val)) {
-					val = cssmodel.SystemColorValue(strings.TrimSpace(d.Val), effectiveDarkScheme(n))
-				} else {
-					val = n.Css(cssProp)
+				val = inheritedSystemColor(n, cssProp)
+				if val == "" {
+					if d, ok := n.Map.Declarations[cssProp]; ok && cssmodel.IsSystemColor(strings.TrimSpace(d.Val)) {
+						val = cssmodel.SystemColorValue(strings.TrimSpace(d.Val), effectiveDarkScheme(n))
+					} else {
+						val = n.Css(cssProp)
+					}
 				}
 			}
 			if cssProp == "transform" {
@@ -1096,9 +1118,11 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 				}
 				return vm.ToValue("")
 			}
-			val := ""
-			if d, ok := n.Map.Declarations[prop]; ok && cssmodel.IsSystemColor(strings.TrimSpace(d.Val)) {
-				val = cssmodel.SystemColorValue(strings.TrimSpace(d.Val), effectiveDarkScheme(n))
+			val := inheritedSystemColor(n, prop)
+			if val == "" {
+				if d, ok := n.Map.Declarations[prop]; ok && cssmodel.IsSystemColor(strings.TrimSpace(d.Val)) {
+					val = cssmodel.SystemColorValue(strings.TrimSpace(d.Val), effectiveDarkScheme(n))
+				}
 			}
 			if val == "" {
 				val = n.Css(prop)
@@ -1141,7 +1165,10 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 			if n == nil {
 				return goja.Undefined()
 			}
-			val := n.Css(prop)
+			val := inheritedSystemColor(n, prop)
+			if val == "" {
+				val = n.Css(prop)
+			}
 			if av, ok := js.animatedValue(n, prop, val); ok {
 				val = av
 			}
