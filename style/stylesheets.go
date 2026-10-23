@@ -1097,7 +1097,12 @@ func (cs Map) ApplyChildStyle(ccs Map, copyAll bool) (res Map) {
 	for k, d := range ccs.Declarations {
 		if d.Val == "inherit" {
 			if pv, ok := cs.Declarations[k]; ok && pv.Val != "inherit" {
-				d.Val = pv.Val
+				if k == "box-shadow" || k == "text-shadow" || k == "fill" || k == "stroke" {
+					dark := strings.Contains(strings.ToLower(cs.Css("color-scheme")), "dark")
+					d.Val = ResolveSystemColorsInValue(pv.Val, dark)
+				} else {
+					d.Val = pv.Val
+				}
 			}
 		}
 		if exist, ok := res.Declarations[k]; ok && smaller(d, exist) {
@@ -1290,6 +1295,13 @@ func CanonicalizeColor(cs *Map, val string) string {
 	val = strings.TrimSpace(val)
 	if strings.Contains(val, "var(") && cs != nil {
 		val = cs.ResolveVars(val)
+	}
+	if IsSystemColor(val) {
+		dark := false
+		if cs != nil {
+			dark = strings.Contains(strings.ToLower(cs.Css("color-scheme")), "dark")
+		}
+		return SystemColorValue(val, dark)
 	}
 	if strings.HasPrefix(strings.ToLower(val), "color(") {
 		if c, ok := canonicalizeColorFunction(cs, val); ok {
@@ -3255,6 +3267,7 @@ func (cs Map) Css(propName string) string {
 	} else if v, unit, ok := ResolveSpecialFunction(val); ok {
 		val = FormatComputedSpecial(propName, v, unit)
 	} else if (strings.Contains(strings.ToLower(val), "nan") || strings.Contains(strings.ToLower(val), "infinity")) &&
+		!isColorProperty(propName) &&
 		!(propName == "transform" && (strings.Contains(strings.ToLower(val), "rotate(") || strings.Contains(strings.ToLower(val), "scale("))) {
 		val = FormatComputedSpecial(propName, math.NaN(), "")
 	}
