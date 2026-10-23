@@ -3195,7 +3195,8 @@ func (cs Map) Css(propName string) string {
 			}
 		}
 	}
-	if strings.EqualFold(strings.TrimSpace(val), "inherit") {
+	if strings.EqualFold(strings.TrimSpace(val), "inherit") ||
+		(strings.EqualFold(strings.TrimSpace(val), "unset") && isInheritable(propName)) {
 		if cs.DomTree != nil {
 			if parent, ok := cs.DomTree.Parent(); ok {
 				val = parent.Style().Css(propName)
@@ -3225,6 +3226,10 @@ func (cs Map) Css(propName string) string {
 			return "auto"
 		case "box-sizing":
 			return "content-box"
+		case "color":
+			return "rgb(0, 0, 0)"
+		case "opacity":
+			return "1"
 		case "position":
 			return "static"
 		case "top", "right", "bottom", "left", "inset", "inset-block", "inset-block-start",
