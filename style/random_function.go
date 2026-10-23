@@ -75,6 +75,35 @@ func resolveOneRandom(body string) (string, bool) {
 			stepStr = args[3]
 		}
 	}
+	evalBound := func(v string) string {
+		v = strings.TrimSpace(v)
+		if strings.ContainsAny(v, "+*/") && !strings.HasPrefix(v, "-") {
+			if f, unit, err := calc(nil, "calc("+v+")"); err == nil {
+				return strconv.FormatFloat(f, 'g', -1, 64) + unit
+			}
+		}
+		return v
+	}
+	minStr, maxStr = evalBound(minStr), evalBound(maxStr)
+	lowMin, lowMax, lowStep := strings.ToLower(minStr), strings.ToLower(maxStr), strings.ToLower(stepStr)
+	if strings.Contains(lowMin, "nan") || strings.Contains(lowMax, "nan") || strings.Contains(lowStep, "nan") {
+		return "0", true
+	}
+	if strings.Contains(lowMin, "infinity") && !strings.Contains(lowMin, "-infinity") {
+		return "1e9", true
+	}
+	if strings.Contains(lowMax, "infinity") {
+		return "0", true
+	}
+	if strings.Contains(lowStep, "infinity") {
+		if strings.Contains(lowStep, "-infinity") {
+			stepStr = ""
+		} else {
+			if mv, mu, ok := numberUnit(minStr); ok {
+				return strconv.FormatFloat(mv, 'g', -1, 64) + mu, true
+			}
+		}
+	}
 	minV, minU, ok1 := numberUnit(minStr)
 	maxV, maxU, ok2 := numberUnit(maxStr)
 	if !ok1 || !ok2 {
