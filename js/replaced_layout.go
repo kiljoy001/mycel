@@ -1280,24 +1280,6 @@ func elementBoxSize(n *nodes.Node) (int, int, bool) {
 				int(math.Round(ch + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder()))), true
 		}
 	}
-	blockLevel := display == "" || display == "block" || display == "flow-root" || display == "list-item"
-	if blockLevel && (wRaw == "" || wRaw == "auto") {
-		if avail, ok := blockAvailableContentWidth(n); ok {
-			w := avail - replacedSideLength(n, "margin-left") - replacedSideLength(n, "margin-right")
-			if w < 0 {
-				w = 0
-			}
-			h := 0.0
-			if hRaw == "" || hRaw == "auto" {
-				if nodeHasText(n) {
-					h = float64(n.Map.FontSize()) + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder())
-				}
-			} else if f, _, err := style.ParseLength(&n.Map, hRaw); err == nil {
-				h = f + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder())
-			}
-			return int(math.Round(w)), int(math.Round(h)), true
-		}
-	}
 	if blockW, okW := blockStretchSize(n, false); okW {
 		blockH, okH := blockStretchSize(n, true)
 		if !okH {
@@ -1333,6 +1315,28 @@ func elementBoxSize(n *nodes.Node) (int, int, bool) {
 	if fw, ok := flexLineStretchSize(n, false); ok {
 		h, _ := declaredBoxSize(n, true)
 		return int(math.Round(fw)), int(math.Round(h)), true
+	}
+	blockLevel := display == "" || display == "block" || display == "flow-root" || display == "list-item"
+	tag := strings.ToLower(n.Data())
+	if blockLevel && tag != "html" && tag != "body" &&
+		(wRaw == "" || wRaw == "auto") && (hRaw == "" || hRaw == "auto") {
+		if avail, ok := blockAvailableContentWidth(n); ok {
+			w := avail - replacedSideLength(n, "margin-left") - replacedSideLength(n, "margin-right")
+			if w < 0 {
+				w = 0
+			}
+			h := 0.0
+			if hRaw == "" || hRaw == "auto" {
+				if nodeHasText(n) {
+					h = float64(n.Map.FontSize()) + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder())
+				} else if _, ch, ok := intrinsicChildSize(n); ok {
+					h = ch + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder())
+				}
+			} else if f, _, err := style.ParseLength(&n.Map, hRaw); err == nil {
+				h = f + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder())
+			}
+			return int(math.Round(w)), int(math.Round(h)), true
+		}
 	}
 	if intrinsicKeywordSize(wRaw) || intrinsicKeywordSize(hRaw) {
 		if cw, ch, ok := intrinsicChildSize(n); ok {
