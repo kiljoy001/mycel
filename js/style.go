@@ -107,6 +107,11 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 						val = "0px"
 					}
 				}
+				if strings.TrimSpace(val) == "" {
+					if f, ok := positionedUsedAxisSize(n, cssProp == "height"); ok {
+						val = fmt.Sprintf("%dpx", f)
+					}
+				}
 			} else {
 				val = n.Css(cssProp)
 			}

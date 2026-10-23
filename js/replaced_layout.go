@@ -528,11 +528,19 @@ func containingBlockContentSize(parent *nodes.Node, vertical bool) (float64, boo
 		}
 	}
 	if vertical {
+		if mh := applyDeclaredBoxConstraint(parent, "min-height", 0, true); mh > 0 {
+			return mh, true
+		}
 		if h := parent.Style().Height(); h > 0 {
 			return float64(h), true
 		}
-	} else if w := parent.Style().Width(); w > 0 {
-		return float64(w), true
+	} else {
+		if mw := applyDeclaredBoxConstraint(parent, "min-width", 0, false); mw > 0 {
+			return mw, true
+		}
+		if w := parent.Style().Width(); w > 0 {
+			return float64(w), true
+		}
 	}
 	return 0, false
 }
@@ -872,6 +880,10 @@ func elementBoxSize(n *nodes.Node) (int, int, bool) {
 					h = f + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder())
 				}
 			}
+			w = applyDeclaredBoxConstraint(n, "min-width", w, false)
+			w = applyDeclaredBoxConstraint(n, "max-width", w, false)
+			h = applyDeclaredBoxConstraint(n, "min-height", h, true)
+			h = applyDeclaredBoxConstraint(n, "max-height", h, true)
 			return int(math.Round(w)), int(math.Round(h)), true
 		}
 	}
@@ -881,10 +893,10 @@ func elementBoxSize(n *nodes.Node) (int, int, bool) {
 	dw, wok := declaredBoxSize(n, false)
 	dh, hok := declaredBoxSize(n, true)
 	if wok || hok {
-		if !wok && n.Rectangular != nil {
+		if !wok && n.Rectangular != nil && !isKeywordSize(strings.TrimSpace(n.Css("width"))) {
 			dw = float64(n.Rectangular.Rect().Dx())
 		}
-		if !hok && n.Rectangular != nil {
+		if !hok && n.Rectangular != nil && !isKeywordSize(strings.TrimSpace(n.Css("height"))) {
 			dh = float64(n.Rectangular.Rect().Dy())
 		}
 		dw = applyDeclaredBoxConstraint(n, "min-width", dw, false)
@@ -898,6 +910,11 @@ func elementBoxSize(n *nodes.Node) (int, int, bool) {
 		if r.Dx() != 0 || r.Dy() != 0 {
 			return r.Dx(), r.Dy(), true
 		}
+	}
+	minW := applyDeclaredBoxConstraint(n, "min-width", 0, false)
+	minH := applyDeclaredBoxConstraint(n, "min-height", 0, true)
+	if minW > 0 || minH > 0 {
+		return int(math.Round(minW)), int(math.Round(minH)), true
 	}
 	return 0, 0, false
 }
@@ -1031,6 +1048,45 @@ func elementLikelyOffscreen(n *nodes.Node) bool {
 		break
 	}
 	return false
+}
+
+func positionedUsedAxisSize(n *nodes.Node, vertical bool) (int, bool) {
+	if n == nil {
+		return 0, false
+	}
+	switch strings.ToLower(strings.TrimSpace(n.Css("position"))) {
+	case "absolute", "fixed":
+	default:
+		return 0, false
+	}
+	prop := "width"
+	if vertical {
+		prop = "height"
+	}
+	raw := strings.ToLower(strings.TrimSpace(n.Css(prop)))
+	if raw != "" && raw != "auto" {
+		return 0, false
+	}
+	result := 0.0
+	for _, c := range n.Children {
+		if c == nil || c.Type() != html.ElementNode {
+			continue
+		}
+		for _, p := range []string{"min-" + prop, prop} {
+			v := strings.TrimSpace(c.Css(p))
+			if v == "" || strings.EqualFold(v, "auto") || strings.EqualFold(v, "none") {
+				continue
+			}
+			if f, unit, err := style.ParseLength(&c.Map, v); err == nil && unit != "%" && f > result {
+				result = f
+			}
+			break
+		}
+	}
+	if result > 0 {
+		return int(math.Round(result)), true
+	}
+	return 0, true
 }
 
 func inlineBlockPercentClientWidth(n *nodes.Node) (int, bool) {
