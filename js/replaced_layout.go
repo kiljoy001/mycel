@@ -8,6 +8,7 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -842,6 +843,40 @@ func intrinsicKeywordSize(v string) bool {
 	return false
 }
 
+var percentNumberRe = regexp.MustCompile(`([0-9]*\.?[0-9]+)%`)
+
+func rawPropertyValue(n *nodes.Node, prop string) string {
+	if n == nil {
+		return ""
+	}
+	if v := strings.TrimSpace(n.Map.RawCss(prop)); v != "" {
+		return v
+	}
+	for _, d := range parseInlineStyle(n.Attr("style")) {
+		if strings.EqualFold(d.prop, prop) {
+			return strings.TrimSpace(d.val)
+		}
+	}
+	return ""
+}
+
+func hasCyclicPercentMin(n *nodes.Node, prop string) bool {
+	v := strings.ToLower(rawPropertyValue(n, prop))
+	return strings.Contains(v, "%") && strings.Contains(v, "calc(")
+}
+
+func resolvePercentCalc(n *nodes.Node, v string, base float64) (float64, bool) {
+	replaced := percentNumberRe.ReplaceAllStringFunc(v, func(tok string) string {
+		pct, err := strconv.ParseFloat(strings.TrimSuffix(tok, "%"), 64)
+		if err != nil {
+			return "0px"
+		}
+		return strconv.FormatFloat(base*pct/100, 'f', -1, 64) + "px"
+	})
+	f, _, err := style.ParseLength(&n.Map, replaced)
+	return f, err == nil
+}
+
 func intrinsicChildSize(n *nodes.Node) (float64, float64, bool) {
 	var cw, lineW, ch float64
 	found := false
@@ -851,7 +886,19 @@ func intrinsicChildSize(n *nodes.Node) (float64, float64, bool) {
 		}
 		var w, h float64
 		var ok bool
-		if isReplacedElementTag(c.Data()) {
+		cyclicW := hasCyclicPercentMin(c, "min-width") &&
+			(strings.TrimSpace(rawPropertyValue(c, "width")) == "" || strings.EqualFold(strings.TrimSpace(rawPropertyValue(c, "width")), "auto"))
+		cyclicH := hasCyclicPercentMin(c, "min-height") &&
+			(strings.TrimSpace(rawPropertyValue(c, "height")) == "" || strings.EqualFold(strings.TrimSpace(rawPropertyValue(c, "height")), "auto"))
+		if cyclicW || cyclicH {
+			if cyclicW {
+				w = float64(c.Map.HorizontalPadding() + c.Map.HorizontalBorder())
+			}
+			if cyclicH {
+				h = float64(c.Map.VerticalPadding() + c.Map.VerticalBorder())
+			}
+			ok = true
+		} else if isReplacedElementTag(c.Data()) {
 			w, h, ok = replacedBoundingSize(c)
 		} else if c.Rectangular != nil {
 			r := c.Rectangular.Rect()
@@ -1175,6 +1222,33 @@ func positionedUsedAxisSize(n *nodes.Node, vertical bool) (int, bool) {
 	return 0, true
 }
 
+func cyclicPercentClientSize(n *nodes.Node) (int, int, bool) {
+	if n == nil {
+		return 0, 0, false
+	}
+	wRaw := strings.TrimSpace(rawPropertyValue(n, "width"))
+	hRaw := strings.TrimSpace(rawPropertyValue(n, "height"))
+	if !(wRaw == "" || strings.EqualFold(wRaw, "auto")) || !(hRaw == "" || strings.EqualFold(hRaw, "auto")) {
+		return 0, 0, false
+	}
+	if !hasCyclicPercentMin(n, "min-width") && !hasCyclicPercentMin(n, "min-height") {
+		return 0, 0, false
+	}
+	w := 0.0
+	if hasCyclicPercentMin(n, "min-width") {
+		base := 0.0
+		if parent := n.ParentNode(); parent != nil {
+			if cw, _, ok := intrinsicChildSize(parent); ok {
+				base = cw
+			}
+		}
+		if f, ok := resolvePercentCalc(n, rawPropertyValue(n, "min-width"), base); ok {
+			w = f
+		}
+	}
+	return int(math.Round(w)), 0, true
+}
+
 func inlineBlockPercentClientWidth(n *nodes.Node) (int, bool) {
 	if n == nil || !strings.EqualFold(strings.TrimSpace(n.Css("display")), "inline-block") {
 		return 0, false
@@ -1226,7 +1300,7 @@ func shrinkToFitClientSize(n *nodes.Node) (int, int, bool) {
 	if !ok {
 		return 0, 0, false
 	}
-	return int(math.Round(cw)), int(math.Round(ch)), true
+	return int(math.Round(cw + float64(n.Map.HorizontalPadding()))), int(math.Round(ch + float64(n.Map.VerticalPadding()))), true
 }
 
 func containIntrinsicClientSize(n *nodes.Node) (int, int, bool) {
