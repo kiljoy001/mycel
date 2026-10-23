@@ -759,6 +759,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 	// Light Harness Implementation
 	_, err = s.Runtime.RunString(`
 		var tests = [];
+		function done() {}
 		function test(fn, name) {
 			var cleaners = [];
 			var t = {
