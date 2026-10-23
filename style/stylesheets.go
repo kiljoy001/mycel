@@ -3017,7 +3017,14 @@ func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 			f *= cs.FontHeight()
 		}
 	case "lh", "rlh":
-		if cs == nil {
+		dependsOnLineHeight := false
+		if cs != nil {
+			if d, ok := cs.Declarations["font-size"]; ok {
+				lv := strings.ToLower(d.Val)
+				dependsOnLineHeight = strings.Contains(lv, "lh")
+			}
+		}
+		if cs == nil || dependsOnLineHeight {
 			f *= FontBaseSize * 1.2
 		} else {
 			f *= cs.FontHeight() * 1.2

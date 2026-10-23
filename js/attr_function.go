@@ -29,13 +29,40 @@ func splitAttrArgs(s string) []string {
 	return out
 }
 
+func attrCallIndex(s string) int {
+	var quote byte
+	low := strings.ToLower(s)
+	for i := 0; i+5 <= len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			continue
+		}
+		if strings.HasPrefix(low[i:], "attr(") {
+			return i
+		}
+	}
+	return -1
+}
+
 func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bool) {
 	if n == nil || !strings.Contains(strings.ToLower(value), "attr(") {
 		return value, true
 	}
 	res := value
+	iterations := 0
 	for {
-		idx := strings.Index(strings.ToLower(res), "attr(")
+		iterations++
+		if iterations > 64 || len(res) > 1<<20 {
+			return "", false
+		}
+		idx := attrCallIndex(res)
 		if idx < 0 {
 			break
 		}

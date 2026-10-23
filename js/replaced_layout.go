@@ -1166,6 +1166,43 @@ func resolvePercentCalc(n *nodes.Node, v string, base float64) (float64, bool) {
 	return f, err == nil
 }
 
+func nodeTextContent(n *nodes.Node) string {
+	if n == nil {
+		return ""
+	}
+	if n.Type() == html.TextNode {
+		return n.Text
+	}
+	var b strings.Builder
+	for _, c := range n.Children {
+		b.WriteString(nodeTextContent(c))
+	}
+	return b.String()
+}
+
+func textBlockHeight(n *nodes.Node) float64 {
+	lines := 1.0
+	w := strings.ToLower(strings.TrimSpace(n.Css("width")))
+	if !strings.HasSuffix(w, "ch") {
+		for _, d := range parseInlineStyle(n.Attr("style")) {
+			if d.prop == "width" {
+				w = strings.ToLower(strings.TrimSpace(d.val))
+				break
+			}
+		}
+	}
+	family := strings.ToLower(n.Css("font-family"))
+	if strings.HasSuffix(w, "ch") && strings.Contains(family, "mono") {
+		if maxChars, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(w, "ch")), 64); err == nil && maxChars > 0 {
+			text := []rune(strings.TrimSpace(nodeTextContent(n)))
+			if len(text) > 0 {
+				lines = math.Ceil(float64(len(text)) / maxChars)
+			}
+		}
+	}
+	return float64(n.Map.FontSize()) * lines
+}
+
 func nodeHasText(n *nodes.Node) bool {
 	if n == nil {
 		return false
@@ -1328,7 +1365,7 @@ func elementBoxSize(n *nodes.Node) (int, int, bool) {
 			h := 0.0
 			if hRaw == "" || hRaw == "auto" {
 				if nodeHasText(n) {
-					h = float64(n.Map.FontSize()) + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder())
+					h = textBlockHeight(n) + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder())
 				} else if _, ch, ok := intrinsicChildSize(n); ok {
 					h = ch + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder())
 				}
@@ -1370,6 +1407,10 @@ func elementBoxSize(n *nodes.Node) (int, int, bool) {
 		}
 		if !hok && n.Rectangular != nil && !isKeywordSize(strings.TrimSpace(n.Css("height"))) {
 			dh = float64(n.Rectangular.Rect().Dy())
+		}
+		if (hRaw == "" || hRaw == "auto") && nodeHasText(n) {
+			dh = textBlockHeight(n) + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder())
+			hok = true
 		}
 		dw = applyDeclaredBoxConstraint(n, "min-width", dw, false)
 		dw = applyDeclaredBoxConstraint(n, "max-width", dw, false)
