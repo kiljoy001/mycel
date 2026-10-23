@@ -433,17 +433,26 @@ func (js *JS) animatedValue(n *nodes.Node, prop, base string) (string, bool) {
 				if fv, ok := interpolateContainIntrinsic(n, prop, tr.from, tr.to, p); ok {
 					return js.finishAnimated(n, prop, fv), true
 				}
-			}
-			if fv, ok, compatible := interpolateSizing(n, prop, tr.from, tr.to, p); ok && compatible {
-				return fv, true
+				if fv, ok, compatible := interpolateSizing(n, prop, tr.from, tr.to, p); ok && compatible {
+					return fv, true
+				}
 			}
 			if tr.allowDiscrete {
 				if p < 0.5 {
+					if isIntrinsicKeyword(strings.TrimSpace(tr.from)) {
+						return tr.from, true
+					}
 					return js.finishAnimated(n, prop, tr.from), true
+				}
+				if isIntrinsicKeyword(strings.TrimSpace(tr.to)) {
+					return tr.to, true
 				}
 				return js.finishAnimated(n, prop, tr.to), true
 			}
 			if !canInterpolate(prop, tr.from, tr.to) {
+				if isIntrinsicKeyword(strings.TrimSpace(tr.to)) {
+					return tr.to, true
+				}
 				return js.finishAnimated(n, prop, tr.to), true
 			}
 			return js.finishAnimated(n, prop, interpolateValues(prop, tr.from, tr.to, p)), true
@@ -553,6 +562,16 @@ func interpolateKeyframes(prop, base string, n *nodes.Node, kfs []animKeyframe, 
 	}
 	if v, ok, compatible := interpolateSizing(n, prop, fv, tv, local); ok && compatible {
 		return v, true
+	}
+	if strings.Contains(strings.ToLower(fv), "calc-size(") || strings.Contains(strings.ToLower(tv), "calc-size(") ||
+		(isIntrinsicKeyword(strings.TrimSpace(fv)) && isIntrinsicKeyword(strings.TrimSpace(tv)) && !strings.EqualFold(fv, tv)) {
+		chosen := fv
+		if local >= 0.5 {
+			chosen = tv
+		}
+		if isIntrinsicKeyword(strings.TrimSpace(chosen)) {
+			return "\x00" + chosen, true
+		}
 	}
 	if from.composite == "add" || from.composite == "accumulate" {
 		fv = addValues(prop, base, fv)
@@ -706,6 +725,9 @@ func formatLinear(m map[string]float64) string {
 }
 
 func (js *JS) finishAnimated(n *nodes.Node, prop, val string) string {
+	if strings.HasPrefix(val, "\x00") {
+		return strings.TrimPrefix(val, "\x00")
+	}
 	if isContainIntrinsicSizeProp(prop) {
 		parts := strings.Fields(strings.TrimSpace(val))
 		if len(parts) == 2 && parts[0] == parts[1] {
@@ -868,6 +890,19 @@ func resolveInherited(n *nodes.Node, prop, val string) string {
 		if v := strings.TrimSpace(p.Css(prop)); v != "" && !strings.EqualFold(v, "inherit") {
 			return v
 		}
+		if v := strings.TrimSpace(p.RawCss(prop)); v != "" && !strings.EqualFold(v, "inherit") {
+			return v
+		}
+		if prop == "height" {
+			if h := p.Style().Height(); h > 0 {
+				return strconv.Itoa(h) + "px"
+			}
+		}
+		if prop == "width" {
+			if w := p.Style().Width(); w > 0 {
+				return strconv.Itoa(w) + "px"
+			}
+		}
 	}
 	if isContainIntrinsicSizeProp(prop) {
 		if v := strings.TrimSpace(n.Css(prop)); v != "" && !strings.EqualFold(v, "inherit") {
@@ -905,6 +940,9 @@ func sizingInfo(n *nodes.Node, prop, val string) (float64, string, bool) {
 	}
 	v := strings.TrimSpace(val)
 	low := strings.ToLower(v)
+	if v == "" {
+		return style.ResolveCalcSize(&n.Map, prop, "calc-size(auto, size)")
+	}
 	if strings.Contains(low, "calc-size(") {
 		return style.ResolveCalcSize(&n.Map, prop, v)
 	}
@@ -935,13 +973,25 @@ func interpolateSizing(n *nodes.Node, prop, from, to string, p float64) (string,
 		return "", false, false
 	}
 	allowKeywords := n != nil && strings.EqualFold(strings.TrimSpace(n.Css("interpolate-size")), "allow-keywords")
+	hasCalcSize := strings.Contains(lowF, "calc-size(") || strings.Contains(lowT, "calc-size(")
 	keywordKind := func(k string) bool { return k != "length" && k != "any" }
+	calcLengthSide := (k1 == "length" && strings.Contains(lowF, "calc-size(")) ||
+		(k2 == "length" && strings.Contains(lowT, "calc-size("))
 	if k1 != k2 && k1 != "any" && k2 != "any" {
-		if !(allowKeywords && ((k1 == "length" && keywordKind(k2)) || (k2 == "length" && keywordKind(k1)))) {
+		if hasCalcSize && !calcLengthSide {
+			if keywordKind(k1) && keywordKind(k2) {
+				return "", false, false
+			}
+			// A plain length can interpolate with a keyword basis.
+		} else if !(allowKeywords && ((k1 == "length" && keywordKind(k2)) || (k2 == "length" && keywordKind(k1)))) {
 			return "", false, false
 		}
 	}
-	return style.FormatCalcSizePx(f1 + (f2-f1)*p), true, true
+	res := f1 + (f2-f1)*p
+	if res < 0 && (prop == "width" || prop == "height" || strings.HasSuffix(prop, "-width") || strings.HasSuffix(prop, "-height")) {
+		res = 0
+	}
+	return style.FormatCalcSizePx(res), true, true
 }
 
 func isIntrinsicKeyword(v string) bool {
@@ -1331,6 +1381,8 @@ func (js *JS) recordTransition(n *nodes.Node, prop, oldVal, newVal string) {
 	fromInherit := isContainIntrinsicSizeProp(prop) && strings.EqualFold(strings.TrimSpace(oldVal), "inherit")
 	oldVal = resolveInherited(n, prop, oldVal)
 	oldVal = resolveInitial(n, prop, oldVal)
+	newVal = resolveInherited(n, prop, newVal)
+	newVal = resolveInitial(n, prop, newVal)
 	if style.IsColorProperty(prop) && (strings.EqualFold(oldVal, "initial") || strings.EqualFold(oldVal, "unset")) {
 		oldVal = n.Css(prop)
 	}

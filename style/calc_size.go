@@ -57,6 +57,13 @@ func (cs Map) IntrinsicSize(prop, keyword string) (float64, bool) {
 			}
 			return float64(WindowWidth), true
 		}
+		if kw == "stretch" && cs.DomTree != nil {
+			if p, ok := cs.DomTree.Parent(); ok {
+				if h := p.Style().Height(); h > 0 {
+					return float64(h), true
+				}
+			}
+		}
 		if f, ok := cs.pseudoSize("height"); ok {
 			return f, true
 		}

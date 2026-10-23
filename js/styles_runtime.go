@@ -716,7 +716,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	}
 	if val != "" {
 		js.recordTransition(n, prop, oldVal, val)
-	} else if strings.Contains(strings.ToLower(animationStyleValue(n, "transition-behavior")), "allow-discrete") {
+	} else {
 		js.refreshDocumentStyles()
 		js.recordTransition(n, prop, oldVal, n.Css(prop))
 		return
