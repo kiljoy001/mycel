@@ -41,7 +41,7 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 		}
 		depth := 0
 		end := -1
-		for i := idx + 4; i < len(res); i++ {
+		for i := idx + 5; i < len(res); i++ {
 			switch res[i] {
 			case '(':
 				depth++
@@ -59,7 +59,7 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 		if end < 0 {
 			return "", false
 		}
-		body := res[idx+4 : end]
+		body := res[idx+5 : end]
 		args := splitAttrArgs(body)
 		name := strings.TrimSpace(args[0])
 		if name == "" {
