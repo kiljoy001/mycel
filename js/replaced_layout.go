@@ -437,6 +437,9 @@ func absoluteSVGRatioSize(n *nodes.Node, ratio float64) (float64, float64, bool)
 	if pos != "absolute" && pos != "fixed" {
 		return 0, 0, false
 	}
+	if strings.Contains(inlineOrCssValue(n, "display"), "table") {
+		return 0, 0, false
+	}
 	parent := positionedAncestor(n)
 	if parent == nil {
 		return 0, 0, false
@@ -778,6 +781,13 @@ func blockAvailableContentWidth(n *nodes.Node) (float64, bool) {
 	return 0, false
 }
 
+func inlineOrCssValue(n *nodes.Node, prop string) string {
+	if v := strings.ToLower(strings.TrimSpace(rawPropertyValue(n, prop))); v != "" {
+		return v
+	}
+	return strings.ToLower(strings.TrimSpace(n.Css(prop)))
+}
+
 func absoluteFillSize(n *nodes.Node) (int, int, bool) {
 	if n == nil {
 		return 0, 0, false
@@ -814,8 +824,16 @@ func absoluteFillSize(n *nodes.Node) (int, int, bool) {
 	if !okW || !okH {
 		return 0, 0, false
 	}
-	w := cbW - lf - rf - replacedSideLength(n, "margin-left") - replacedSideLength(n, "margin-right")
-	h := cbH - tf - bf - replacedSideLength(n, "margin-top") - replacedSideLength(n, "margin-bottom")
+	availW := cbW - lf - rf
+	availH := cbH - tf - bf
+	if availW < 0 {
+		availW = 0
+	}
+	if availH < 0 {
+		availH = 0
+	}
+	w := availW - replacedSideLength(n, "margin-left") - replacedSideLength(n, "margin-right")
+	h := availH - replacedSideLength(n, "margin-top") - replacedSideLength(n, "margin-bottom")
 	minW := float64(n.Map.HorizontalPadding() + n.Map.HorizontalBorder())
 	minH := float64(n.Map.VerticalPadding() + n.Map.VerticalBorder())
 	if w < minW {
@@ -823,6 +841,27 @@ func absoluteFillSize(n *nodes.Node) (int, int, bool) {
 	}
 	if h < minH {
 		h = minH
+	}
+	for _, pair := range []struct {
+		prop string
+		val  *float64
+		vert bool
+	}{
+		{"min-width", &w, false}, {"max-width", &w, false},
+		{"min-height", &h, true}, {"max-height", &h, true},
+	} {
+		v := strings.TrimSpace(n.Css(pair.prop))
+		if v == "" || strings.EqualFold(v, "auto") || strings.EqualFold(v, "none") {
+			continue
+		}
+		if f, unit, err := style.ParseLength(&n.Map, v); err == nil && unit != "%" {
+			if strings.HasPrefix(pair.prop, "min-") && *pair.val < f {
+				*pair.val = f
+			}
+			if strings.HasPrefix(pair.prop, "max-") && *pair.val > f {
+				*pair.val = f
+			}
+		}
 	}
 	return int(math.Round(w)), int(math.Round(h)), true
 }
@@ -1234,7 +1273,13 @@ func elementBoxSize(n *nodes.Node) (int, int, bool) {
 	}
 	wRaw := strings.ToLower(strings.TrimSpace(n.Css("width")))
 	hRaw := strings.ToLower(strings.TrimSpace(n.Css("height")))
-	display := strings.ToLower(strings.TrimSpace(n.Css("display")))
+	display := inlineOrCssValue(n, "display")
+	if display == "table" && (wRaw == "" || wRaw == "auto") && (hRaw == "" || hRaw == "auto") {
+		if cw, ch, ok := intrinsicChildSize(n); ok {
+			return int(math.Round(cw + float64(n.Map.HorizontalPadding()+n.Map.HorizontalBorder()))),
+				int(math.Round(ch + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder()))), true
+		}
+	}
 	blockLevel := display == "" || display == "block" || display == "flow-root" || display == "list-item"
 	if blockLevel && (wRaw == "" || wRaw == "auto") {
 		if avail, ok := blockAvailableContentWidth(n); ok {
@@ -1620,6 +1665,9 @@ func absoluteOffsetPosition(n *nodes.Node, vertical bool) (int, bool) {
 		extra := cbW - f - rf - cw
 		self := strings.ToLower(strings.TrimSpace(n.Css("place-self")))
 		if strings.Contains(self, "center") && extra < 0 {
+			if rtl {
+				return int(math.Round((cbW+cw)/2 - f)), true
+			}
 			return int(math.Round(f - cw/2)), true
 		}
 		if mlAuto || mrAuto {
@@ -1630,6 +1678,9 @@ func absoluteOffsetPosition(n *nodes.Node, vertical bool) (int, bool) {
 				return int(math.Round(cbW - rf - cw)), true
 			}
 			return int(math.Round(f)), true
+		}
+		if rtl && (ml != 0 || mr != 0) {
+			return int(math.Round(cbW - rf + mr)), true
 		}
 		return int(math.Round(f + ml)), true
 	}
