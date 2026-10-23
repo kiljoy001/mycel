@@ -626,6 +626,53 @@ func blockStretchMargins(n *nodes.Node, vertical bool) float64 {
 	return total
 }
 
+func flexLineStretchSize(n *nodes.Node, vertical bool) (float64, bool) {
+	if n == nil {
+		return 0, false
+	}
+	prop := "width"
+	if vertical {
+		prop = "height"
+	}
+	if !strings.EqualFold(strings.TrimSpace(n.Css(prop)), "stretch") {
+		return 0, false
+	}
+	parent := n.ParentNode()
+	if parent == nil {
+		return 0, false
+	}
+	display := strings.ToLower(strings.TrimSpace(parent.Css("display")))
+	if display != "flex" && display != "inline-flex" {
+		return 0, false
+	}
+	dir := strings.ToLower(strings.TrimSpace(parent.Css("flex-direction")))
+	column := strings.Contains(dir, "column")
+	if vertical == column {
+		return 0, false
+	}
+	line := 0.0
+	for _, c := range parent.Children {
+		if c == nil || c.Type() != html.ElementNode || c == n {
+			continue
+		}
+		w, h, ok := elementBoxSize(c)
+		if !ok {
+			continue
+		}
+		v := h
+		if !vertical {
+			v = w
+		}
+		if float64(v) > line {
+			line = float64(v)
+		}
+	}
+	if line > 0 {
+		return line, true
+	}
+	return 0, false
+}
+
 func declaredBoxSize(n *nodes.Node, vertical bool) (float64, bool) {
 	prop := "width"
 	if vertical {
@@ -896,6 +943,14 @@ func elementBoxSize(n *nodes.Node) (int, int, bool) {
 			}
 			return int(math.Round(w)), int(math.Round(h)), true
 		}
+	}
+	if fh, ok := flexLineStretchSize(n, true); ok {
+		w, _ := declaredBoxSize(n, false)
+		return int(math.Round(w)), int(math.Round(fh)), true
+	}
+	if fw, ok := flexLineStretchSize(n, false); ok {
+		h, _ := declaredBoxSize(n, true)
+		return int(math.Round(fw)), int(math.Round(h)), true
 	}
 	if intrinsicKeywordSize(wRaw) || intrinsicKeywordSize(hRaw) {
 		if cw, ch, ok := intrinsicChildSize(n); ok {

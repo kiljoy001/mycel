@@ -1076,6 +1076,12 @@ func (js *JS) setupBridge() {
 	window.Set("cancelAnimationFrame", func(call goja.FunctionCall) goja.Value {
 		return goja.Undefined()
 	})
+
+	window.Set("requestResize", func(call goja.FunctionCall) goja.Value {
+		js.throwDOMException("NotAllowedError", "requestResize is not allowed in this context")
+		return goja.Undefined()
+	})
+	vm.Set("requestResize", vm.Get("requestResize"))
 }
 
 func (js *JS) initMiscPrototypes(createProto func(string, *goja.Object) *goja.Object) {
