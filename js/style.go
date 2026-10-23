@@ -54,6 +54,48 @@ func serializeLegacyComputedColor(val string) string {
 	return val
 }
 
+func uaDefaultColor(n *nodes.Node, prop string) string {
+	if n == nil {
+		return ""
+	}
+	tag := strings.ToLower(n.Data())
+	inputType := strings.ToLower(strings.TrimSpace(n.Attr("type")))
+	dark := effectiveDarkScheme(n)
+	buttonLike := tag == "button" || (tag == "input" && (inputType == "" || inputType == "submit" || inputType == "reset" || inputType == "button" || inputType == "color"))
+	fieldLike := tag == "textarea" || tag == "select" || (tag == "input" && (inputType == "text" || inputType == "password" || inputType == "email" || inputType == "number" || inputType == "date"))
+	switch prop {
+	case "background-color":
+		if buttonLike {
+			return cssmodel.SystemColorValue("ButtonFace", dark)
+		}
+		if fieldLike {
+			return cssmodel.SystemColorValue("Field", dark)
+		}
+		if tag == "mark" {
+			return cssmodel.SystemColorValue("Mark", dark)
+		}
+	case "color":
+		if buttonLike {
+			return cssmodel.SystemColorValue("ButtonText", dark)
+		}
+		if fieldLike {
+			return cssmodel.SystemColorValue("FieldText", dark)
+		}
+		if tag == "a" && n.Attr("href") != "" {
+			return cssmodel.SystemColorValue("LinkText", dark)
+		}
+		if tag == "mark" {
+			return cssmodel.SystemColorValue("MarkText", dark)
+		}
+		return cssmodel.SystemColorValue("CanvasText", dark)
+	case "border-color", "border-top-color", "border-right-color", "border-bottom-color", "border-left-color":
+		if buttonLike || fieldLike {
+			return cssmodel.SystemColorValue("ButtonBorder", dark)
+		}
+	}
+	return ""
+}
+
 func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object {
 	vm := js.Runtime
 	obj := vm.NewObject()
@@ -103,6 +145,9 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 					val = raw
 				} else {
 					val = n.Css(cssProp)
+					if strings.TrimSpace(val) == "" {
+						val = uaDefaultColor(n, cssProp)
+					}
 					if !cssmodel.IsInsetProperty(cssProp) {
 						if f, err := strconv.ParseFloat(strings.TrimSuffix(val, "px"), 64); err == nil && f < 0 {
 							val = "0px"
@@ -1048,6 +1093,9 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 				return vm.ToValue("")
 			}
 			val := n.Css(prop)
+			if strings.TrimSpace(val) == "" {
+				val = uaDefaultColor(n, prop)
+			}
 			if av, ok := js.animatedValue(n, prop, val); ok {
 				val = av
 			}

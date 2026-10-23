@@ -1097,10 +1097,17 @@ func (cs Map) ApplyChildStyle(ccs Map, copyAll bool) (res Map) {
 	for k, d := range ccs.Declarations {
 		if d.Val == "inherit" {
 			if pv, ok := cs.Declarations[k]; ok && pv.Val != "inherit" {
-				if k == "box-shadow" || k == "text-shadow" || k == "fill" || k == "stroke" {
+				switch k {
+				case "color":
+					if cv := strings.TrimSpace(cs.Css(k)); cv != "" {
+						d.Val = cv
+					} else {
+						d.Val = pv.Val
+					}
+				case "box-shadow", "text-shadow", "fill", "stroke":
 					dark := strings.Contains(strings.ToLower(cs.Css("color-scheme")), "dark")
 					d.Val = ResolveSystemColorsInValue(pv.Val, dark)
-				} else {
+				default:
 					d.Val = pv.Val
 				}
 			}
