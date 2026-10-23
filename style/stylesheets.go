@@ -226,6 +226,8 @@ func ExpandShorthand(d Declaration) []Declaration {
 		return expandBackgroundShorthand(d)
 	case "flex":
 		return expandFlexShorthand(d)
+	case "border-width", "border-style", "border-color":
+		return expandBorderSideShorthand(d)
 	case "list-style":
 		return expandListStyleShorthand(d)
 	case "gap":
@@ -341,6 +343,33 @@ func expandBorderShorthand(d Declaration) (decls []Declaration) {
 		add("border-"+side+"-color", color)
 	}
 	return
+}
+
+func expandBorderSideShorthand(d Declaration) (decls []Declaration) {
+	parts := splitCSSValues(d.Val)
+	if len(parts) == 0 || len(parts) > 4 {
+		return nil
+	}
+	sides := []string{"top", "right", "bottom", "left"}
+	vals := []string{parts[0], parts[0], parts[0], parts[0]}
+	if len(parts) == 2 {
+		vals[1], vals[3] = parts[1], parts[1]
+	} else if len(parts) == 3 {
+		vals[1], vals[3] = parts[1], parts[1]
+		vals[2] = parts[2]
+	} else if len(parts) == 4 {
+		copy(vals, parts)
+	}
+	kind := strings.TrimPrefix(d.Prop, "border-")
+	for i, side := range sides {
+		decls = append(decls, Declaration{
+			Prop:        "border-" + side + "-" + kind,
+			Val:         vals[i],
+			Important:   d.Important,
+			Specificity: d.Specificity,
+		})
+	}
+	return decls
 }
 
 func expandOutlineShorthand(d Declaration) (decls []Declaration) {

@@ -157,6 +157,104 @@ func dataURIImageSize(src string) (float64, float64, bool) {
 	return float64(cfg.Width), float64(cfg.Height), true
 }
 
+func decodePercentEscapes(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			hi, ok1 := hexVal(s[i+1])
+			lo, ok2 := hexVal(s[i+2])
+			if ok1 && ok2 {
+				b.WriteByte(hi<<4 | lo)
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}
+
+func hexVal(c byte) (byte, bool) {
+	switch {
+	case c >= '0' && c <= '9':
+		return c - '0', true
+	case c >= 'a' && c <= 'f':
+		return c - 'a' + 10, true
+	case c >= 'A' && c <= 'F':
+		return c - 'A' + 10, true
+	}
+	return 0, false
+}
+
+func svgDataURISize(src string) (w, h, ratio float64, hasSize, hasRatio, ok bool) {
+	low := strings.ToLower(strings.TrimSpace(src))
+	if !strings.Contains(low, "data:image/svg+xml") {
+		return 0, 0, 0, false, false, false
+	}
+	comma := strings.Index(src, ",")
+	if comma < 0 {
+		return 0, 0, 0, false, false, false
+	}
+	payload := src[comma+1:]
+	payload = decodePercentEscapes(payload)
+	tagStart := strings.Index(strings.ToLower(payload), "<svg")
+	if tagStart < 0 {
+		return 0, 0, 0, false, false, false
+	}
+	tag := payload[tagStart:]
+	if end := strings.Index(tag, ">"); end >= 0 {
+		tag = tag[:end]
+	}
+	lt := strings.ToLower(tag)
+	attr := func(name string) string {
+		i := strings.Index(lt, strings.ToLower(name)+"=")
+		if i < 0 {
+			return ""
+		}
+		rest := tag[i+len(name)+1:]
+		rest = strings.TrimSpace(rest)
+		if len(rest) == 0 {
+			return ""
+		}
+		if rest[0] == '\'' || rest[0] == '"' {
+			q := rest[0]
+			rest = rest[1:]
+			if j := strings.IndexByte(rest, q); j >= 0 {
+				return rest[:j]
+			}
+			return rest
+		}
+		if j := strings.IndexAny(rest, " \t\r\n"); j >= 0 {
+			return rest[:j]
+		}
+		return rest
+	}
+	parseDim := func(v string) float64 {
+		v = strings.TrimSpace(strings.ToLower(v))
+		v = strings.TrimSuffix(v, "px")
+		f, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+		if err != nil || f < 0 {
+			return 0
+		}
+		return f
+	}
+	w, h = parseDim(attr("width")), parseDim(attr("height"))
+	vb := strings.Fields(attr("viewBox"))
+	if len(vb) == 4 {
+		vw, e1 := strconv.ParseFloat(vb[2], 64)
+		vh, e2 := strconv.ParseFloat(vb[3], 64)
+		if e1 == nil && e2 == nil && vw > 0 && vh > 0 {
+			ratio, hasRatio = vw/vh, true
+		}
+	}
+	if w > 0 || h > 0 {
+		hasSize = true
+	} else if !hasRatio {
+		w, h, hasSize = 300, 150, true
+	}
+	return w, h, ratio, hasSize, hasRatio, true
+}
+
 func replacedIntrinsicSize(n *nodes.Node) (float64, float64, float64, bool) {
 	tag := strings.ToLower(n.Data())
 	var w, h float64
@@ -185,16 +283,30 @@ func replacedIntrinsicSize(n *nodes.Node) (float64, float64, float64, bool) {
 	if ah := parseAttr("height"); ah > 0 {
 		h = ah
 	}
+	forceNoRatio := false
+	svgRatio := 0.0
+	svgHasRatio := false
 	if tag == "img" && (w <= 0 || h <= 0) {
 		if dw, dh, ok := dataURIImageSize(n.Attr("src")); ok {
 			w, h = dw, dh
+		} else if dw, dh, sr, hasSize, hasRatio, ok := svgDataURISize(n.Attr("src")); ok {
+			if hasSize {
+				w, h = dw, dh
+				if !hasRatio {
+					forceNoRatio = true
+				}
+			}
+			svgRatio, svgHasRatio = sr, hasRatio
 		}
 	}
 	ar := strings.ToLower(strings.TrimSpace(n.Css("aspect-ratio")))
 	hasCSSRatio := ar != "" && ar != "auto"
 	if w <= 0 || h <= 0 {
 		display := strings.ToLower(strings.TrimSpace(n.Css("display")))
-		if tag != "img" || !hasCSSRatio || !strings.Contains(display, "block") {
+		if tag != "img" || (!hasCSSRatio && !svgHasRatio) {
+			return 0, 0, 0, false
+		}
+		if !svgHasRatio && !strings.Contains(display, "block") {
 			return 0, 0, 0, false
 		}
 	}
@@ -202,10 +314,15 @@ func replacedIntrinsicSize(n *nodes.Node) (float64, float64, float64, bool) {
 	if w > 0 && h > 0 {
 		ratio = w / h
 	}
-	if tag == "video" && parseAttr("width") == 0 && parseAttr("height") == 0 {
+	if forceNoRatio {
+		ratio = 0
+	} else if (tag == "video" || tag == "iframe") && parseAttr("width") == 0 && parseAttr("height") == 0 {
 		if !hasCSSRatio {
 			ratio = 0
 		}
+	}
+	if svgHasRatio {
+		ratio = svgRatio
 	}
 	if hasCSSRatio {
 		parts := strings.Split(ar, "/")
@@ -312,6 +429,46 @@ func replacedBorderBoxAspectSize(n *nodes.Node, iw, ih, ratio float64) (float64,
 	return w, h, true
 }
 
+func absoluteSVGRatioSize(n *nodes.Node, ratio float64) (float64, float64, bool) {
+	if n == nil || ratio <= 0 {
+		return 0, 0, false
+	}
+	pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
+	if pos != "absolute" && pos != "fixed" {
+		return 0, 0, false
+	}
+	parent := positionedAncestor(n)
+	if parent == nil {
+		return 0, 0, false
+	}
+	cbW, ok := containingBlockContentSize(parent, false)
+	if !ok {
+		return 0, 0, false
+	}
+	avail := cbW
+	left, right := strings.TrimSpace(insetValue(n, "left")), strings.TrimSpace(insetValue(n, "right"))
+	leftAuto := left == "" || strings.EqualFold(left, "auto")
+	rightAuto := right == "" || strings.EqualFold(right, "auto")
+	if !leftAuto && !rightAuto {
+		lf, _, e1 := style.ParseLength(&n.Map, left)
+		rf, _, e2 := style.ParseLength(&n.Map, right)
+		if e1 == nil && e2 == nil {
+			avail -= lf + rf
+		}
+	}
+	avail -= replacedSideLength(n, "margin-left") + replacedSideLength(n, "margin-right")
+	if avail <= 0 {
+		return 0, 0, false
+	}
+	contentW := avail - float64(n.Map.HorizontalPadding()+n.Map.HorizontalBorder())
+	if contentW <= 0 {
+		return 0, 0, false
+	}
+	contentH := contentW / ratio
+	h := contentH + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder())
+	return avail, h, true
+}
+
 func replacedBoundingSize(n *nodes.Node) (float64, float64, bool) {
 	if n == nil || !isReplacedElementTag(n.Data()) {
 		return 0, 0, false
@@ -326,6 +483,12 @@ func replacedBoundingSize(n *nodes.Node) (float64, float64, bool) {
 	if n.Map.BoxSizing() == "border-box" && ar != "" && ar != "auto" &&
 		(wRaw == "" || wRaw == "auto") && (hRaw == "" || hRaw == "auto") {
 		if bw, bh, ok := replacedBorderBoxAspectSize(n, iw, ih, ratio); ok {
+			return bw, bh, true
+		}
+	}
+	if taggedImgNoIntrinsic := strings.EqualFold(n.Data(), "img") && iw <= 0 && ih <= 0 && ratio > 0 &&
+		(wRaw == "" || wRaw == "auto") && (hRaw == "" || hRaw == "auto"); taggedImgNoIntrinsic {
+		if bw, bh, ok := absoluteSVGRatioSize(n, ratio); ok {
 			return bw, bh, true
 		}
 	}
@@ -361,9 +524,14 @@ func replacedBoundingSize(n *nodes.Node) (float64, float64, bool) {
 				w = h * ratio
 			}
 		default:
-			w = iw
-			if ratio > 0 {
-				h = w / ratio
+			if iw <= 0 && ih > 0 && ratio > 0 {
+				w = ih * ratio
+				h = ih
+			} else {
+				w = iw
+				if ratio > 0 {
+					h = w / ratio
+				}
 			}
 		}
 	}
@@ -1184,6 +1352,154 @@ func elementLikelyOffscreen(n *nodes.Node) bool {
 		break
 	}
 	return false
+}
+
+func positionedAncestor(n *nodes.Node) *nodes.Node {
+	for p := n.ParentNode(); p != nil; p = p.ParentNode() {
+		switch strings.ToLower(strings.TrimSpace(p.Css("position"))) {
+		case "relative", "absolute", "fixed", "sticky", "-webkit-sticky":
+			return p
+		}
+	}
+	return nil
+}
+
+func insetShorthandSides(n *nodes.Node) map[string]string {
+	v := strings.TrimSpace(n.Css("inset"))
+	if v == "" {
+		v = rawPropertyValue(n, "inset")
+	}
+	parts := strings.Fields(v)
+	out := map[string]string{}
+	if len(parts) == 0 {
+		return out
+	}
+	top := parts[0]
+	right, bottom, left := top, top, top
+	if len(parts) == 2 {
+		right, left = parts[1], parts[1]
+	} else if len(parts) == 3 {
+		right, left = parts[1], parts[1]
+		bottom = parts[2]
+	} else if len(parts) >= 4 {
+		right, bottom, left = parts[1], parts[2], parts[3]
+	}
+	out["top"], out["right"], out["bottom"], out["left"] = top, right, bottom, left
+	return out
+}
+
+func insetValue(n *nodes.Node, side string) string {
+	v := strings.TrimSpace(n.Css(side))
+	if v == "" {
+		v = insetShorthandSides(n)[side]
+	}
+	return v
+}
+
+func absoluteOffsetPosition(n *nodes.Node, vertical bool) (int, bool) {
+	if n == nil {
+		return 0, false
+	}
+	pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
+	if pos != "absolute" && pos != "fixed" {
+		return 0, false
+	}
+	parent := positionedAncestor(n)
+	if parent == nil {
+		return 0, false
+	}
+	boxW, boxH, ok := elementBoxSize(n)
+	if !ok {
+		return 0, false
+	}
+	cw, ch := float64(boxW), float64(boxH)
+	cbW, hasW := containingBlockContentSize(parent, false)
+	cbH, hasH := containingBlockContentSize(parent, true)
+	if vertical {
+		if !hasH {
+			return 0, false
+		}
+		top, bottom := strings.TrimSpace(insetValue(n, "top")), strings.TrimSpace(insetValue(n, "bottom"))
+		topAuto := top == "" || strings.EqualFold(top, "auto")
+		bottomAuto := bottom == "" || strings.EqualFold(bottom, "auto")
+		mt, mb := replacedSideLength(n, "margin-top"), replacedSideLength(n, "margin-bottom")
+		mtAuto := strings.EqualFold(strings.TrimSpace(n.Css("margin-top")), "auto")
+		mbAuto := strings.EqualFold(strings.TrimSpace(n.Css("margin-bottom")), "auto")
+		if topAuto && bottomAuto {
+			return 0, false
+		}
+		if topAuto {
+			if f, _, err := style.ParseLength(&n.Map, bottom); err == nil {
+				return int(math.Round(cbH - f - ch - mb)), true
+			}
+			return 0, false
+		}
+		if f, _, err := style.ParseLength(&n.Map, top); err != nil {
+			return 0, false
+		} else if bottomAuto {
+			return int(math.Round(f + mt)), true
+		} else if bf, _, berr := style.ParseLength(&n.Map, bottom); berr == nil {
+			extra := cbH - f - bf - ch
+			center := (cbH - ch) / 2
+			if mtAuto || mbAuto {
+				if extra >= 0 {
+					return int(math.Round(f + extra/2)), true
+				}
+				y := f - ch/2
+				if y < center {
+					y = center
+				}
+				return int(math.Round(y)), true
+			}
+			self := strings.ToLower(strings.TrimSpace(n.Css("place-self")))
+			if strings.Contains(self, "center") && extra < 0 {
+				return int(math.Round(f - ch/2)), true
+			}
+			return int(math.Round(f + mt)), true
+		}
+		return 0, false
+	}
+	if !hasW {
+		return 0, false
+	}
+	left, right := strings.TrimSpace(insetValue(n, "left")), strings.TrimSpace(insetValue(n, "right"))
+	leftAuto := left == "" || strings.EqualFold(left, "auto")
+	rightAuto := right == "" || strings.EqualFold(right, "auto")
+	ml, mr := replacedSideLength(n, "margin-left"), replacedSideLength(n, "margin-right")
+	mlAuto := strings.EqualFold(strings.TrimSpace(n.Css("margin-left")), "auto")
+	mrAuto := strings.EqualFold(strings.TrimSpace(n.Css("margin-right")), "auto")
+	rtl := strings.EqualFold(strings.TrimSpace(parent.Css("direction")), "rtl")
+	if leftAuto && rightAuto {
+		return 0, false
+	}
+	if leftAuto {
+		if f, _, err := style.ParseLength(&n.Map, right); err == nil {
+			return int(math.Round(cbW - f - cw - mr)), true
+		}
+		return 0, false
+	}
+	if f, _, err := style.ParseLength(&n.Map, left); err != nil {
+		return 0, false
+	} else if rightAuto {
+		return int(math.Round(f + ml)), true
+	} else if rf, _, rerr := style.ParseLength(&n.Map, right); rerr == nil {
+		extra := cbW - f - rf - cw
+		self := strings.ToLower(strings.TrimSpace(n.Css("place-self")))
+		if strings.Contains(self, "center") && extra < 0 {
+			return int(math.Round(f - cw/2)), true
+		}
+		if mlAuto || mrAuto {
+			if extra >= 0 {
+				return int(math.Round(f + extra/2)), true
+			}
+			if rtl {
+				return int(math.Round(cbW - rf - cw)), true
+			}
+			return int(math.Round(f)), true
+		}
+		return int(math.Round(f + ml)), true
+	}
+	return 0, false
 }
 
 func positionedUsedAxisSize(n *nodes.Node, vertical bool) (int, bool) {
