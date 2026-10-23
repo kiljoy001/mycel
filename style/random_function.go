@@ -3,6 +3,7 @@ package style
 import (
 	"fmt"
 	"hash/fnv"
+	"math"
 	"strconv"
 	"strings"
 )
@@ -57,11 +58,23 @@ func resolveOneRandom(body string) (string, bool) {
 		return "", false
 	}
 	id := ""
-	if len(args) >= 3 {
-		id = strings.Join(args[:len(args)-2], ",")
-		args = args[len(args)-2:]
+	minStr, maxStr := "", ""
+	stepStr := ""
+	if _, _, ok := numberUnit(strings.TrimSpace(args[0])); ok {
+		minStr, maxStr = args[0], args[1]
+		if len(args) >= 3 {
+			stepStr = args[2]
+		}
+	} else {
+		id = args[0]
+		if len(args) < 3 {
+			return "", false
+		}
+		minStr, maxStr = args[1], args[2]
+		if len(args) >= 4 {
+			stepStr = args[3]
+		}
 	}
-	minStr, maxStr := args[0], args[1]
 	minV, minU, ok1 := numberUnit(minStr)
 	maxV, maxU, ok2 := numberUnit(maxStr)
 	if !ok1 || !ok2 {
@@ -76,8 +89,21 @@ func resolveOneRandom(body string) (string, bool) {
 	if minU != maxU {
 		return "", false
 	}
-	t := randomHash(id + ":" + minStr + ":" + maxStr)
+	if minV > maxV {
+		return fmt.Sprintf("%g%s", minV, minU), true
+	}
+	t := randomHash(id + ":" + minStr + ":" + maxStr + ":" + stepStr)
 	v := minV + (maxV-minV)*t
+	if stepStr != "" {
+		if step, _, ok := numberUnit(stepStr); ok && step > 0 {
+			steps := math.Floor((maxV - minV) / step)
+			idx := int(math.Floor(t * (steps + 1)))
+			if float64(idx) > steps {
+				idx = int(steps)
+			}
+			v = minV + float64(idx)*step
+		}
+	}
 	return fmt.Sprintf("%g%s", v, minU), true
 }
 
