@@ -88,8 +88,32 @@ func replacedKeywordValue(n *nodes.Node, prop string, intrinsic, other, ratio fl
 	return f
 }
 
+func widthHeightFromHTMLAttributeOnly(n *nodes.Node, prop string) bool {
+	if n == nil || n.Attr(prop) == "" {
+		return false
+	}
+	d, ok := n.Map.Declarations[prop]
+	if !ok {
+		return false
+	}
+	if d.Specificity != [3]int{} {
+		return false
+	}
+	return inlineStyleValue(n, prop) == ""
+}
+
 func resolveReplacedCSSLength(n *nodes.Node, prop string, intrinsic float64) (float64, bool, bool) {
+	if widthHeightFromHTMLAttributeOnly(n, prop) {
+		return intrinsic, false, true
+	}
 	v := strings.TrimSpace(n.Css(prop))
+	if iv := strings.TrimSpace(inlineStyleValue(n, prop)); iv != "" {
+		if f, _, err := style.ParseLength(&n.Map, iv); err == nil {
+			if cf, _, cerr := style.ParseLength(&n.Map, v); cerr != nil || math.Abs(f-cf) > 0.0001 {
+				v = iv
+			}
+		}
+	}
 	if isKeywordSize(v) {
 		return replacedKeywordValue(n, prop, intrinsic, 0, 0), false, true
 	}
@@ -165,17 +189,24 @@ func replacedIntrinsicSize(n *nodes.Node) (float64, float64, float64, bool) {
 			w, h = dw, dh
 		}
 	}
+	ar := strings.ToLower(strings.TrimSpace(n.Css("aspect-ratio")))
+	hasCSSRatio := ar != "" && ar != "auto"
 	if w <= 0 || h <= 0 {
-		return 0, 0, 0, false
+		display := strings.ToLower(strings.TrimSpace(n.Css("display")))
+		if tag != "img" || !hasCSSRatio || !strings.Contains(display, "block") {
+			return 0, 0, 0, false
+		}
 	}
-	ratio := w / h
+	ratio := 1.0
+	if w > 0 && h > 0 {
+		ratio = w / h
+	}
 	if tag == "video" && parseAttr("width") == 0 && parseAttr("height") == 0 {
-		ar := strings.ToLower(strings.TrimSpace(n.Css("aspect-ratio")))
-		if ar == "" || ar == "auto" {
+		if !hasCSSRatio {
 			ratio = 0
 		}
 	}
-	if ar := strings.ToLower(strings.TrimSpace(n.Css("aspect-ratio"))); ar != "" && ar != "auto" {
+	if hasCSSRatio {
 		parts := strings.Split(ar, "/")
 		if len(parts) == 2 {
 			rw, e1 := strconv.ParseFloat(strings.TrimSpace(parts[0]), 64)
