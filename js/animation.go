@@ -455,7 +455,7 @@ func (js *JS) animatedValue(n *nodes.Node, prop, base string) (string, bool) {
 				}
 				return js.finishAnimated(n, prop, tr.to), true
 			}
-			return js.finishAnimated(n, prop, interpolateValues(prop, tr.from, tr.to, p)), true
+			return js.finishAnimated(n, prop, interpolateValues(prop, tr.from, tr.to, p, false)), true
 		}
 	}
 	return "", false
@@ -579,7 +579,7 @@ func interpolateKeyframes(prop, base string, n *nodes.Node, kfs []animKeyframe, 
 	if to.composite == "add" || to.composite == "accumulate" {
 		tv = addValues(prop, base, tv)
 	}
-	res := interpolateValues(prop, fv, tv, local)
+	res := interpolateValues(prop, fv, tv, local, true)
 	return res, true
 }
 
@@ -848,13 +848,17 @@ func clampAnimatedLength(prop string, f float64, unit string) string {
 			f = 0
 		}
 	}
+	fmtChar := byte('f')
+	if f != 0 && (math.Abs(f) >= 1e6 || math.Abs(f) < 1e-4) {
+		fmtChar = 'g'
+	}
 	if unit == "%" {
-		return strconv.FormatFloat(f, 'f', -1, 64) + "%"
+		return strconv.FormatFloat(f, fmtChar, -1, 64) + "%"
 	}
 	if unit == "" {
-		return strconv.FormatFloat(f, 'f', -1, 64)
+		return strconv.FormatFloat(f, fmtChar, -1, 64)
 	}
-	return strconv.FormatFloat(f, 'f', -1, 64) + unit
+	return strconv.FormatFloat(f, fmtChar, -1, 64) + unit
 }
 
 func resolveInitial(n *nodes.Node, prop, val string) string {
@@ -1002,14 +1006,31 @@ func isIntrinsicKeyword(v string) bool {
 	return false
 }
 
-func interpolateValues(prop, from, to string, p float64) string {
+func interpolateValues(prop, from, to string, p float64, animationInfinity bool) string {
 	from = strings.TrimSpace(from)
 	to = strings.TrimSpace(to)
 	if from == to {
 		return to
 	}
 	lf, lt := strings.ToLower(from), strings.ToLower(to)
-	if strings.Contains(lf, "infinity") || strings.Contains(lt, "infinity") || strings.Contains(lf, "nan") || strings.Contains(lt, "nan") {
+	if strings.Contains(lf, "infinity") || strings.Contains(lt, "infinity") {
+		const approxInfinity = 1e9
+		unit := "px"
+		if prop == "opacity" || prop == "scale" {
+			unit = ""
+		}
+		if animationInfinity {
+			if p < 0 {
+				return "-" + strconv.FormatFloat(approxInfinity, 'g', -1, 64) + unit
+			}
+			if p == 0 {
+				return from
+			}
+			return strconv.FormatFloat(approxInfinity, 'g', -1, 64) + unit
+		}
+		return strconv.FormatFloat(approxInfinity*p, 'g', -1, 64) + unit
+	}
+	if strings.Contains(lf, "nan") || strings.Contains(lt, "nan") {
 		if p == 0 {
 			return from
 		}
