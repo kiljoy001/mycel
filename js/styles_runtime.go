@@ -506,10 +506,12 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	}
 	if val != "" {
 		val = style.BalanceMathParens(val)
+		val = style.SimplifyProgress(nil, val, false)
 	}
 	relativeColor := val != "" && style.IsColorProperty(prop) && style.SupportedRelativeColor(val)
 	calcSizeValue := strings.HasPrefix(strings.ToLower(strings.TrimSpace(val)), "calc-size(")
-	skipMath := relativeColor || calcSizeValue
+	progressValue := strings.Contains(strings.ToLower(val), "progress(")
+	skipMath := relativeColor || calcSizeValue || progressValue
 	if val != "" && !skipMath && !style.ValidMathSyntax(val) {
 		return
 	}

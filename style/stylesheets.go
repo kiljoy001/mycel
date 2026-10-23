@@ -3515,6 +3515,9 @@ func (cs Map) Css(propName string) string {
 	if strings.Contains(val, "var(") {
 		val = cs.ResolveVars(val)
 	}
+	if strings.Contains(strings.ToLower(val), "progress(") {
+		val = SimplifyProgress(&cs, val, true)
+	}
 	if strings.Contains(strings.ToLower(val), "if(") {
 		val = cs.resolveIfValue(val)
 	}

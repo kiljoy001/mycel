@@ -114,6 +114,8 @@ func mathArityOK(name string, args []string) bool {
 		return len(args) >= 1
 	case "clamp":
 		return len(args) == 3
+	case "progress":
+		return len(args) == 3
 	case "round":
 		return len(args) >= 1 && len(args) <= 3
 	case "calc":
@@ -124,7 +126,7 @@ func mathArityOK(name string, args []string) bool {
 
 func mathFunction(name string) bool {
 	switch name {
-	case "calc", "min", "max", "clamp", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "abs", "sign":
+	case "calc", "min", "max", "clamp", "round", "mod", "rem", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "pow", "sqrt", "hypot", "log", "exp", "abs", "sign", "progress":
 		return true
 	}
 	return false

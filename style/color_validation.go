@@ -351,7 +351,7 @@ func ValidOpacity(v string) bool {
 	if s == "" {
 		return false
 	}
-	if strings.Contains(s, "var(") || strings.Contains(s, "env(") || isComplexToken(s) {
+	if strings.Contains(s, "var(") || strings.Contains(s, "env(") || strings.Contains(s, "progress(") || isComplexToken(s) {
 		return true
 	}
 	switch s {
