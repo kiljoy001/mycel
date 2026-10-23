@@ -3411,9 +3411,14 @@ func (cs Map) Css(propName string) string {
 		(strings.EqualFold(strings.TrimSpace(val), "unset") && isInheritable(propName)) {
 		if cs.DomTree != nil {
 			if parent, ok := cs.DomTree.Parent(); ok {
-				val = parent.Style().Css(propName)
-				if strings.TrimSpace(val) == "" {
-					val = parent.Style().RawCss(propName)
+				rawParent := parent.Style().RawCss(propName)
+				if strings.Contains(strings.ToLower(rawParent), "contrast-color(") {
+					val = rawParent
+				} else {
+					val = parent.Style().Css(propName)
+					if strings.TrimSpace(val) == "" {
+						val = rawParent
+					}
 				}
 			}
 		}
