@@ -1,9 +1,11 @@
 package js
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/psilva261/mycel/nodes"
+	cssmodel "github.com/psilva261/mycel/style"
 )
 
 func splitAttrArgs(s string) []string {
@@ -49,6 +51,115 @@ func attrCallIndex(s string) int {
 		}
 	}
 	return -1
+}
+
+func attrAlternatives(typeArg string) ([]string, bool) {
+	t := strings.TrimSpace(typeArg)
+	if t == "*" {
+		return []string{"*"}, true
+	}
+	parts := strings.Split(t, "|")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p == "" {
+			return nil, false
+		}
+		if strings.HasPrefix(p, "<") || strings.HasSuffix(p, ">") {
+			if !strings.HasPrefix(p, "<") || !strings.HasSuffix(p, ">") {
+				return nil, false
+			}
+		}
+		out = append(out, p)
+	}
+	return out, true
+}
+
+func attrIdentValid(v string) bool {
+	v = strings.TrimSpace(v)
+	if v == "" || strings.ContainsAny(v, "\"' \t\r\n()") {
+		return false
+	}
+	switch strings.ToLower(v) {
+	case "initial", "inherit", "unset", "revert", "revert-layer", "default":
+		return false
+	}
+	return true
+}
+
+func attrTypeMatches(alt, v string) bool {
+	a := strings.ToLower(strings.TrimSpace(alt))
+	if a == "*" {
+		return true
+	}
+	if strings.HasPrefix(a, "<") && strings.HasSuffix(a, ">") {
+		typ := strings.TrimSpace(a[1 : len(a)-1])
+		switch typ {
+		case "string":
+			return true
+		case "custom-ident", "ident":
+			return attrIdentValid(v)
+		case "number":
+			if _, _, err := cssmodel.ParseLength(nil, v); err == nil {
+				return !strings.ContainsAny(v, "abcdefghijklmnopqrstuvwxyz%")
+			}
+			_, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
+			return err == nil
+		case "integer":
+			_, err := strconv.Atoi(strings.TrimSpace(v))
+			return err == nil
+		case "length":
+			f, unit, err := cssmodel.ParseLength(nil, v)
+			_ = f
+			if err != nil || unit == "%" || unit == "" {
+				return false
+			}
+			switch unit {
+			case "px", "em", "rem", "ex", "ch", "cap", "ic", "lh", "rlh", "vw", "vh", "vi", "vb", "vmin", "vmax", "cm", "mm", "q", "in", "pt", "pc", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax":
+				return true
+			}
+			return false
+		case "percentage":
+			return strings.HasSuffix(strings.TrimSpace(v), "%")
+		case "length-percentage":
+			if strings.HasSuffix(strings.TrimSpace(v), "%") {
+				return true
+			}
+			return attrTypeMatches("<length>", v)
+		case "color":
+			return cssmodel.ValidColor(v)
+		case "angle":
+			for _, u := range []string{"deg", "grad", "rad", "turn"} {
+				if strings.HasSuffix(strings.ToLower(strings.TrimSpace(v)), u) {
+					return true
+				}
+			}
+			return false
+		case "time":
+			return strings.HasSuffix(strings.ToLower(strings.TrimSpace(v)), "ms") || strings.HasSuffix(strings.ToLower(strings.TrimSpace(v)), "s")
+		case "resolution":
+			lv := strings.ToLower(strings.TrimSpace(v))
+			return strings.HasSuffix(lv, "dpi") || strings.HasSuffix(lv, "dpcm") || strings.HasSuffix(lv, "dppx")
+		}
+		return false
+	}
+	if strings.ContainsAny(a, "<>\"'+!") {
+		return false
+	}
+	return strings.EqualFold(a, strings.TrimSpace(v))
+}
+
+func attrTypeValid(typeArg, v string) bool {
+	alts, ok := attrAlternatives(typeArg)
+	if !ok {
+		return false
+	}
+	for _, a := range alts {
+		if attrTypeMatches(a, v) {
+			return true
+		}
+	}
+	return false
 }
 
 func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bool) {
@@ -126,6 +237,24 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 			}
 		} else if unit != "" {
 			attrVal = strings.TrimSpace(attrVal) + unit
+		}
+		if typeArg != "" {
+			if attrPresent {
+				if !attrTypeValid(typeArg, strings.TrimSpace(attrVal)) {
+					if fallback != "" && attrTypeValid(typeArg, fallback) {
+						attrVal = fallback
+					} else {
+						return "", false
+					}
+				}
+			} else if fallback != "" {
+				if !attrTypeValid(typeArg, fallback) {
+					return "", false
+				}
+				attrVal = fallback
+			} else {
+				return "", false
+			}
 		}
 		if strings.HasPrefix(typeArg, "<") {
 			typ := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(typeArg, "<"), ">"))
