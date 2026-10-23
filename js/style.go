@@ -103,8 +103,10 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 					val = raw
 				} else {
 					val = n.Css(cssProp)
-					if f, err := strconv.ParseFloat(strings.TrimSuffix(val, "px"), 64); err == nil && f < 0 {
-						val = "0px"
+					if !cssmodel.IsInsetProperty(cssProp) {
+						if f, err := strconv.ParseFloat(strings.TrimSuffix(val, "px"), 64); err == nil && f < 0 {
+							val = "0px"
+						}
 					}
 				}
 				if strings.TrimSpace(val) == "" {
