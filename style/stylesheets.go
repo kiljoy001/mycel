@@ -1298,17 +1298,49 @@ func splitColorComponents(s string) []string {
 	return parts
 }
 
+func systemColorDark(cs *Map) bool {
+	if cs == nil || cs.DomTree == nil {
+		return false
+	}
+	var cur DomTree = cs.DomTree
+	for cur != nil {
+		m := cur.Style()
+		v := ""
+		if d, ok := m.Declarations["color-scheme"]; ok {
+			v = strings.ToLower(strings.TrimSpace(d.Val))
+		}
+		if v == "" {
+			if el, ok := cur.(interface{ Attr(string) string }); ok {
+				attr := el.Attr("style")
+				low := strings.ToLower(attr)
+				if i := strings.Index(low, "color-scheme:"); i >= 0 {
+					rest := attr[i+len("color-scheme:"):]
+					if j := strings.IndexByte(rest, ';'); j >= 0 {
+						rest = rest[:j]
+					}
+					v = strings.ToLower(strings.TrimSpace(rest))
+				}
+			}
+		}
+		if v != "" {
+			return strings.Contains(v, "dark") && !strings.Contains(v, "light")
+		}
+		parent, ok := cur.Parent()
+		if !ok {
+			break
+		}
+		cur = parent
+	}
+	return false
+}
+
 func CanonicalizeColor(cs *Map, val string) string {
 	val = strings.TrimSpace(val)
 	if strings.Contains(val, "var(") && cs != nil {
 		val = cs.ResolveVars(val)
 	}
 	if IsSystemColor(val) {
-		dark := false
-		if cs != nil {
-			dark = strings.Contains(strings.ToLower(cs.Css("color-scheme")), "dark")
-		}
-		return SystemColorValue(val, dark)
+		return SystemColorValue(val, systemColorDark(cs))
 	}
 	if strings.HasPrefix(strings.ToLower(val), "color(") {
 		if c, ok := canonicalizeColorFunction(cs, val); ok {

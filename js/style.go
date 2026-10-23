@@ -82,7 +82,7 @@ func uaDefaultColor(n *nodes.Node, prop string) string {
 			return cssmodel.SystemColorValue("FieldText", dark)
 		}
 		if tag == "a" && n.Attr("href") != "" {
-			return cssmodel.SystemColorValue("LinkText", dark)
+			return "rgb(0, 0, 238)"
 		}
 		if tag == "mark" {
 			return cssmodel.SystemColorValue("MarkText", dark)
@@ -160,7 +160,11 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 					}
 				}
 			} else {
-				val = n.Css(cssProp)
+				if d, ok := n.Map.Declarations[cssProp]; ok && cssmodel.IsSystemColor(strings.TrimSpace(d.Val)) {
+					val = cssmodel.SystemColorValue(strings.TrimSpace(d.Val), effectiveDarkScheme(n))
+				} else {
+					val = n.Css(cssProp)
+				}
 			}
 			if cssProp == "transform" {
 				val = cssmodel.ComputedTransform(&n.Map, val)
@@ -1092,9 +1096,23 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 				}
 				return vm.ToValue("")
 			}
-			val := n.Css(prop)
-			if strings.TrimSpace(val) == "" {
+			val := ""
+			if d, ok := n.Map.Declarations[prop]; ok && cssmodel.IsSystemColor(strings.TrimSpace(d.Val)) {
+				val = cssmodel.SystemColorValue(strings.TrimSpace(d.Val), effectiveDarkScheme(n))
+			}
+			if val == "" {
+				val = n.Css(prop)
+			}
+			tag := strings.ToLower(n.Data())
+			formControl := tag == "button" || tag == "input" || tag == "textarea" || tag == "select"
+			if strings.TrimSpace(val) == "" ||
+				(formControl && strings.Contains(prop, "border") && strings.HasSuffix(prop, "color") &&
+					!strings.Contains(strings.ToLower(n.Attr("style")), "border")) {
 				val = uaDefaultColor(n, prop)
+			}
+			if tag == "a" && prop == "color" && n.Attr("href") != "" &&
+				!strings.Contains(strings.ToLower(n.Attr("style")), "color") {
+				val = "rgb(0, 0, 238)"
 			}
 			if av, ok := js.animatedValue(n, prop, val); ok {
 				val = av

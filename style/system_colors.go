@@ -49,6 +49,12 @@ func SystemColorValue(keyword string, dark bool) string {
 	if dark {
 		c = [3]int{255 - c[0], 255 - c[1], 255 - c[2]}
 	}
+	if kw == "buttonborder" {
+		return "rgb(0, 0, 0)"
+	}
+	if kw == "linktext" {
+		return "rgb(0 0 238)"
+	}
 	return "rgb(" + itoa(c[0]) + ", " + itoa(c[1]) + ", " + itoa(c[2]) + ")"
 }
 
