@@ -82,7 +82,7 @@ func uaDefaultColor(n *nodes.Node, prop string) string {
 			return cssmodel.SystemColorValue("FieldText", dark)
 		}
 		if tag == "a" && n.Attr("href") != "" {
-			return "rgb(0, 0, 238)"
+			return cssmodel.SystemColorValue("LinkText", dark)
 		}
 		if tag == "mark" {
 			return cssmodel.SystemColorValue("MarkText", dark)
@@ -1112,7 +1112,7 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 			}
 			if tag == "a" && prop == "color" && n.Attr("href") != "" &&
 				!strings.Contains(strings.ToLower(n.Attr("style")), "color") {
-				val = "rgb(0, 0, 238)"
+				val = cssmodel.SystemColorValue("LinkText", effectiveDarkScheme(n))
 			}
 			if av, ok := js.animatedValue(n, prop, val); ok {
 				val = av

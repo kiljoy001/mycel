@@ -53,7 +53,10 @@ func SystemColorValue(keyword string, dark bool) string {
 		return "rgb(0, 0, 0)"
 	}
 	if kw == "linktext" {
-		return "rgb(0 0 238)"
+		if dark {
+			return "rgb(255, 255, 17)"
+		}
+		return "rgb(0, 0, 238)"
 	}
 	return "rgb(" + itoa(c[0]) + ", " + itoa(c[1]) + ", " + itoa(c[2]) + ")"
 }

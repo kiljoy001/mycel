@@ -1339,6 +1339,32 @@ func CanonicalizeColor(cs *Map, val string) string {
 	if strings.Contains(val, "var(") && cs != nil {
 		val = cs.ResolveVars(val)
 	}
+	if strings.HasPrefix(strings.ToLower(val), "light-dark(") && strings.HasSuffix(val, ")") {
+		inner := strings.TrimSpace(val[len("light-dark(") : len(val)-1])
+		depth := 0
+		split := -1
+		for i := 0; i < len(inner); i++ {
+			switch inner[i] {
+			case '(':
+				depth++
+			case ')':
+				depth--
+			case ',':
+				if depth == 0 {
+					split = i
+					i = len(inner)
+				}
+			}
+		}
+		if split >= 0 {
+			light := strings.TrimSpace(inner[:split])
+			dark := strings.TrimSpace(inner[split+1:])
+			if systemColorDark(cs) {
+				return CanonicalizeColor(cs, dark)
+			}
+			return CanonicalizeColor(cs, light)
+		}
+	}
 	if IsSystemColor(val) {
 		return SystemColorValue(val, systemColorDark(cs))
 	}
