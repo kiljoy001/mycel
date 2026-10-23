@@ -508,13 +508,15 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		val = style.BalanceMathParens(val)
 	}
 	relativeColor := val != "" && style.IsColorProperty(prop) && style.SupportedRelativeColor(val)
-	if val != "" && !relativeColor && !style.ValidMathSyntax(val) {
+	calcSizeValue := strings.HasPrefix(strings.ToLower(strings.TrimSpace(val)), "calc-size(")
+	skipMath := relativeColor || calcSizeValue
+	if val != "" && !skipMath && !style.ValidMathSyntax(val) {
 		return
 	}
-	if val != "" && !relativeColor && style.TypedArithmeticDimensionInvalid(&n.Map, prop, val) {
+	if val != "" && !skipMath && style.TypedArithmeticDimensionInvalid(&n.Map, prop, val) {
 		return
 	}
-	if val != "" && !relativeColor {
+	if val != "" && !skipMath {
 		if typ := style.MathValueType(val); typ != "" && !style.MathTypeAllowedForProperty(prop, val, typ) {
 			return
 		}

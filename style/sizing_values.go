@@ -210,11 +210,52 @@ func CanonicalSizing(prop, value string) (string, bool) {
 	if strings.Contains(v, "random(") {
 		return v, true
 	}
+	if strings.Contains(v, "calc-size(") && !strings.HasPrefix(v, "calc-size(") {
+		return "", false
+	}
+	if strings.HasPrefix(v, "calc(") && (strings.Contains(v, "size") || strings.Contains(v, "calc-size(")) {
+		return "", false
+	}
 	if strings.HasPrefix(v, "calc-size(") {
 		if !strings.HasSuffix(v, ")") {
 			return "", false
 		}
-		return v, true
+		inner := strings.TrimSpace(value[len("calc-size(") : len(value)-1])
+		parts := splitCalcSizeArgs(inner)
+		if len(parts) != 2 {
+			return "", false
+		}
+		basis := strings.ToLower(strings.TrimSpace(parts[0]))
+		expr := strings.TrimSpace(parts[1])
+		lowExpr := strings.ToLower(expr)
+		if strings.Contains(lowExpr, "calc-size(") {
+			return "", false
+		}
+		if basis == "none" || basis == "content" {
+			return "", false
+		}
+		if basis == "0" || basis == "-0" || basis == "+0" || expr == "0" || expr == "-0" || expr == "+0" {
+			return "", false
+		}
+		if strings.HasPrefix(basis, "calc-size(") && strings.HasSuffix(parts[0], ")") {
+			innerBasis := strings.TrimSpace(parts[0][len("calc-size(") : len(parts[0])-1])
+			ip := splitCalcSizeArgs(innerBasis)
+			if len(ip) == 2 {
+				if f, unit, err := ParseLength(nil, ip[0]); err == nil && unit != "%" {
+					parts[0] = "calc-size(" + strconv.FormatFloat(f, 'g', -1, 64) + "px, " + ip[1] + ")"
+				}
+			}
+		}
+		if strings.HasPrefix(prop, "max-") && basis == "auto" {
+			return "", false
+		}
+		if basis == "any" && (lowExpr == "size" || strings.Contains(lowExpr, "min-content") ||
+			strings.Contains(lowExpr, "max-content") || strings.Contains(lowExpr, "fit-content") ||
+			strings.Contains(lowExpr, "stretch") || strings.Contains(lowExpr, "auto")) {
+			return "", false
+		}
+		expr = canonicalCalcSizeExpr(expr)
+		return "calc-size(" + parts[0] + ", " + expr + ")", true
 	}
 	if strings.HasPrefix(v, "calc(") || strings.HasPrefix(v, "min(") || strings.HasPrefix(v, "max(") || strings.HasPrefix(v, "clamp(") {
 		if !strings.HasSuffix(v, ")") {
@@ -334,4 +375,38 @@ func CanonicalizeContainIntrinsicComputed(cs *Map, prop, value string) string {
 		return w + " " + h
 	}
 	return resolveContainIntrinsicComponent(cs, v)
+}
+
+func canonicalCalcSizeExpr(expr string) string {
+	e := strings.TrimSpace(expr)
+	if strings.HasPrefix(e, "size * ") {
+		return strings.TrimSpace(e[len("size * "):]) + " * size"
+	}
+	if i := strings.Index(e, "size / "); i >= 0 {
+		rest := e[i+len("size / "):]
+		end := len(rest)
+		for j := 0; j < len(rest); j++ {
+			if rest[j] == ' ' || rest[j] == ')' {
+				end = j
+				break
+			}
+		}
+		if n, err := strconv.ParseFloat(strings.TrimSpace(rest[:end]), 64); err == nil && n != 0 {
+			repl := strconv.FormatFloat(1/n, 'g', -1, 64) + " * size"
+			if i > 0 {
+				repl = "(" + repl + ")"
+			}
+			e = strings.TrimSpace(e[:i] + repl + rest[end:])
+		}
+	}
+	if strings.HasSuffix(e, "%") {
+		if i := strings.LastIndex(e, " + "); i > 0 {
+			left := strings.TrimSpace(e[:i])
+			right := strings.TrimSpace(e[i+3:])
+			if strings.HasSuffix(left, "px") && strings.HasSuffix(right, "%") {
+				e = right + " + " + left
+			}
+		}
+	}
+	return e
 }
