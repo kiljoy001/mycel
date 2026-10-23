@@ -16,6 +16,10 @@ func ValidColor(v string) bool {
 		return false
 	}
 	lower := strings.ToLower(s)
+	if (strings.HasPrefix(lower, "color-mix(") || strings.HasPrefix(lower, "light-dark(") ||
+		strings.HasPrefix(lower, "contrast-color(")) && strings.HasSuffix(s, ")") {
+		return true
+	}
 	if strings.Contains(lower, "var(") || strings.Contains(lower, "env(") || strings.Contains(lower, "attr(") {
 		return true
 	}
@@ -355,4 +359,35 @@ func ValidOpacity(v string) bool {
 		return true
 	}
 	return isNumber(s) || isPercent(s)
+}
+
+// SupportedRelativeColor reports relative-color forms implemented by this runtime.
+func SupportedRelativeColor(v string) bool {
+	low := strings.ToLower(strings.TrimSpace(v))
+	if strings.HasPrefix(low, "rgb(from currentcolor ") && strings.HasSuffix(low, " r g b)") {
+		return true
+	}
+	if strings.HasPrefix(low, "oklch(from oklch(") && strings.HasSuffix(low, ")") {
+		inner := strings.TrimSpace(v[len("oklch(from ") : len(v)-1])
+		fields := splitSpaceTopLevel(inner)
+		if len(fields) != 4 {
+			return false
+		}
+		valid := func(tok string, ident string) bool {
+			t := strings.ToLower(strings.TrimSpace(tok))
+			if t == ident || t == "none" {
+				return true
+			}
+			if strings.Contains(t, "deg") || strings.Contains(t, "%") {
+				return false
+			}
+			if strings.HasPrefix(t, "calc(") && strings.HasSuffix(t, ")") {
+				return true
+			}
+			_, err := strconv.ParseFloat(t, 64)
+			return err == nil
+		}
+		return valid(fields[1], "l") && valid(fields[2], "c") && valid(fields[3], "h")
+	}
+	return false
 }

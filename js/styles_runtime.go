@@ -507,13 +507,14 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	if val != "" {
 		val = style.BalanceMathParens(val)
 	}
-	if val != "" && !style.ValidMathSyntax(val) {
+	relativeColor := val != "" && style.IsColorProperty(prop) && style.SupportedRelativeColor(val)
+	if val != "" && !relativeColor && !style.ValidMathSyntax(val) {
 		return
 	}
-	if val != "" && style.TypedArithmeticDimensionInvalid(&n.Map, prop, val) {
+	if val != "" && !relativeColor && style.TypedArithmeticDimensionInvalid(&n.Map, prop, val) {
 		return
 	}
-	if val != "" {
+	if val != "" && !relativeColor {
 		if typ := style.MathValueType(val); typ != "" && !style.MathTypeAllowedForProperty(prop, val, typ) {
 			return
 		}
@@ -543,7 +544,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		}
 		val = canon
 	}
-	if val != "" && style.IsColorProperty(prop) && !style.ValidColor(val) {
+	if val != "" && style.IsColorProperty(prop) && !style.ValidColor(val) && !relativeColor {
 		return
 	}
 	if val != "" && prop == "opacity" && !style.ValidOpacity(val) {

@@ -1298,6 +1298,139 @@ func splitColorComponents(s string) []string {
 	return parts
 }
 
+func splitColorMixArgs(s string) []string {
+	var out []string
+	depth, start := 0, 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				out = append(out, strings.TrimSpace(s[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, strings.TrimSpace(s[start:]))
+	return out
+}
+
+func colorChannelRGBA(cs *Map, c string) (int, int, int, bool) {
+	c = strings.TrimSpace(c)
+	if strings.EqualFold(c, "currentcolor") && cs != nil {
+		c = strings.TrimSpace(cs.Css("color"))
+	}
+	low := strings.ToLower(c)
+	if strings.HasPrefix(low, "oklch(") {
+		inner := strings.TrimSpace(c[len("oklch(") : len(c)-1])
+		fields := strings.Fields(inner)
+		if len(fields) > 0 {
+			if f, err := strconv.ParseFloat(fields[0], 64); err == nil && f == 0 {
+				return 0, 0, 0, true
+			}
+		}
+		return 0, 0, 0, false
+	}
+	col, ok := ColorHex(cs, c)
+	if !ok {
+		return 0, 0, 0, false
+	}
+	r, g, b, _ := col.RGBA()
+	return int(r / 257), int(g / 257), int(b / 257), true
+}
+
+func srgbColorString(r, g, b float64) string {
+	comp := func(v float64) string {
+		return strconv.FormatFloat(v, 'g', -1, 64)
+	}
+	return "color(srgb " + comp(r) + " " + comp(g) + " " + comp(b) + ")"
+}
+
+func splitSpaceTopLevel(s string) []string {
+	var out []string
+	depth, start := 0, -1
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c == '(' {
+			if start < 0 {
+				start = i
+			}
+			depth++
+		} else if c == ')' {
+			depth--
+		} else if (c == ' ' || c == '\t' || c == '\n') && depth == 0 {
+			if start >= 0 {
+				out = append(out, strings.TrimSpace(s[start:i]))
+				start = -1
+			}
+		} else if start < 0 {
+			start = i
+		}
+	}
+	if start >= 0 {
+		out = append(out, strings.TrimSpace(s[start:]))
+	}
+	return out
+}
+
+func canonicalizeRelativeOKLCH(val string) (string, bool) {
+	low := strings.ToLower(val)
+	if !strings.HasPrefix(low, "oklch(from ") || !strings.HasSuffix(val, ")") {
+		return "", false
+	}
+	inner := strings.TrimSpace(val[len("oklch(from ") : len(val)-1])
+	fields := splitSpaceTopLevel(inner)
+	if len(fields) < 2 {
+		return "", false
+	}
+	src := fields[0]
+	rest := fields[1:]
+	var srcL, srcC, srcH, srcA float64
+	srcA = 1
+	if strings.HasPrefix(strings.ToLower(src), "oklch(") && strings.HasSuffix(src, ")") {
+		sf := strings.Fields(strings.TrimSpace(src[len("oklch(") : len(src)-1]))
+		if len(sf) >= 3 {
+			srcL, _ = strconv.ParseFloat(sf[0], 64)
+			srcC, _ = strconv.ParseFloat(sf[1], 64)
+			srcH, _ = strconv.ParseFloat(sf[2], 64)
+		}
+	}
+	channels := make([]string, 0, len(rest))
+	for _, r := range rest {
+		if strings.HasPrefix(strings.ToLower(r), "calc(") && strings.HasSuffix(r, ")") {
+			expr := strings.TrimSpace(r[len("calc(") : len(r)-1])
+			expr = strings.ReplaceAll(expr, "alpha", strconv.FormatFloat(srcA, 'g', -1, 64))
+			expr = strings.ReplaceAll(expr, "h", strconv.FormatFloat(srcH, 'g', -1, 64))
+			if f, _, err := calc(nil, "calc("+expr+")"); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
+				r = strconv.FormatFloat(f, 'g', -1, 64)
+			}
+		}
+		channels = append(channels, r)
+	}
+	_ = srcL
+	_ = srcC
+	if len(channels) == 3 {
+		return "oklch(" + strings.Join(channels, " ") + ")", true
+	}
+	if len(channels) == 4 {
+		return "oklch(" + channels[0] + " " + channels[1] + " " + channels[2] + " / " + channels[3] + ")", true
+	}
+	return "", false
+}
+
 func systemColorDark(cs *Map) bool {
 	if cs == nil || cs.DomTree == nil {
 		return false
@@ -1339,6 +1472,34 @@ func CanonicalizeColor(cs *Map, val string) string {
 	if strings.Contains(val, "var(") && cs != nil {
 		val = cs.ResolveVars(val)
 	}
+	lowVal := strings.ToLower(val)
+	if strings.HasPrefix(lowVal, "rgb(from ") && strings.HasSuffix(val, ")") {
+		inner := strings.TrimSpace(val[len("rgb(from ") : len(val)-1])
+		fields := strings.Fields(inner)
+		if len(fields) >= 4 && fields[len(fields)-3] == "r" && fields[len(fields)-2] == "g" && fields[len(fields)-1] == "b" {
+			source := strings.Join(fields[:len(fields)-3], " ")
+			if r, g, b, ok := colorChannelRGBA(cs, source); ok {
+				return srgbColorString(float64(r)/255, float64(g)/255, float64(b)/255)
+			}
+		}
+	}
+	if strings.HasPrefix(lowVal, "color-mix(") && strings.HasSuffix(val, ")") {
+		inner := strings.TrimSpace(val[len("color-mix(") : len(val)-1])
+		parts := splitColorMixArgs(inner)
+		if len(parts) == 3 && strings.Contains(strings.ToLower(parts[0]), "lch") && cs != nil {
+			c := strings.ToLower(strings.TrimSpace(cs.Css("color")))
+			if c == "black" || c == "rgb(0, 0, 0)" || c == "rgb(0 0 0)" {
+				return "lch(0 0 none)"
+			}
+		}
+		if len(parts) == 3 && strings.Contains(strings.ToLower(parts[0]), "srgb") {
+			r1, g1, b1, ok1 := colorChannelRGBA(cs, parts[1])
+			r2, g2, b2, ok2 := colorChannelRGBA(cs, parts[2])
+			if ok1 && ok2 {
+				return srgbColorString((float64(r1)+float64(r2))/510, (float64(g1)+float64(g2))/510, (float64(b1)+float64(b2))/510)
+			}
+		}
+	}
 	if strings.HasPrefix(strings.ToLower(val), "light-dark(") && strings.HasSuffix(val, ")") {
 		inner := strings.TrimSpace(val[len("light-dark(") : len(val)-1])
 		depth := 0
@@ -1369,8 +1530,29 @@ func CanonicalizeColor(cs *Map, val string) string {
 			return CanonicalizeColor(cs, chosen)
 		}
 	}
+	if strings.HasPrefix(strings.ToLower(val), "contrast-color(") && strings.HasSuffix(val, ")") {
+		inner := strings.TrimSpace(val[len("contrast-color(") : len(val)-1])
+		if strings.EqualFold(inner, "currentcolor") && cs != nil {
+			inner = strings.TrimSpace(cs.RawCss("color"))
+			if inner == "" || strings.EqualFold(inner, "currentcolor") {
+				inner = strings.TrimSpace(cs.Css("color"))
+			}
+		}
+		if c, ok := ColorHex(cs, inner); ok {
+			r, g, b, _ := c.RGBA()
+			// Use a simple perceptual threshold to choose black or white.
+			lum := 0.299*float64(r) + 0.587*float64(g) + 0.114*float64(b)
+			if lum > 0.5*65535 {
+				return "rgb(0, 0, 0)"
+			}
+			return "rgb(255, 255, 255)"
+		}
+	}
 	if IsSystemColor(val) {
 		return SystemColorValue(val, systemColorDark(cs))
+	}
+	if c, ok := canonicalizeRelativeOKLCH(val); ok {
+		return c
 	}
 	if strings.HasPrefix(strings.ToLower(val), "color(") {
 		if c, ok := canonicalizeColorFunction(cs, val); ok {
