@@ -1082,6 +1082,27 @@ func (js *JS) setupBridge() {
 		return goja.Undefined()
 	})
 	vm.Set("requestResize", vm.Get("requestResize"))
+
+	resizeObserver := vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
+		obj := call.This
+		cb := call.Argument(0)
+		obj.Set("observe", func(call goja.FunctionCall) goja.Value {
+			target := call.Argument(0)
+			js.QueueJob(func() {
+				entry := vm.NewObject()
+				entry.Set("target", target)
+				entries := vm.NewArray(vm.ToValue(entry))
+				if fn, ok := goja.AssertFunction(cb); ok {
+					_, _ = fn(goja.Undefined(), vm.ToValue(entries), obj)
+				}
+			})
+			return goja.Undefined()
+		})
+		obj.Set("unobserve", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
+		obj.Set("disconnect", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
+		return obj
+	})
+	vm.Set("ResizeObserver", resizeObserver)
 }
 
 func (js *JS) initMiscPrototypes(createProto func(string, *goja.Object) *goja.Object) {

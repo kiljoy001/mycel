@@ -961,6 +961,9 @@ func elementBoxSize(n *nodes.Node) (int, int, bool) {
 	if n == nil {
 		return 0, 0, false
 	}
+	if cw, ch, ok := containIntrinsicClientSize(n); ok {
+		return cw + n.Map.HorizontalBorder(), ch + n.Map.VerticalBorder(), true
+	}
 	wRaw := strings.ToLower(strings.TrimSpace(n.Css("width")))
 	hRaw := strings.ToLower(strings.TrimSpace(n.Css("height")))
 	if blockW, okW := blockStretchSize(n, false); okW {
