@@ -3145,6 +3145,12 @@ func (cs Map) Css(propName string) string {
 			return "auto"
 		case "box-sizing":
 			return "content-box"
+		case "position":
+			return "static"
+		case "top", "right", "bottom", "left", "inset", "inset-block", "inset-block-start",
+			"inset-block-end", "inset-inline", "inset-inline-start", "inset-inline-end",
+			"z-index":
+			return "auto"
 		}
 	}
 	if propName == "font-size" {

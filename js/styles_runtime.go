@@ -593,7 +593,8 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	}
 	if val != "" && prop == "position" {
 		switch strings.ToLower(val) {
-		case "static", "relative", "absolute", "fixed", "sticky", "-webkit-sticky":
+		case "static", "relative", "absolute", "fixed", "sticky", "-webkit-sticky",
+			"inherit", "initial", "unset", "revert", "revert-layer":
 		default:
 			return
 		}

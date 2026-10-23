@@ -738,6 +738,12 @@ func (js *JS) resolveAnimatedLength(n *nodes.Node, prop, val string) string {
 			return "none"
 		case "box-sizing":
 			return "content-box"
+		case "top", "right", "bottom", "left", "inset", "inset-block", "inset-block-start",
+			"inset-block-end", "inset-inline", "inset-inline-start", "inset-inline-end",
+			"z-index":
+			return "auto"
+		case "position":
+			return "static"
 		}
 	}
 	if low == "" || low == "auto" || low == "none" || low == "initial" || low == "inherit" || low == "unset" {
