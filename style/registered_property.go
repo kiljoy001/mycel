@@ -340,3 +340,12 @@ func (cs Map) ComputedCustomProperty(name string) string {
 	}
 	return cs.ResolveCustomPropertyValue(name, v)
 }
+
+func (cs Map) IsRegisteredCustomProperty(name string) bool {
+	name = strings.TrimSpace(name)
+	if _, ok := cs.Registered[name]; ok {
+		return true
+	}
+	_, ok := JSRegisteredProperty(name)
+	return ok
+}

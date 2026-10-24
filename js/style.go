@@ -206,7 +206,7 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 			}
 			if av, ok := js.animatedValue(n, cssProp, val); ok {
 				val = av
-				if strings.HasPrefix(cssProp, "--") {
+				if strings.HasPrefix(cssProp, "--") && n.Map.IsRegisteredCustomProperty(cssProp) {
 					val = n.Map.ResolveCustomPropertyValue(cssProp, val)
 				}
 			}
@@ -1156,7 +1156,7 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 					val = cssmodel.SystemColorValue(strings.TrimSpace(d.Val), effectiveDarkScheme(n))
 				}
 			}
-			if val == "" && strings.HasPrefix(prop, "--") {
+			if val == "" && strings.HasPrefix(prop, "--") && n.Map.IsRegisteredCustomProperty(prop) {
 				val = n.Map.ComputedCustomProperty(prop)
 			}
 			if val == "" {
@@ -1185,7 +1185,7 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 			}
 			if av, ok := js.animatedValue(n, prop, val); ok {
 				val = av
-				if strings.HasPrefix(prop, "--") {
+				if strings.HasPrefix(prop, "--") && n.Map.IsRegisteredCustomProperty(prop) {
 					val = n.Map.ResolveCustomPropertyValue(prop, val)
 				}
 			}
@@ -1236,7 +1236,7 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 			}
 			if av, ok := js.animatedValue(n, prop, val); ok {
 				val = av
-				if strings.HasPrefix(prop, "--") {
+				if strings.HasPrefix(prop, "--") && n.Map.IsRegisteredCustomProperty(prop) {
 					val = n.Map.ResolveCustomPropertyValue(prop, val)
 				}
 			}

@@ -805,7 +805,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			}
 			if av, ok := js.animatedValue(n, prop, val); ok {
 				val = av
-				if strings.HasPrefix(prop, "--") {
+				if strings.HasPrefix(prop, "--") && n.Map.IsRegisteredCustomProperty(prop) {
 					val = n.Map.ResolveCustomPropertyValue(prop, val)
 				}
 			}
