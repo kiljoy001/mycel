@@ -226,6 +226,9 @@ func (cs Map) registeredCustomPropertyValue(name string, reg RegisteredProperty)
 			return initial
 		}
 		v = ResolveTreeCounting(cs, v)
+		if strings.Contains(strings.ToLower(v), "random(") {
+			v = ResolveRandom(&cs, name, v)
+		}
 		if ContainsMathFunction(v) {
 			v = SimplifyComputedMath(&cs, name, v)
 		}

@@ -266,6 +266,15 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 			if cssProp == "background-image" && strings.TrimSpace(val) == "" {
 				val = "none"
 			}
+			if strings.HasPrefix(cssProp, "--") && strings.TrimSpace(val) == "" {
+				reg, ok := n.Map.Registered[cssProp]
+				if !ok {
+					reg, ok = cssmodel.JSRegisteredProperty(cssProp)
+				}
+				if !ok || strings.Contains(strings.ToLower(reg.Initial), "random(") {
+					return goja.Undefined()
+				}
+			}
 		} else {
 			decls := parseInlineStyle(n.Attr("style"))
 			for _, d := range decls {

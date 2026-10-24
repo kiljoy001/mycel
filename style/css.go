@@ -38,6 +38,11 @@ type Declaration struct {
 	Specificity cascadia.Specificity
 	Prop        string
 	Val         string
+	// SourceProp and SourceIndex preserve where a longhand value came from
+	// when a shorthand expands into multiple declarations. random() uses this
+	// to keep a stable cache key per source value index.
+	SourceProp  string
+	SourceIndex int
 }
 
 func Preprocess(s string) (bs []byte, ct mycel.ContentType, imports []string, err error) {

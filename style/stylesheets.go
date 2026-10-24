@@ -491,8 +491,9 @@ func expandPaddingShorthand(d Declaration) []Declaration {
 }
 
 func expandBoxShorthand(prefix string, d Declaration) (decls []Declaration) {
-	parts := strings.Fields(d.Val)
+	parts := splitCSSValues(d.Val)
 	var top, right, bottom, left string
+	var topIdx, rightIdx, bottomIdx, leftIdx int
 
 	switch len(parts) {
 	case 1:
@@ -500,29 +501,34 @@ func expandBoxShorthand(prefix string, d Declaration) (decls []Declaration) {
 	case 2:
 		top, bottom = parts[0], parts[0]
 		right, left = parts[1], parts[1]
+		rightIdx, leftIdx = 1, 1
 	case 3:
 		top = parts[0]
 		right, left = parts[1], parts[1]
 		bottom = parts[2]
+		rightIdx, leftIdx, bottomIdx = 1, 1, 2
 	case 4:
 		top, right, bottom, left = parts[0], parts[1], parts[2], parts[3]
+		rightIdx, bottomIdx, leftIdx = 1, 2, 3
 	default:
 		return []Declaration{d}
 	}
 
-	add := func(prop, val string) {
+	add := func(prop, val string, idx int) {
 		decls = append(decls, Declaration{
 			Prop:        prop,
 			Val:         val,
 			Important:   d.Important,
 			Specificity: d.Specificity,
+			SourceProp:  prefix,
+			SourceIndex: idx,
 		})
 	}
 
-	add(prefix+"-top", top)
-	add(prefix+"-right", right)
-	add(prefix+"-bottom", bottom)
-	add(prefix+"-left", left)
+	add(prefix+"-top", top, topIdx)
+	add(prefix+"-right", right, rightIdx)
+	add(prefix+"-bottom", bottom, bottomIdx)
+	add(prefix+"-left", left, leftIdx)
 	return
 }
 
@@ -1601,10 +1607,27 @@ func CanonicalizeColor(cs *Map, val string) string {
 	if strings.HasPrefix(lowVal, "rgb(from ") && strings.HasSuffix(val, ")") {
 		inner := strings.TrimSpace(val[len("rgb(from ") : len(val)-1])
 		fields := strings.Fields(inner)
-		if len(fields) >= 4 && fields[len(fields)-3] == "r" && fields[len(fields)-2] == "g" && fields[len(fields)-1] == "b" {
-			source := strings.Join(fields[:len(fields)-3], " ")
-			if r, g, b, ok := colorChannelRGBA(cs, source); ok {
-				return srgbColorString(float64(r)/255, float64(g)/255, float64(b)/255)
+		if len(fields) >= 4 {
+			last := fields[len(fields)-3:]
+			rf, e1 := strconv.ParseFloat(strings.TrimSuffix(last[0], "%"), 64)
+			gf, e2 := strconv.ParseFloat(strings.TrimSuffix(last[1], "%"), 64)
+			bf, e3 := strconv.ParseFloat(strings.TrimSuffix(last[2], "%"), 64)
+			if e1 == nil && e2 == nil && e3 == nil {
+				source := strings.Join(fields[:len(fields)-3], " ")
+				if _, _, _, ok := colorChannelRGBA(cs, source); ok {
+					if strings.HasSuffix(last[0], "%") {
+						rf *= 2.55
+						gf *= 2.55
+						bf *= 2.55
+					}
+					return srgbColorString(rf/255, gf/255, bf/255)
+				}
+			}
+			if last[0] == "r" && last[1] == "g" && last[2] == "b" {
+				source := strings.Join(fields[:len(fields)-3], " ")
+				if r, g, b, ok := colorChannelRGBA(cs, source); ok {
+					return srgbColorString(float64(r)/255, float64(g)/255, float64(b)/255)
+				}
 			}
 		}
 	}
@@ -3712,8 +3735,35 @@ func (cs Map) Css(propName string) string {
 	if strings.Contains(strings.ToLower(val), "if(") {
 		val = cs.resolveIfValue(val)
 	}
+	if propName == "color" && strings.Contains(strings.ToLower(val), "rgb(from ") {
+		val = SubstituteRelativeColorRandom(&cs, val)
+	}
 	if strings.Contains(strings.ToLower(val), "random(") {
-		val = ResolveRandom(&cs, propName, val)
+		randProp := propName
+		randStart := 0
+		if d, ok := cs.Declarations[propName]; ok && d.SourceProp != "" {
+			randProp = d.SourceProp
+			randStart = d.SourceIndex
+		}
+		val = ResolveRandomFrom(&cs, randProp, randStart, val)
+	}
+	if propName == "font-palette" {
+		return CanonicalizePaletteMix(val)
+	}
+	if propName == "math-depth" {
+		low := strings.ToLower(strings.TrimSpace(val))
+		if strings.HasPrefix(low, "add(") && strings.HasSuffix(val, ")") {
+			inner := strings.TrimSpace(val[len("add(") : len(val)-1])
+			if inner != "" && !strings.Contains(inner, ",") {
+				val = inner
+			}
+		}
+	}
+	if propName == "background-image" {
+		val = canonicalizeImageSetResolutions(val)
+	}
+	if propName == "filter" {
+		val = CanonicalizeFilterColors(&cs, val)
 	}
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(val)), "ident(") {
 		val = ComputedIdentFunction(val)
@@ -3892,6 +3942,15 @@ func (cs Map) Css(propName string) string {
 	}
 	if reNegativeZeroValue.MatchString(strings.TrimSpace(val)) {
 		val = strings.TrimPrefix(strings.TrimSpace(val), "-")
+	}
+	if propName == "background-image" {
+		val = canonicalizeImageSetResolutions(val)
+	}
+	if propName == "filter" {
+		val = CanonicalizeFilterColors(&cs, val)
+	}
+	if propName == "animation-iteration-count" {
+		val = normalizeCommaList(val)
 	}
 	return canonicalizeComputedLength(cs, propName, val)
 }
@@ -4110,4 +4169,156 @@ func inlineFontSize(styleAttr string) float64 {
 		}
 	}
 	return 0
+}
+
+var (
+	reImageSetCalcX      = regexp.MustCompile(`calc\(\s*([0-9.]+)\s*\*\s*([0-9.]+)x\s*\)`)
+	reImageSetCalcXParts = regexp.MustCompile(`calc\(\s*([0-9.]+)\s*\*\s*([0-9.]+)x\s*\)`)
+)
+
+// canonicalizeImageSetResolutions serializes the legacy x resolution unit as
+// dppx inside image-set().
+func canonicalizeImageSetResolutions(v string) string {
+	low := strings.ToLower(v)
+	idx := strings.Index(low, "image-set(")
+	if idx < 0 {
+		return v
+	}
+	end := mathMatchParen(v, idx+len("image-set")-1)
+	if end < 0 {
+		return v
+	}
+	inner := v[idx+len("image-set(") : end]
+	inner = reImageSetCalcX.ReplaceAllStringFunc(inner, func(m string) string {
+		sub := reImageSetCalcXParts.FindStringSubmatch(m)
+		if sub == nil {
+			return m
+		}
+		a, _ := strconv.ParseFloat(sub[1], 64)
+		bx, _ := strconv.ParseFloat(sub[2], 64)
+		return fmt.Sprintf("%gdppx", a*bx)
+	})
+	var b strings.Builder
+	for i := 0; i < len(inner); {
+		if inner[i] >= '0' && inner[i] <= '9' || inner[i] == '.' {
+			j := i
+			for j < len(inner) && (inner[j] >= '0' && inner[j] <= '9' || inner[j] == '.') {
+				j++
+			}
+			if j < len(inner) && (inner[j] == 'x' || inner[j] == 'X') && (j+1 == len(inner) || strings.ContainsRune(" ,)", rune(inner[j+1]))) {
+				b.WriteString(inner[i:j])
+				b.WriteString("dppx")
+				i = j + 1
+				continue
+			}
+			b.WriteString(inner[i:j])
+			i = j
+			continue
+		}
+		b.WriteByte(inner[i])
+		i++
+	}
+	return v[:idx+len("image-set(")] + b.String() + v[end:]
+}
+
+// CanonicalizeFilterColors computes color values used by filter functions.
+func CanonicalizeFilterColors(cs *Map, v string) string {
+	low := strings.ToLower(v)
+	for _, fn := range []string{"drop-shadow("} {
+		for off := 0; ; {
+			idx := strings.Index(low[off:], fn)
+			if idx < 0 {
+				break
+			}
+			idx += off
+			end := mathMatchParen(v, idx+len(fn)-1)
+			if end < 0 {
+				break
+			}
+			inner := v[idx+len(fn) : end]
+			fields := strings.Fields(inner)
+			if len(fields) > 0 {
+				last := fields[len(fields)-1]
+				if c := CanonicalizeColor(cs, last); c != last {
+					c = legacyFilterColor(c)
+					fields = append([]string{c}, fields[:len(fields)-1]...)
+					v = v[:idx+len(fn)] + strings.Join(fields, " ") + v[end:]
+					low = strings.ToLower(v)
+					off = idx + len(fn)
+					continue
+				}
+			}
+			off = end
+		}
+	}
+	v = reFilterRGB.ReplaceAllStringFunc(v, func(m string) string {
+		inner := strings.TrimSpace(m[4 : len(m)-1])
+		if !strings.Contains(inner, ",") {
+			return m
+		}
+		parts := strings.Split(inner, ",")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		return "rgb(" + strings.Join(parts, ", ") + ")"
+	})
+	return v
+}
+
+var reFilterRGB = regexp.MustCompile(`(?i)rgb\([^()]*\)`)
+
+func legacyFilterColor(c string) string {
+	if !strings.HasPrefix(strings.ToLower(c), "rgb(") {
+		return c
+	}
+	inner := strings.TrimSpace(c[4 : len(c)-1])
+	if strings.Contains(inner, ",") {
+		return c
+	}
+	parts := strings.Fields(inner)
+	if len(parts) != 3 {
+		return c
+	}
+	return "rgb(" + strings.Join(parts, ", ") + ")"
+}
+
+func normalizeCommaList(v string) string {
+	parts := splitColorMixArgs(v)
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	return strings.Join(parts, ", ")
+}
+
+var rePaletteCalcPct = regexp.MustCompile(`calc\(\s*([0-9.]+)%\s*\*\s*([0-9.]+)\s*\)`)
+var rePaletteCalcPctRev = regexp.MustCompile(`calc\(\s*([0-9.]+)\s*\*\s*([0-9.]+)%\s*\)`)
+var reTrailingPct = regexp.MustCompile(`(?i)\s+[0-9.]+%\s*$`)
+
+// CanonicalizePaletteMix serializes palette-mix() for computed values.
+func CanonicalizePaletteMix(v string) string {
+	low := strings.ToLower(strings.TrimSpace(v))
+	if !strings.HasPrefix(low, "palette-mix(") || !strings.HasSuffix(v, ")") {
+		return v
+	}
+	inner := v[len("palette-mix(") : len(v)-1]
+	inner = rePaletteCalcPct.ReplaceAllStringFunc(inner, func(m string) string {
+		s := rePaletteCalcPct.FindStringSubmatch(m)
+		a, _ := strconv.ParseFloat(s[1], 64)
+		b, _ := strconv.ParseFloat(s[2], 64)
+		return fmt.Sprintf("%g%%", a*b)
+	})
+	inner = rePaletteCalcPctRev.ReplaceAllStringFunc(inner, func(m string) string {
+		s := rePaletteCalcPctRev.FindStringSubmatch(m)
+		a, _ := strconv.ParseFloat(s[1], 64)
+		b, _ := strconv.ParseFloat(s[2], 64)
+		return fmt.Sprintf("%g%%", a*b)
+	})
+	parts := splitColorMixArgs(inner)
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	if len(parts) >= 3 {
+		parts[len(parts)-1] = reTrailingPct.ReplaceAllString(parts[len(parts)-1], "")
+	}
+	return "palette-mix(" + strings.Join(parts, ", ") + ")"
 }

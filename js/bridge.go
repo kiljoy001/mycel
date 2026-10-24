@@ -1042,6 +1042,12 @@ func (js *JS) setupBridge() {
 		if n == nil {
 			return goja.Null()
 		}
+		// Style computation is lazy in browsers. Newly inserted nodes do not
+		// have a computed map yet; refresh the document so selector matching
+		// sees them before the first getComputedStyle() call.
+		if n.Map.Declarations == nil {
+			js.refreshDocumentStyles()
+		}
 		if len(call.Arguments) > 1 {
 			pseudo := strings.ToLower(strings.TrimSpace(call.Argument(1).String()))
 			pseudo = strings.TrimPrefix(pseudo, ":")

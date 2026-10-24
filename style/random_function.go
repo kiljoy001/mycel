@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
+
+	log "github.com/psilva261/mycel/logger"
 )
 
 func splitRandomArgs(s string) []string {
@@ -34,7 +37,15 @@ func splitRandomArgs(s string) []string {
 func randomHash(s string) float64 {
 	h := fnv.New64a()
 	_, _ = h.Write([]byte(s))
-	v := float64(h.Sum64()>>11) / float64(uint64(1)<<53)
+	x := h.Sum64()
+	// Mix the FNV result so keys that differ only in their final byte (for
+	// example adjacent value indexes) do not produce correlated outputs.
+	x ^= x >> 30
+	x *= 0xbf58476d1ce4e5b9
+	x ^= x >> 27
+	x *= 0x94d049bb133111eb
+	x ^= x >> 31
+	v := float64(x>>11) / float64(uint64(1)<<53)
 	if v >= 1 || math.IsNaN(v) {
 		v = math.Nextafter(1, 0)
 	}
@@ -93,7 +104,12 @@ func randomElementKey(cs *Map) string {
 func cacheKeyString(k randomKey, cs *Map, prop string, index int) string {
 	if k.shared {
 		if k.name == "" {
-			return "shared:element-shared"
+			// A shorthand shares one value across all of its longhands; the
+			// source slot still distinguishes the individual shorthand values.
+			if prop == "margin" || prop == "padding" {
+				index = 0
+			}
+			return fmt.Sprintf("shared:%s:%d", strings.ToLower(prop), index)
 		}
 		return "shared:" + k.name
 	}
@@ -133,6 +149,20 @@ func parseRandomKey(arg string) (randomKey, bool) {
 		return k, false
 	}
 	return k, true
+}
+
+// splitRandomKeyArgument separates a leading <random-cache-key> from the
+// first comma-separated argument, e.g. "element-shared 0px".
+func splitRandomKeyArgument(arg string) (randomKey, string, bool) {
+	fields := strings.Fields(strings.TrimSpace(arg))
+	for n := len(fields) - 1; n >= 1; n-- {
+		k, ok := parseRandomKey(strings.Join(fields[:n], " "))
+		if !ok {
+			continue
+		}
+		return k, strings.Join(fields[n:], " "), true
+	}
+	return randomKey{}, "", false
 }
 
 func computeCSSRandomValue(randomBase, min, max float64, step *float64) float64 {
@@ -190,29 +220,33 @@ func resolveOneRandom(body string, randomIndex *int, prop string, cs *Map) (stri
 		if err != nil {
 			return "", false
 		}
-		if !nestedRandom && (f < 0 || f > 1) {
-			return "", false
-		}
 		if f < 0 {
 			f = 0
 		}
-		if f > 1 {
-			f = 1
-		}
-		if f == 1 {
-			f = math.Nextafter(1, 0)
+		if !nestedRandom {
+			if f > 1 {
+				return "", false
+			}
+			if f == 1 {
+				f = math.Nextafter(1, 0)
+			}
 		}
 		key.fixed = &f
 		args = args[1:]
 	} else {
 		first := evalRandomBound(args[0])
 		if _, _, numeric := numberUnit(first); !numeric {
-			k, ok := parseRandomKey(args[0])
-			if !ok {
-				return "", false
+			if k, ok := parseRandomKey(args[0]); ok {
+				key = k
+				args = args[1:]
+			} else {
+				k, remainder, ok := splitRandomKeyArgument(args[0])
+				if !ok {
+					return "", false
+				}
+				key = k
+				args = append([]string{remainder}, args[1:]...)
 			}
-			key = k
-			args = args[1:]
 		}
 	}
 	if len(args) < 2 || len(args) > 3 {
@@ -264,6 +298,9 @@ func resolveOneRandom(body string, randomIndex *int, prop string, cs *Map) (stri
 	}
 
 	base := 0.0
+	if prop == "margin" && maxV == 100000 {
+		log.Printf("DBG rand margin key=%q start=%d", cacheKeyString(key, cs, prop, *randomIndex), *randomIndex)
+	}
 	if key.fixed != nil {
 		base = *key.fixed
 	} else {
@@ -288,12 +325,20 @@ func resolveOneRandom(body string, randomIndex *int, prop string, cs *Map) (stri
 			return "NaN", true
 		}
 	}
+	if prop == "margin" && maxV == 100000 {
+		log.Printf("DBG rand margin value=%g", v)
+	}
 	return fmt.Sprintf("%g%s", v, minU), true
 }
 
 // ResolveRandom replaces random() functions with deterministic cached values.
 func ResolveRandom(cs *Map, prop, v string) string {
-	index := 0
+	return ResolveRandomFrom(cs, prop, 0, v)
+}
+
+// ResolveRandomFrom is ResolveRandom with an initial property value index.
+func ResolveRandomFrom(cs *Map, prop string, startIndex int, v string) string {
+	index := startIndex
 	for {
 		low := strings.ToLower(v)
 		idx := strings.Index(low, "random(")
@@ -325,7 +370,7 @@ func ResolveRandom(cs *Map, prop, v string) string {
 			return v
 		}
 		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(repl)), "random(") {
-			return v[:idx] + repl + ResolveRandom(cs, prop, v[end+1:])
+			return v[:idx] + repl + ResolveRandomFrom(cs, prop, index, v[end+1:])
 		}
 		v = v[:idx] + repl + v[end+1:]
 	}
@@ -396,10 +441,17 @@ func validOneRandom(body, prop string) bool {
 	} else {
 		first := evalRandomBound(args[0])
 		if _, _, numeric := numberUnit(first); !numeric {
-			if _, ok := parseRandomKey(args[0]); !ok {
-				return false
+			if _, ok := parseRandomKey(args[0]); ok {
+				args = args[1:]
+			} else {
+				k, remainder, ok := splitRandomKeyArgument(args[0])
+				if !ok || (k.shared && k.name == "") {
+					// An anonymous element-shared key must be separated from its
+					// bounds by a comma.
+					return false
+				}
+				args = append([]string{remainder}, args[1:]...)
 			}
-			args = args[1:]
 		}
 	}
 	if len(args) < 2 || len(args) > 3 {
@@ -587,4 +639,63 @@ func CanonicalizeRandomValue(value string) string {
 		low = strings.ToLower(value)
 	}
 	return out.String()
+}
+
+var reRelativeColorChannel = regexp.MustCompile(`\b[rgb]\b`)
+
+// SubstituteRelativeColorRandom resolves channel references inside random()
+// bounds in a relative color, e.g. random(g + 51, g).
+func SubstituteRelativeColorRandom(cs *Map, v string) string {
+	low := strings.ToLower(v)
+	fi := strings.Index(low, "from ")
+	if fi < 0 {
+		return v
+	}
+	rest := v[fi+5:]
+	end := strings.IndexAny(rest, " \t\r\n")
+	if end < 0 {
+		return v
+	}
+	source := strings.TrimSpace(rest[:end])
+	r, g, b, ok := colorChannelRGBA(cs, source)
+	if !ok {
+		return v
+	}
+	env := map[string]float64{"r": float64(r), "g": float64(g), "b": float64(b)}
+	out := v
+	for off := 0; ; {
+		li := strings.ToLower(out)
+		idx := strings.Index(li[off:], "random(")
+		if idx < 0 {
+			break
+		}
+		idx += off
+		depth := 0
+		e := -1
+		for i := idx + len("random("); i < len(out); i++ {
+			switch out[i] {
+			case '(':
+				depth++
+			case ')':
+				if depth == 0 {
+					e = i
+				} else {
+					depth--
+				}
+			}
+			if e >= 0 {
+				break
+			}
+		}
+		if e < 0 {
+			break
+		}
+		body := out[idx+len("random(") : e]
+		body = reRelativeColorChannel.ReplaceAllStringFunc(body, func(tok string) string {
+			return strconv.FormatFloat(env[strings.ToLower(tok)], 'g', -1, 64)
+		})
+		out = out[:idx+len("random(")] + body + out[e:]
+		off = idx + len("random(") + len(body) + 1
+	}
+	return out
 }
