@@ -3644,6 +3644,17 @@ func (cs Map) Css(propName string) string {
 			return fmt.Sprintf("%gpx", cs.FontSize())
 		}
 	}
+	if propName == "font-size" && strings.HasSuffix(strings.TrimSpace(val), "%") {
+		if pct, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(val), "%"), 64); err == nil {
+			base := FontBaseSize
+			if cs.DomTree != nil {
+				if p, ok := cs.DomTree.Parent(); ok {
+					base = p.Style().FontSize()
+				}
+			}
+			return fmt.Sprintf("%gpx", pct*base/100)
+		}
+	}
 	if propName == "font-size" && strings.Contains(val, "var(") {
 		if resolved := cs.ResolveVars(val); strings.Contains(strings.ToLower(resolved), "em") && strings.ContainsAny(resolved, "*/") {
 			// A font-size depending on its own relative-unit cycle computes to
@@ -3703,6 +3714,17 @@ func (cs Map) Css(propName string) string {
 	}
 	if strings.Contains(strings.ToLower(val), "random(") {
 		val = ResolveRandom(&cs, propName, val)
+	}
+	if propName == "font-size" && strings.HasSuffix(strings.TrimSpace(val), "%") {
+		if pct, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(val), "%"), 64); err == nil {
+			base := FontBaseSize
+			if cs.DomTree != nil {
+				if p, ok := cs.DomTree.Parent(); ok {
+					base = p.Style().FontSize()
+				}
+			}
+			val = fmt.Sprintf("%gpx", pct*base/100)
+		}
 	}
 	if propName == "background-image" {
 		lv := strings.ToLower(strings.TrimSpace(val))
