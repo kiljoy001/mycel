@@ -125,7 +125,10 @@ func MatchQuery(mediaQuery string, values map[string]string) (yes bool, err erro
 	return false, nil
 }
 
+var reMqEquals = regexp.MustCompile(`\(\s*([_a-z-][_a-z0-9-]*)\s*=\s*([^)]+)\)`)
+
 func parseQuery(mediaQuery string) (tokens []MediaQuery, err error) {
+	mediaQuery = reMqEquals.ReplaceAllString(mediaQuery, "($1: $2)")
 	parts := strings.Split(mediaQuery, ",")
 	for _, q := range parts {
 		q = strings.TrimSpace(q)

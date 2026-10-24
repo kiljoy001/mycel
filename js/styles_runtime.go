@@ -192,6 +192,7 @@ func (js *JS) refreshDocumentStyles() {
 			parent = sr.ShadowHost.Map
 		}
 		applyForRoot(sr, parent)
+		js.applyShadowTreeRules(doc, sr)
 	}
 }
 
