@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -733,18 +734,11 @@ func formatLinear(m map[string]float64) string {
 			nonZero++
 		}
 	}
-	order := []string{}
-	if _, ok := m["px"]; ok {
-		order = append(order, "px")
-	}
-	if _, ok := m["%"]; ok {
-		order = append(order, "%")
-	}
+	order := make([]string, 0, len(m))
 	for u := range m {
-		if u != "px" && u != "%" {
-			order = append(order, u)
-		}
+		order = append(order, u)
 	}
+	sort.Strings(order)
 	if nonZero == 0 {
 		if _, ok := m["%"]; ok {
 			return "0%"
@@ -753,12 +747,9 @@ func formatLinear(m map[string]float64) string {
 			return formatNumUnit(0, order[0])
 		}
 	}
-	if nonZero <= 1 {
+	if nonZero <= 1 && len(order) <= 1 {
 		for _, u := range order {
 			if n := m[u]; n != 0 || nonZero == 0 {
-				if nonZero == 0 && u != order[0] {
-					continue
-				}
 				return formatNumUnit(n, u)
 			}
 		}
