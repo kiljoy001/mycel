@@ -194,6 +194,16 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 			if cssProp == "display" && n.HasAttr("hidden") {
 				val = "none"
 			}
+			if cssProp == "width" {
+				if w, ok := flexItemUsedWidth(n); ok {
+					val = w
+				}
+			}
+			if cssProp == "height" {
+				if h, ok := flexItemUsedHeight(n); ok {
+					val = h
+				}
+			}
 			if av, ok := js.animatedValue(n, cssProp, val); ok {
 				val = av
 			}
@@ -1157,6 +1167,16 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 				!strings.Contains(strings.ToLower(n.Attr("style")), "color") {
 				val = cssmodel.SystemColorValue("LinkText", effectiveDarkScheme(n))
 			}
+			if prop == "width" {
+				if w, ok := flexItemUsedWidth(n); ok {
+					val = w
+				}
+			}
+			if prop == "height" {
+				if h, ok := flexItemUsedHeight(n); ok {
+					val = h
+				}
+			}
 			if av, ok := js.animatedValue(n, prop, val); ok {
 				val = av
 			}
@@ -1193,6 +1213,16 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 				}
 				if val == "" {
 					val = n.Css(prop)
+				}
+			}
+			if prop == "width" {
+				if w, ok := flexItemUsedWidth(n); ok {
+					val = w
+				}
+			}
+			if prop == "height" {
+				if h, ok := flexItemUsedHeight(n); ok {
+					val = h
 				}
 			}
 			if av, ok := js.animatedValue(n, prop, val); ok {

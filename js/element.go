@@ -790,6 +790,16 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 					val = n.Css(prop)
 				}
 			}
+			if prop == "width" {
+				if w, ok := flexItemUsedWidth(n); ok {
+					val = w
+				}
+			}
+			if prop == "height" {
+				if h, ok := flexItemUsedHeight(n); ok {
+					val = h
+				}
+			}
 			if av, ok := js.animatedValue(n, prop, val); ok {
 				val = av
 			}
