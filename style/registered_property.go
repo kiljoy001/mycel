@@ -225,6 +225,10 @@ func (cs Map) registeredCustomPropertyValue(name string, reg RegisteredProperty)
 			}
 			return initial
 		}
+		v = ResolveTreeCounting(cs, v)
+		if ContainsMathFunction(v) {
+			v = SimplifyComputedMath(&cs, name, v)
+		}
 		v = cs.normalizeRegisteredValue(reg, v)
 		if !registeredValueValid(cs, reg.Syntax, v) {
 			return initial
@@ -278,4 +282,28 @@ func (cs Map) registeredValuesEqual(reg RegisteredProperty, a, b string) bool {
 		return ifValuesEqual(cs, a, b) || strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 	}
 	return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
+}
+
+// ComputedCustomProperty resolves, substitutes, and canonicalizes a custom
+// property value for getComputedStyle().
+func (cs Map) ComputedCustomProperty(name string) string {
+	name = strings.TrimSpace(name)
+	v := strings.TrimSpace(cs.customPropertyValue(name))
+	if v == "" {
+		return ""
+	}
+	v = cs.ResolveVars(v)
+	v = ResolveTreeCounting(cs, v)
+	if strings.Contains(strings.ToLower(v), "random(") {
+		v = ResolveRandom(&cs, name, v)
+	}
+	if ContainsMathFunction(v) {
+		v = SimplifyComputedMath(&cs, name, v)
+	}
+	if reg, ok := cs.Registered[name]; ok {
+		v = cs.normalizeRegisteredValue(reg, v)
+	} else if reg, ok := JSRegisteredProperty(name); ok {
+		v = cs.normalizeRegisteredValue(reg, v)
+	}
+	return v
 }

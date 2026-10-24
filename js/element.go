@@ -786,6 +786,9 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 						val = canon
 					}
 				}
+				if val == "" && strings.HasPrefix(prop, "--") {
+					val = n.Map.ComputedCustomProperty(prop)
+				}
 				if val == "" {
 					val = n.Css(prop)
 				}

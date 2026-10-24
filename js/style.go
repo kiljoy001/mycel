@@ -1153,6 +1153,9 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 					val = cssmodel.SystemColorValue(strings.TrimSpace(d.Val), effectiveDarkScheme(n))
 				}
 			}
+			if val == "" && strings.HasPrefix(prop, "--") {
+				val = n.Map.ComputedCustomProperty(prop)
+			}
 			if val == "" {
 				val = n.Css(prop)
 			}
