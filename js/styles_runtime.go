@@ -628,12 +628,25 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		return
 	}
 	if strings.HasPrefix(prop, "--") {
-		if strings.Contains(strings.ToLower(val), "attr(") {
+		if strings.Contains(strings.ToLower(val), "attr(") && !strings.Contains(strings.ToLower(val), "if(") {
 			resolved, ok := js.resolveAttrFunction(n, prop, val)
-			if !ok {
-				return
+			if attrValueReferencesProperty(n, val, prop, map[string]bool{}) {
+				// Keep attr() that depends on this same custom property so the
+				// cycle is detected during computed-value resolution.
+			} else if !ok {
+				if !attrValueReferencesCustomProperty(n, val, map[string]bool{}) {
+					return
+				}
+			} else if resolved == "" && attrValueReferencesCustomProperty(n, val, map[string]bool{}) {
+				// Preserve the original attr() when it resolves through a
+				// custom-property cycle to an empty value.
+			} else if strings.Contains(strings.ToLower(resolved), "attr(") || strings.Contains(strings.ToLower(resolved), "var(") {
+				// An unresolved substitution is a cycle; setting the property
+				// has no effect.
+				val = ""
+			} else {
+				val = resolved
 			}
-			val = resolved
 		}
 		decls := parseInlineStyle(n.Attr("style"))
 		if val == "" {

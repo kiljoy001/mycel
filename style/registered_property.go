@@ -172,7 +172,7 @@ func (cs Map) resolveCustomAttr(v string) string {
 	}
 	name := inner
 	typeArg := ""
-	if sp := strings.IndexAny(inner, " \t\r\n"); sp > 0 {
+	if sp := strings.IndexAny(inner, " \t\r\n,"); sp > 0 {
 		name = strings.TrimSpace(inner[:sp])
 		rest := strings.TrimSpace(inner[sp:])
 		if i := strings.Index(strings.ToLower(rest), "type("); i >= 0 {

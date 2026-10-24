@@ -102,8 +102,27 @@ func splitTopLevelWord(s, word string) []string {
 	return out
 }
 
+func (cs Map) customStackHas(name string) bool {
+	for _, n := range cs.CustomStack {
+		if n == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (cs Map) markCustomCycle() string {
+	if cs.CustomCycle != nil {
+		*cs.CustomCycle = true
+	}
+	return ""
+}
+
 func (cs Map) customPropertyValue(name string) string {
 	name = strings.TrimSpace(name)
+	if cs.customStackHas(name) {
+		return cs.markCustomCycle()
+	}
 	if reg, ok := cs.Registered[name]; ok {
 		return cs.registeredCustomPropertyValue(name, reg)
 	}
@@ -119,7 +138,32 @@ func (cs Map) customPropertyValue(name string) string {
 				}
 			}
 		}
-		return cs.resolveCustomAttr(v)
+		if cs.customValueDependsOnStack(v, map[string]bool{}) {
+			return cs.markCustomCycle()
+		}
+		if strings.Contains(v, "var(") {
+			v = cs.ResolveVars(v)
+			if cs.CustomCycle != nil && *cs.CustomCycle {
+				return ""
+			}
+		}
+		v = cs.resolveCustomAttr(v)
+		if strings.Contains(strings.ToLower(v), "if(") {
+			v = cs.resolveIfValue(v)
+			if cs.CustomCycle != nil && *cs.CustomCycle {
+				return ""
+			}
+			v = cs.resolveCustomAttr(v)
+		}
+		if cs.customValueDependsOnStack(v, map[string]bool{}) {
+			return cs.markCustomCycle()
+		}
+		lowv := strings.ToLower(v)
+		if strings.Contains(lowv, "attr(") || strings.Contains(lowv, "var(") {
+			// Unresolved substitutions indicate a local dependency cycle.
+			return ""
+		}
+		return v
 	}
 	if cs.DomTree != nil {
 		if p, ok := cs.DomTree.Parent(); ok {
@@ -348,6 +392,10 @@ func (cs Map) evalIfExpr(expr string) bool {
 			} else if e[i] == ':' && depth == 0 {
 				name := strings.TrimSpace(e[:i])
 				expected := strings.TrimSpace(e[i+1:])
+				if cs.customValueDependsOnStack(expected, map[string]bool{}) {
+					cs.markCustomCycle()
+					return false
+				}
 				expected = cs.resolveCustomAttr(strings.TrimSpace(cs.ResolveVars(expected)))
 				actual := cs.customPropertyValue(name)
 				if reg, ok := cs.Registered[name]; ok {
@@ -659,6 +707,9 @@ func (cs Map) resolveIfValue(v string) string {
 		var chosen string
 		for i, cond := range conds {
 			if strings.EqualFold(strings.TrimSpace(cond), "else") || cs.ifCondition(cond) {
+				if cs.CustomCycle != nil && *cs.CustomCycle {
+					return ""
+				}
 				chosen = vals[i]
 				break
 			}
@@ -790,4 +841,54 @@ func (cs Map) validStyleQuery(q string) bool {
 
 func (cs Map) ifCondition(cond string) bool {
 	return cs.evalIfExpr(cond)
+}
+
+// customValueDependsOnStack reports whether v refers, directly or through
+// var()/attr() dependencies, to a custom property currently being computed.
+func (cs Map) customValueDependsOnStack(v string, seen map[string]bool) bool {
+	low := strings.ToLower(v)
+	for _, fn := range []string{"var(", "attr("} {
+		for off := 0; ; {
+			idx := strings.Index(low[off:], fn)
+			if idx < 0 {
+				break
+			}
+			idx += off
+			end := mathMatchParen(v, idx+len(fn)-1)
+			if end < 0 {
+				break
+			}
+			body := strings.TrimSpace(v[idx+len(fn) : end])
+			if fn == "var(" {
+				name := body
+				if i := strings.Index(body, ","); i >= 0 {
+					name = strings.TrimSpace(body[:i])
+				}
+				if cs.customStackHas(name) {
+					return true
+				}
+				if !seen[name] {
+					seen[name] = true
+					if raw := cs.RawCss(name); raw != "" && cs.customValueDependsOnStack(raw, seen) {
+						return true
+					}
+				}
+			} else if cs.DomTree != nil {
+				name := body
+				if i := strings.IndexAny(name, " \t\r\n,"); i >= 0 {
+					name = name[:i]
+				}
+				if el, ok := cs.DomTree.(interface{ Attr(string) string }); ok && !seen["@"+name] {
+					if val := el.Attr(name); val != "" {
+						seen["@"+name] = true
+						if cs.customValueDependsOnStack(val, seen) {
+							return true
+						}
+					}
+				}
+			}
+			off = end
+		}
+	}
+	return false
 }

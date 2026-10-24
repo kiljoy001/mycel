@@ -1016,6 +1016,11 @@ type Map struct {
 	ViewportWidth      int
 	ViewportHeight     int
 	DomTree            `json:"-"`
+	// CustomStack tracks custom properties currently being computed so
+	// var()/attr()/if() cycles can be detected. CustomCycle is shared by
+	// value copies of the map.
+	CustomStack []string
+	CustomCycle *bool
 }
 
 func (cs Map) Styled(hovered bool) Map {
@@ -3597,6 +3602,61 @@ func physicalLogicalProperty(cs Map, prop string) string {
 }
 
 func (cs Map) Css(propName string) string {
+	if strings.HasPrefix(propName, "--") {
+		for _, n := range cs.CustomStack {
+			if n == propName {
+				if cs.CustomCycle != nil {
+					*cs.CustomCycle = true
+				}
+				return ""
+			}
+		}
+		cycle := false
+		if cs.CustomCycle == nil {
+			cs.CustomCycle = &cycle
+		}
+		stack := append([]string{}, cs.CustomStack...)
+		cs.CustomStack = append(stack, propName)
+		// if() must choose a branch before var() substitution so cycles in
+		// unused branches do not invalidate the declaration.
+		if raw := cs.RawCss(propName); strings.Contains(strings.ToLower(raw), "if(") {
+			chosen := cs.resolveIfValue(raw)
+			if cs.CustomCycle != nil && *cs.CustomCycle {
+				return ""
+			}
+			if chosen != raw {
+				decls := make(map[string]Declaration, len(cs.Declarations))
+				for k, v := range cs.Declarations {
+					decls[k] = v
+				}
+				d := decls[propName]
+				d.Val = chosen
+				decls[propName] = d
+				cs.Declarations = decls
+			}
+		}
+		res := cs.cssInternal(propName)
+		if cs.CustomCycle != nil && *cs.CustomCycle {
+			return ""
+		}
+		if cs.customValueDependsOnStack(res, map[string]bool{}) {
+			if cs.CustomCycle != nil {
+				*cs.CustomCycle = true
+			}
+			return ""
+		}
+		if strings.Contains(strings.ToLower(res), "attr(") && !strings.Contains(strings.ToLower(res), "if(") {
+			res = cs.customPropertyValue(propName)
+			if cs.CustomCycle != nil && *cs.CustomCycle {
+				return ""
+			}
+		}
+		return res
+	}
+	return cs.cssInternal(propName)
+}
+
+func (cs Map) cssInternal(propName string) string {
 	val := StripCSSComments(cs.RawCss(propName))
 	if propName == "background-image" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(val)), "url(") {
 		val = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(val), ";"))
@@ -4014,8 +4074,15 @@ func (cs Map) resolveVarsInternal(val string, activeVars map[string]bool) string
 		varName = strings.TrimSpace(content)
 	}
 
+	if cs.customStackHas(varName) {
+		// Circular dependency with the custom property currently being
+		// computed invalidates the whole value.
+		if cs.CustomCycle != nil {
+			*cs.CustomCycle = true
+		}
+		return ""
+	}
 	if activeVars[varName] {
-		// Circular dependency detected
 		return ""
 	}
 

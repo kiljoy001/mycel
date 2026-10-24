@@ -215,6 +215,7 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 	}
 	res := value
 	iterations := 0
+	fallbackFromAttr := false
 	for {
 		iterations++
 		if iterations > 64 || len(res) > 1<<20 {
@@ -326,11 +327,25 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 		}
 		substitutionInvalid := false
 		if attrPresent {
-			if strings.Contains(strings.ToLower(attrVal), "var(") {
+			if containsUnquotedCSSFunction(attrVal, "var(") {
 				attrVal = n.Map.ResolveVars(attrVal)
 			}
-			if strings.Contains(strings.ToLower(attrVal), "var(") || strings.Contains(strings.ToLower(attrVal), "attr(") {
+			if containsUnquotedCSSFunction(attrVal, "var(") || containsUnquotedCSSFunction(attrVal, "attr(") {
 				substitutionInvalid = true
+			}
+		}
+		if attrPresent && typeArg != "" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(attrVal)), "attr(") && !containsUnquotedCSSFunction(attrVal, "attr(") {
+			substitutionInvalid = true
+		}
+		if attrPresent && substitutionInvalid {
+			if fallback != "" {
+				attrVal = fallback
+				if strings.HasPrefix(strings.ToLower(strings.TrimSpace(fallback)), "attr(") {
+					fallbackFromAttr = true
+				}
+				substitutionInvalid = false
+			} else {
+				return "", false
 			}
 		}
 		if typeArg != "" {
@@ -368,6 +383,9 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 				}
 			}
 		}
+		if fallbackFromAttr && isBareCSSIdent(attrVal) {
+			attrVal = strconv.Quote(attrVal)
+		}
 		if strings.HasPrefix(typeArg, "<") {
 			typ := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(typeArg, "<"), ">"))
 			if typ == "string" && prop == "content" {
@@ -383,4 +401,129 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 		res = res[:idx] + attrVal + res[end+1:]
 	}
 	return res, true
+}
+
+func attrValueReferencesCustomProperty(n *nodes.Node, v string, seen map[string]bool) bool {
+	if n == nil {
+		return false
+	}
+	low := strings.ToLower(v)
+	for off := 0; ; {
+		idx := strings.Index(low[off:], "attr(")
+		if idx < 0 {
+			return false
+		}
+		idx += off
+		end := attrParenEnd(v, idx+len("attr")-1)
+		if end < 0 {
+			return false
+		}
+		body := strings.TrimSpace(v[idx+len("attr(") : end])
+		fields := strings.Fields(body)
+		if len(fields) > 0 {
+			name := fields[0]
+			if !seen[name] {
+				seen[name] = true
+				av := n.Attr(name)
+				if strings.Contains(strings.ToLower(av), "var(--") || attrValueReferencesCustomProperty(n, av, seen) {
+					return true
+				}
+			}
+		}
+		off = end
+	}
+}
+
+func attrParenEnd(s string, open int) int {
+	depth := 0
+	for i := open; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func attrValueReferencesProperty(n *nodes.Node, v, prop string, seen map[string]bool) bool {
+	if n == nil || prop == "" {
+		return false
+	}
+	low := strings.ToLower(v)
+	prop = strings.ToLower(strings.TrimSpace(prop))
+	for off := 0; ; {
+		idx := strings.Index(low[off:], "attr(")
+		if idx < 0 {
+			return false
+		}
+		idx += off
+		end := attrParenEnd(v, idx+len("attr")-1)
+		if end < 0 {
+			return false
+		}
+		body := strings.TrimSpace(v[idx+len("attr(") : end])
+		fields := strings.Fields(body)
+		if len(fields) > 0 {
+			name := fields[0]
+			if !seen[name] {
+				seen[name] = true
+				av := strings.ToLower(n.Attr(name))
+				for _, sep := range []string{")", ",", " "} {
+					if strings.Contains(av, "var("+prop+sep) {
+						return true
+					}
+				}
+				if attrValueReferencesProperty(n, av, prop, seen) {
+					return true
+				}
+			}
+		}
+		off = end
+	}
+}
+
+func isBareCSSIdent(v string) bool {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return false
+	}
+	for i, r := range v {
+		if r == '-' || r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || (i > 0 && r >= '0' && r <= '9') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func containsUnquotedCSSFunction(v, fn string) bool {
+	low := strings.ToLower(v)
+	inQuote := byte(0)
+	for i := 0; i < len(v); i++ {
+		if inQuote != 0 {
+			if v[i] == '\\' {
+				i++
+				continue
+			}
+			if v[i] == inQuote {
+				inQuote = 0
+			}
+			continue
+		}
+		if v[i] == '\'' || v[i] == '"' {
+			inQuote = v[i]
+			continue
+		}
+		if strings.HasPrefix(low[i:], fn) {
+			if attrParenEnd(v, i+len(fn)-1) >= 0 {
+				return true
+			}
+		}
+	}
+	return false
 }
