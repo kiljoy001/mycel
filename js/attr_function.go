@@ -138,7 +138,19 @@ func attrTypeMatches(alt, v string) bool {
 			}
 			return false
 		case "time":
-			return strings.HasSuffix(strings.ToLower(strings.TrimSpace(v)), "ms") || strings.HasSuffix(strings.ToLower(strings.TrimSpace(v)), "s")
+			lv := strings.ToLower(strings.TrimSpace(v))
+			if strings.ContainsAny(lv, " \t\r\n") {
+				return false
+			}
+			if strings.HasSuffix(lv, "ms") {
+				_, err := strconv.ParseFloat(strings.TrimSuffix(lv, "ms"), 64)
+				return err == nil
+			}
+			if strings.HasSuffix(lv, "s") {
+				_, err := strconv.ParseFloat(strings.TrimSuffix(lv, "s"), 64)
+				return err == nil
+			}
+			return false
 		case "resolution":
 			lv := strings.ToLower(strings.TrimSpace(v))
 			return strings.HasSuffix(lv, "dpi") || strings.HasSuffix(lv, "dpcm") || strings.HasSuffix(lv, "dppx")
@@ -160,15 +172,23 @@ func attrTypeMatches(alt, v string) bool {
 }
 
 func attrTypeValid(typeArg, v string) bool {
+	if strings.Contains(typeArg, "< ") || strings.Contains(typeArg, " >") {
+		return false
+	}
 	if strings.Contains(strings.ToLower(v), "var(") || strings.Contains(strings.ToLower(v), "attr(") {
 		return true
 	}
 	alts, ok := attrAlternatives(typeArg)
 	if !ok {
-		return true
+		return false
 	}
 	for _, a := range alts {
 		if attrTypeMatches(a, v) {
+			return true
+		}
+		trimmed := strings.TrimSpace(a)
+		if !strings.HasPrefix(trimmed, "<") && !strings.HasSuffix(trimmed, ">") {
+			// Unknown type names behave as an unrestricted type.
 			return true
 		}
 	}
@@ -249,6 +269,8 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 		for _, f := range strings.Fields(rest) {
 			if strings.EqualFold(f, "raw-string") {
 				rawString = true
+			} else if strings.EqualFold(f, "string") {
+				return "", false
 			} else if f != "" {
 				unit = f
 			}
