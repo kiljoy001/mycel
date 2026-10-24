@@ -2234,14 +2234,38 @@ func NormalizeMediaQueryCondition(cond string) string {
 	}
 	parts := splitTopLevelComma(cond)
 	for i, p := range parts {
-		q := strings.ToLower(strings.Join(strings.Fields(strings.TrimSpace(p)), " "))
-		if strings.HasPrefix(q, "all and ") {
-			q = strings.TrimSpace(strings.TrimPrefix(q, "all and "))
+		q := strings.Join(strings.Fields(strings.TrimSpace(p)), " ")
+		fields := strings.Fields(q)
+		if len(fields) > 0 {
+			lowerTok := func(tok string) string {
+				switch strings.ToLower(tok) {
+				case "all", "print", "screen", "speech", "not", "only", "and", "or":
+					return strings.ToLower(tok)
+				}
+				return tok
+			}
+			for j := range fields {
+				fields[j] = lowerTok(fields[j])
+			}
+			q = strings.Join(fields, " ")
+			if strings.HasPrefix(strings.ToLower(q), "all and ") {
+				q = strings.TrimSpace(q[len("all and "):])
+			}
 		}
-		reFeature := regexp.MustCompile(`\(\s*([a-z-]+)\s*:\s*([^)]+?)\s*\)`)
+		reFeature := regexp.MustCompile(`\(\s*([a-zA-Z-]+)\s*:\s*([^)]+?)\s*\)`)
 		q = reFeature.ReplaceAllStringFunc(q, func(m string) string {
 			sub := reFeature.FindStringSubmatch(m)
-			return "(" + sub[1] + ": " + strings.TrimSpace(sub[2]) + ")"
+			return "(" + strings.ToLower(sub[1]) + ": " + strings.TrimSpace(sub[2]) + ")"
+		})
+		reRange := regexp.MustCompile(`\(\s*([a-zA-Z-]+)\s*([<>=]+)\s*([^)]+?)\s*\)`)
+		q = reRange.ReplaceAllStringFunc(q, func(m string) string {
+			sub := reRange.FindStringSubmatch(m)
+			return "(" + strings.ToLower(sub[1]) + " " + sub[2] + " " + strings.TrimSpace(sub[3]) + ")"
+		})
+		rePlain := regexp.MustCompile(`\(\s*([a-zA-Z-]+)\s*\)`)
+		q = rePlain.ReplaceAllStringFunc(q, func(m string) string {
+			sub := rePlain.FindStringSubmatch(m)
+			return "(" + strings.ToLower(sub[1]) + ")"
 		})
 		parts[i] = q
 	}
