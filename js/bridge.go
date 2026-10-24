@@ -46,6 +46,7 @@ func (js *JS) setupBridge() {
 	js.nodeCache[js.Root] = doc
 	vm.Set("document", doc)
 	js.Document = doc
+	js.initFontFaceAPI(vm, doc)
 
 	// caretRangeFromPoint
 	doc.Set("caretRangeFromPoint", func(call goja.FunctionCall) goja.Value {
@@ -1131,4 +1132,49 @@ func sameOrigin(u1, u2 *url.URL) bool {
 		return true
 	}
 	return u1.Scheme == u2.Scheme && u1.Host == u2.Host
+}
+
+func (js *JS) initFontFaceAPI(vm *goja.Runtime, doc *goja.Object) {
+	if vm.Get("FontFace") != nil && !goja.IsUndefined(vm.Get("FontFace")) {
+		return
+	}
+	makeReady := func(v interface{}) *goja.Promise {
+		p, resolve, _ := vm.NewPromise()
+		_ = resolve(v)
+		return p
+	}
+	ctor := func(call goja.ConstructorCall) *goja.Object {
+		obj := call.This
+		family := ""
+		source := ""
+		if len(call.Arguments) > 0 {
+			family = call.Argument(0).String()
+		}
+		if len(call.Arguments) > 1 {
+			source = call.Argument(1).String()
+		}
+		obj.Set("family", family)
+		obj.Set("source", source)
+		obj.Set("status", "loaded")
+		obj.Set("loaded", makeReady(obj))
+		obj.Set("load", func(call goja.FunctionCall) goja.Value { return obj.Get("loaded") })
+		return obj
+	}
+	vm.Set("FontFace", ctor)
+
+	fonts := vm.NewObject()
+	fonts.Set("status", "loaded")
+	fonts.Set("ready", makeReady(nil))
+	fonts.Set("add", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) > 0 {
+			return call.Argument(0)
+		}
+		return goja.Undefined()
+	})
+	fonts.Set("delete", func(call goja.FunctionCall) goja.Value { return vm.ToValue(false) })
+	fonts.Set("has", func(call goja.FunctionCall) goja.Value { return vm.ToValue(false) })
+	fonts.Set("clear", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
+	fonts.Set("load", func(call goja.FunctionCall) goja.Value { return vm.ToValue(makeReady(nil)) })
+	fonts.Set("forEach", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
+	doc.Set("fonts", fonts)
 }

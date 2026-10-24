@@ -638,6 +638,28 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 	}
 	scanTimeoutMeta(doc)
 
+	// Match the WPT browser default font size for relative-unit tests.
+	var ensureHead func(*html.Node) *html.Node
+	ensureHead = func(n *html.Node) *html.Node {
+		if n == nil {
+			return nil
+		}
+		if n.Type == html.ElementNode && strings.EqualFold(n.Data, "head") {
+			return n
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			if h := ensureHead(c); h != nil {
+				return h
+			}
+		}
+		return nil
+	}
+	if head := ensureHead(doc); head != nil {
+		styleNode := &html.Node{Type: html.ElementNode, Data: "style"}
+		styleNode.AppendChild(&html.Node{Type: html.TextNode, Data: "html { font-size: 16px; }"})
+		head.AppendChild(styleNode)
+	}
+
 	nt := nodes.NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
 	nodeByHTML := make(map[*html.Node]*nodes.Node)
 	nt.Traverse(func(_ int, n *nodes.Node) {
