@@ -107,6 +107,9 @@ func (cs Map) customPropertyValue(name string) string {
 	if reg, ok := cs.Registered[name]; ok {
 		return cs.registeredCustomPropertyValue(name, reg)
 	}
+	if reg, ok := JSRegisteredProperty(name); ok {
+		return cs.registeredCustomPropertyValue(name, reg)
+	}
 	if d, ok := cs.Declarations[name]; ok {
 		v := strings.TrimSpace(d.Val)
 		if strings.EqualFold(v, "inherit") || strings.EqualFold(v, "unset") {

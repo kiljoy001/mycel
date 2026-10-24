@@ -170,6 +170,14 @@ func MergeNodeMaps(m, addOn map[*html.Node]Map) {
 func ParseRegisteredProperties(cssText string) map[string]RegisteredProperty {
 	low := strings.ToLower(cssText)
 	var out map[string]RegisteredProperty
+	jsRegisteredMu.RLock()
+	for k, v := range jsRegisteredProps {
+		if out == nil {
+			out = make(map[string]RegisteredProperty)
+		}
+		out[k] = v
+	}
+	jsRegisteredMu.RUnlock()
 	for pos := 0; pos < len(cssText); {
 		i := strings.Index(low[pos:], "@property")
 		if i < 0 {

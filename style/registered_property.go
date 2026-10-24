@@ -4,7 +4,34 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync"
 )
+
+var jsRegisteredMu sync.RWMutex
+var jsRegisteredProps = map[string]RegisteredProperty{}
+
+func RegisterJSProperty(name, syntax string, inherits bool, initial string) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return
+	}
+	jsRegisteredMu.Lock()
+	jsRegisteredProps[name] = RegisteredProperty{Syntax: strings.Trim(strings.TrimSpace(syntax), `"'`), Inherits: inherits, Initial: initial, HasInitial: true}
+	jsRegisteredMu.Unlock()
+}
+
+func JSRegisteredProperty(name string) (RegisteredProperty, bool) {
+	jsRegisteredMu.RLock()
+	r, ok := jsRegisteredProps[name]
+	jsRegisteredMu.RUnlock()
+	return r, ok
+}
+
+func resetJSRegisteredProperties() {
+	jsRegisteredMu.Lock()
+	jsRegisteredProps = map[string]RegisteredProperty{}
+	jsRegisteredMu.Unlock()
+}
 
 func (cs Map) registeredInitial(reg RegisteredProperty) string {
 	if reg.HasInitial {

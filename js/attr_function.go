@@ -258,6 +258,9 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 			unit = ""
 		}
 		_ = spec
+		if typeArg == "" && !rawString {
+			// Untyped attr() produces a string token.
+		}
 		attrPresent := n.HasAttr(attrName)
 		attrVal := ""
 		if attrPresent {
@@ -289,6 +292,9 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 			} else {
 				return "", false
 			}
+		}
+		if typeArg == "" && !rawString && attrVal != "" && !strings.HasPrefix(attrVal, "\"") && !strings.HasPrefix(attrVal, "'") {
+			attrVal = strconv.Quote(attrVal)
 		}
 		if strings.HasPrefix(typeArg, "<") {
 			typ := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(typeArg, "<"), ">"))

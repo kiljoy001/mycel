@@ -435,3 +435,105 @@ func ResolveViewportPercentMath(cs *Map, prop, value string) string {
 	}
 	return value
 }
+
+var reTypedOMRelativeLength = regexp.MustCompile(`-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vmin|vmax|vi|vb|cm|mm|q|in|pt|pc)`)
+
+func replaceTypedOMRelativeLengths(cs *Map, expr string) string {
+	return reTypedOMRelativeLength.ReplaceAllStringFunc(expr, func(tok string) string {
+		if f, unit, err := ParseLength(cs, tok); err == nil && unit != "%" {
+			return strconv.FormatFloat(f, 'g', -1, 64) + "px"
+		}
+		return tok
+	})
+}
+
+func simplifyTypedOMMinMax(expr string) string {
+	low := strings.ToLower(strings.TrimSpace(expr))
+	for _, fn := range []string{"min", "max"} {
+		if !strings.HasPrefix(low, fn+"(") || !strings.HasSuffix(expr, ")") {
+			continue
+		}
+		inner := strings.TrimSpace(expr[len(fn)+1 : len(expr)-1])
+		parts := splitTopLevelArgs(inner)
+		if len(parts) < 2 {
+			return expr
+		}
+		vals := make([]float64, 0, len(parts))
+		for _, p := range parts {
+			if !strings.HasSuffix(strings.TrimSpace(p), "px") {
+				return expr
+			}
+			f, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(p), "px"), 64)
+			if err != nil {
+				return expr
+			}
+			vals = append(vals, f)
+		}
+		best := vals[0]
+		for _, v := range vals[1:] {
+			if (fn == "min" && v < best) || (fn == "max" && v > best) {
+				best = v
+			}
+		}
+		return strconv.FormatFloat(best, 'g', -1, 64) + "px"
+	}
+	return expr
+}
+
+func normalizeTypedOMCalcSize(cs *Map, prop, value string) string {
+	v := strings.TrimSpace(value)
+	low := strings.ToLower(v)
+	idx := strings.Index(low, "calc-size(")
+	if idx < 0 {
+		return v
+	}
+	depth, end := 0, -1
+	for i := idx + len("calc-size("); i < len(v); i++ {
+		switch v[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth == 0 {
+				end = i
+			} else {
+				depth--
+			}
+		}
+		if end >= 0 {
+			break
+		}
+	}
+	if end < 0 {
+		return v
+	}
+	parts := splitCalcSizeArgs(v[idx+len("calc-size(") : end])
+	if len(parts) != 2 {
+		return v
+	}
+	basis := strings.TrimSpace(parts[0])
+	if strings.Contains(strings.ToLower(basis), "calc-size(") {
+		if cb, ok := CanonicalSizing(prop, basis); ok {
+			basis = normalizeTypedOMCalcSize(cs, prop, cb)
+		} else {
+			basis = normalizeTypedOMCalcSize(cs, prop, basis)
+		}
+	}
+	expr := replaceTypedOMRelativeLengths(cs, strings.TrimSpace(parts[1]))
+	expr = simplifyTypedOMMinMax(expr)
+	if strings.HasSuffix(expr, "* size") {
+		coef := strings.TrimSpace(strings.TrimSuffix(expr, "* size"))
+		if strings.Contains(coef, ".") {
+			expr = "(" + expr + ")"
+		}
+	}
+	return v[:idx] + "calc-size(" + basis + ", " + expr + ")" + normalizeTypedOMCalcSize(cs, prop, v[end+1:])
+}
+
+// CanonicalizeTypedOMCalcSize returns the computedStyleMap serialization of a
+// calc-size() value.
+func CanonicalizeTypedOMCalcSize(cs *Map, prop, raw string) string {
+	if canon, ok := CanonicalSizing(prop, raw); ok {
+		return normalizeTypedOMCalcSize(cs, prop, canon)
+	}
+	return ""
+}

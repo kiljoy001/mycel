@@ -781,7 +781,14 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			}
 			val := inheritedSystemColor(n, prop)
 			if val == "" {
-				val = n.Css(prop)
+				if raw := n.Map.RawCss(prop); strings.Contains(strings.ToLower(raw), "calc-size(") {
+					if canon := style.CanonicalizeTypedOMCalcSize(&n.Map, prop, raw); canon != "" {
+						val = canon
+					}
+				}
+				if val == "" {
+					val = n.Css(prop)
+				}
 			}
 			if av, ok := js.animatedValue(n, prop, val); ok {
 				val = av

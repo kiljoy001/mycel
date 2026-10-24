@@ -1093,6 +1093,25 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 		}
 		return vm.ToValue(false)
 	})
+	cssNS.Set("registerProperty", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			return goja.Undefined()
+		}
+		obj := call.Argument(0).ToObject(vm)
+		name := strings.TrimSpace(obj.Get("name").String())
+		syntax := strings.TrimSpace(obj.Get("syntax").String())
+		initial := ""
+		if v := obj.Get("initialValue"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+			initial = v.String()
+		}
+		inherits := false
+		if v := obj.Get("inherits"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+			inherits = v.ToBoolean()
+		}
+		cssmodel.RegisterJSProperty(name, syntax, inherits, initial)
+		js.refreshDocumentStyles()
+		return goja.Undefined()
+	})
 	cssNS.Set("escape", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 0 {
 			return vm.ToValue("")
@@ -1167,7 +1186,14 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 			}
 			val := inheritedSystemColor(n, prop)
 			if val == "" {
-				val = n.Css(prop)
+				if raw := n.Map.RawCss(prop); strings.Contains(strings.ToLower(raw), "calc-size(") {
+					if canon, ok := cssmodel.CanonicalSizing(prop, raw); ok {
+						val = canon
+					}
+				}
+				if val == "" {
+					val = n.Css(prop)
+				}
 			}
 			if av, ok := js.animatedValue(n, prop, val); ok {
 				val = av
