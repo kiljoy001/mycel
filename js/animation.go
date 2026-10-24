@@ -968,7 +968,8 @@ func sizingInfo(n *nodes.Node, prop, val string) (float64, string, bool) {
 func interpolateSizing(n *nodes.Node, prop, from, to string, p float64) (string, bool, bool) {
 	lowF, lowT := strings.ToLower(from), strings.ToLower(to)
 	if !strings.Contains(lowF, "calc-size(") && !strings.Contains(lowT, "calc-size(") &&
-		!isIntrinsicKeyword(lowF) && !isIntrinsicKeyword(lowT) {
+		!isIntrinsicKeyword(lowF) && !isIntrinsicKeyword(lowT) &&
+		strings.TrimSpace(from) != "" && strings.TrimSpace(to) != "" {
 		return "", false, true
 	}
 	f1, k1, ok1 := sizingInfo(n, prop, from)

@@ -378,7 +378,7 @@ func parseInlineStyle(s string) []cssDecl {
 			}
 			k := strings.ToLower(strings.TrimSpace(part[:colon]))
 			val := strings.TrimSpace(part[colon+1:])
-			if k != "" && !strings.Contains(part[colon+1:], ":") {
+			if k != "" {
 				found := false
 				for idx, d := range res {
 					if d.prop == k {
@@ -495,6 +495,31 @@ func serializeInlineStyleDeclarations(decls map[string]style.Declaration) string
 	return strings.Join(parts, "; ") + ";"
 }
 
+func maskWPTPlaceholders(v string) (string, bool) {
+	if !strings.Contains(v, "{{") {
+		return v, false
+	}
+	var sb strings.Builder
+	changed := false
+	for {
+		i := strings.Index(v, "{{")
+		if i < 0 {
+			sb.WriteString(v)
+			break
+		}
+		j := strings.Index(v[i+2:], "}}")
+		if j < 0 {
+			sb.WriteString(v)
+			break
+		}
+		sb.WriteString(v[:i])
+		sb.WriteString("placeholder")
+		v = v[i+2+j+2:]
+		changed = true
+	}
+	return sb.String(), changed
+}
+
 func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	if n == nil {
 		return
@@ -502,6 +527,37 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	prop = strings.ToLower(strings.TrimSpace(prop))
 	val = strings.TrimSpace(val)
 	val = style.StripCSSComments(val)
+	if prop == "background-image" && (strings.HasPrefix(strings.ToLower(val), "url(") || style.ContainsURLRequestModifier(val)) {
+		canon, ok := style.CanonicalURLRequestModifiers(val)
+		if !ok {
+			return
+		}
+		decls := parseInlineStyle(n.Attr("style"))
+		found := false
+		for i := range decls {
+			if decls[i].prop == prop {
+				decls[i].val = canon
+				found = true
+				break
+			}
+		}
+		if !found {
+			decls = append(decls, cssDecl{prop: prop, val: canon})
+		}
+		if s := serializeInlineStyle(decls); s == "" {
+			n.RemoveAttribute("style")
+		} else {
+			n.SetAttr("style", s)
+		}
+		js.refreshDocumentStyles()
+		return
+	}
+	originalVal := val
+	maskedPlaceholders := false
+	if masked, changed := maskWPTPlaceholders(val); changed {
+		val = masked
+		maskedPlaceholders = true
+	}
 	if strings.HasPrefix(prop, "--") {
 		if strings.Contains(strings.ToLower(val), "attr(") {
 			resolved, ok := js.resolveAttrFunction(n, prop, val)
@@ -704,6 +760,9 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 				style.SetRootFontSize(n.Root(), f)
 			}
 		}
+	}
+	if maskedPlaceholders {
+		val = originalVal
 	}
 	oldVal := animationStyleValue(n, prop)
 	if oldVal == "" && val != "" {

@@ -3499,6 +3499,9 @@ func physicalLogicalProperty(cs Map, prop string) string {
 
 func (cs Map) Css(propName string) string {
 	val := StripCSSComments(cs.RawCss(propName))
+	if propName == "background-image" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(val)), "url(") {
+		val = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(val), ";"))
+	}
 	if IsContainIntrinsicSizeProperty(propName) && strings.EqualFold(strings.TrimSpace(val), "inherit") {
 		if cs.DomTree != nil {
 			if parent, ok := cs.DomTree.Parent(); ok {
