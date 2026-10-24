@@ -293,9 +293,6 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 				return "", false
 			}
 		}
-		if typeArg == "" && !rawString && attrVal != "" && !strings.HasPrefix(attrVal, "\"") && !strings.HasPrefix(attrVal, "'") {
-			attrVal = strconv.Quote(attrVal)
-		}
 		if strings.HasPrefix(typeArg, "<") {
 			typ := strings.ToLower(strings.TrimSuffix(strings.TrimPrefix(typeArg, "<"), ">"))
 			if typ == "string" && prop == "content" {
