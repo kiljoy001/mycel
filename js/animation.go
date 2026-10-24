@@ -873,7 +873,7 @@ func simpleLength(val string) (float64, string, error) {
 
 func clampAnimatedLength(prop string, f float64, unit string) string {
 	switch prop {
-	case "width", "height", "min-width", "min-height", "max-width", "max-height",
+	case "width", "height",
 		"padding-top", "padding-right", "padding-bottom", "padding-left",
 		"margin-top", "margin-right", "margin-bottom", "margin-left",
 		"font-size", "border-width", "outline-width":
