@@ -565,6 +565,9 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		val = masked
 		maskedPlaceholders = true
 	}
+	if canon, ok := style.CanonicalizeSingleMinMax(&n.Map, val, false); ok {
+		val = canon
+	}
 	randomValue := strings.Contains(strings.ToLower(val), "random(")
 	if !strings.HasPrefix(prop, "--") && randomValue {
 		if !style.ValidRandomPropertyValue(prop, val) {
