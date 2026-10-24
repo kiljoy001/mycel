@@ -9,6 +9,7 @@ import (
 )
 
 var reSizeWord = regexp.MustCompile(`\bsize\b`)
+var reCalcSizePercent = regexp.MustCompile(`-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)%`)
 
 func isIntrinsicSizeKeyword(s string) bool {
 	switch strings.ToLower(strings.TrimSpace(s)) {
@@ -33,9 +34,28 @@ func (cs Map) childContentSize(prop string) (float64, bool) {
 	if cs.DomTree == nil {
 		return 0, false
 	}
-	// The DomTree interface does not expose children; pseudo-elements are the
-	// common source of intrinsic size in the WPT calc-size suite.
+	if p, ok := cs.DomTree.(interface {
+		ContentSize(string) (float64, bool)
+	}); ok {
+		return p.ContentSize(prop)
+	}
 	return 0, false
+}
+
+func (cs Map) percentageBasis(prop string) float64 {
+	if cs.DomTree == nil {
+		return 0
+	}
+	p, ok := cs.DomTree.Parent()
+	if !ok {
+		return 0
+	}
+	switch prop {
+	case "height", "min-height", "max-height", "block-size", "min-block-size", "max-block-size":
+		return float64(p.Style().Height())
+	default:
+		return float64(p.Style().Width())
+	}
 }
 
 // IntrinsicSize resolves an intrinsic sizing keyword used inside calc-size().
@@ -115,18 +135,47 @@ func ResolveCalcSize(cs *Map, prop, value string) (px float64, kind string, ok b
 			kind = lowBasis
 			base = f
 		}
-	} else {
-		f, unit, err := ParseLength(cs, basis)
-		if err != nil || (unit != "px" && unit != "") {
+	} else if strings.HasPrefix(lowBasis, "calc-size(") {
+		f, innerKind, good := ResolveCalcSize(cs, prop, basis)
+		if !good {
 			return 0, "", false
 		}
 		base = f
-		kind = "length"
+		kind = innerKind
+	} else {
+		if strings.HasSuffix(strings.TrimSpace(basis), "%") {
+			f, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(basis), "%"), 64)
+			if err != nil {
+				return 0, "", false
+			}
+			base = f * cs.percentageBasis(prop) / 100
+			kind = "percentage"
+		} else {
+			f, unit, err := ParseLength(cs, basis)
+			if err != nil || (unit != "px" && unit != "") {
+				return 0, "", false
+			}
+			base = f
+			kind = "length"
+		}
 	}
 	if strings.EqualFold(expr, "size") {
+		if kind == "percentage" && base == 0 {
+			if f, ok := cs.IntrinsicSize(prop, "auto"); ok {
+				return f, kind, true
+			}
+		}
 		return base, kind, true
 	}
 	sub := reSizeWord.ReplaceAllString(expr, fmt.Sprintf("%gpx", base))
+	pctBasis := cs.percentageBasis(prop)
+	sub = reCalcSizePercent.ReplaceAllStringFunc(sub, func(tok string) string {
+		f, err := strconv.ParseFloat(strings.TrimSuffix(tok, "%"), 64)
+		if err != nil {
+			return tok
+		}
+		return strconv.FormatFloat(f*pctBasis/100, 'g', -1, 64) + "px"
+	})
 	resolved, unit, err := calc(cs, "calc("+sub+")")
 	if err != nil {
 		// A bare length expression (for example "50px").
@@ -134,6 +183,9 @@ func ResolveCalcSize(cs *Map, prop, value string) (px float64, kind string, ok b
 			return f, kind, true
 		}
 		return 0, "", false
+	}
+	if unit == "%" {
+		return resolved * cs.percentageBasis(prop) / 100, kind, true
 	}
 	if unit != "px" && unit != "" {
 		return 0, "", false

@@ -57,24 +57,6 @@ func resolveOneRandom(body string) (string, bool) {
 	if len(args) < 2 {
 		return "", false
 	}
-	id := ""
-	minStr, maxStr := "", ""
-	stepStr := ""
-	if _, _, ok := numberUnit(strings.TrimSpace(args[0])); ok {
-		minStr, maxStr = args[0], args[1]
-		if len(args) >= 3 {
-			stepStr = args[2]
-		}
-	} else {
-		id = args[0]
-		if len(args) < 3 {
-			return "", false
-		}
-		minStr, maxStr = args[1], args[2]
-		if len(args) >= 4 {
-			stepStr = args[3]
-		}
-	}
 	evalBound := func(v string) string {
 		v = strings.TrimSpace(v)
 		if strings.ContainsAny(v, "+*/") && !strings.HasPrefix(v, "-") {
@@ -84,7 +66,29 @@ func resolveOneRandom(body string) (string, bool) {
 		}
 		return v
 	}
-	minStr, maxStr = evalBound(minStr), evalBound(maxStr)
+	id := ""
+	minStr, maxStr := "", ""
+	stepStr := ""
+	if len(args) == 2 {
+		minStr, maxStr = evalBound(args[0]), evalBound(args[1])
+	} else {
+		first := evalBound(args[0])
+		if _, _, ok := numberUnit(first); ok {
+			minStr, maxStr = first, evalBound(args[1])
+			if len(args) >= 3 {
+				stepStr = evalBound(args[2])
+			}
+		} else {
+			id = args[0]
+			if len(args) < 3 {
+				return "", false
+			}
+			minStr, maxStr = evalBound(args[1]), evalBound(args[2])
+			if len(args) >= 4 {
+				stepStr = evalBound(args[3])
+			}
+		}
+	}
 	lowMin, lowMax, lowStep := strings.ToLower(minStr), strings.ToLower(maxStr), strings.ToLower(stepStr)
 	if strings.Contains(lowMin, "nan") || strings.Contains(lowMax, "nan") || strings.Contains(lowStep, "nan") {
 		return "0", true

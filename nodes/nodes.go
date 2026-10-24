@@ -489,6 +489,33 @@ func (n *Node) FindAll(tag string) (cs []*Node) {
 	return
 }
 
+// ContentSize reports the intrinsic content size of an element's children.
+func (n *Node) ContentSize(prop string) (float64, bool) {
+	if n == nil {
+		return 0, false
+	}
+	vertical := prop == "height" || prop == "min-height" || prop == "max-height" ||
+		prop == "block-size" || prop == "min-block-size" || prop == "max-block-size"
+	found := false
+	best := 0.0
+	for _, c := range n.Children {
+		if c == nil || c.Type() != html.ElementNode {
+			continue
+		}
+		var v int
+		if vertical {
+			v = c.Map.Height()
+		} else {
+			v = c.Map.Width()
+		}
+		if !found || float64(v) > best {
+			best = float64(v)
+			found = true
+		}
+	}
+	return best, found
+}
+
 func (n *Node) Attr(k string) string {
 	for _, a := range n.DomSubtree.Attr {
 		if a.Namespace == "" && a.Key == k {
