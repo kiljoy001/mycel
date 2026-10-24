@@ -28,8 +28,8 @@ func canonicalSingleMinMaxArg(cs *Map, arg string, computed bool) string {
 	return v
 }
 
-// CanonicalizeSingleMinMax handles the degenerate single-argument min()/max()
-// forms. It returns ok=false if the value is not such a form.
+// CanonicalizeSingleMinMax canonicalizes min()/max() for inline and computed
+// serialization.
 func CanonicalizeSingleMinMax(cs *Map, value string, computed bool) (string, bool) {
 	v := strings.TrimSpace(value)
 	low := strings.ToLower(v)
@@ -44,17 +44,63 @@ func CanonicalizeSingleMinMax(cs *Map, value string, computed bool) (string, boo
 		return value, false
 	}
 	inner := strings.TrimSpace(v[len(name)+1 : len(v)-1])
-	if strings.Contains(inner, ",") || inner == "" {
+	if inner == "" {
 		return value, false
 	}
-	arg := canonicalSingleMinMaxArg(cs, inner, computed)
-	if computed {
-		noOps := !strings.ContainsAny(arg, " +-*/%")
-		if noOps {
+	parts := splitTopLevelArgs(inner)
+	if len(parts) == 0 {
+		return value, false
+	}
+	args := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if strings.TrimSpace(part) == "" {
+			return value, false
+		}
+		args = append(args, canonicalSingleMinMaxArg(cs, part, computed))
+	}
+	if len(args) == 1 {
+		arg := args[0]
+		if computed && !strings.ContainsAny(arg, " +-*/%") {
 			if f, unit, err := ParseLength(cs, arg); err == nil && unit != "%" {
 				return strconv.FormatFloat(f, 'g', -1, 64) + unit, true
 			}
 		}
+		return "calc(" + arg + ")", true
 	}
-	return "calc(" + arg + ")", true
+	allComparable := true
+	var unit string
+	vals := make([]float64, 0, len(args))
+	for i, arg := range args {
+		f, u, ok := numberUnit(arg)
+		if !ok || u == "%" || strings.ContainsAny(arg, " +-*/") {
+			allComparable = false
+			break
+		}
+		switch u {
+		case "px", "em", "rem", "ex", "ch", "vw", "vh", "vmin", "vmax", "vi", "vb", "cm", "mm", "q", "in", "pt", "pc", "s", "ms", "deg", "rad", "turn", "":
+		default:
+			return value, false
+		}
+		if i == 0 {
+			unit = u
+		} else if u != unit {
+			allComparable = false
+			break
+		}
+		vals = append(vals, f)
+	}
+	if allComparable && len(vals) == len(args) {
+		best := vals[0]
+		for _, n := range vals[1:] {
+			if (name == "min" && n < best) || (name == "max" && n > best) {
+				best = n
+			}
+		}
+		res := strconv.FormatFloat(best, 'g', -1, 64) + unit
+		if computed {
+			return res, true
+		}
+		return "calc(" + res + ")", true
+	}
+	return name + "(" + strings.Join(args, ", ") + ")", true
 }

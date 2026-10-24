@@ -527,6 +527,11 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	prop = strings.ToLower(strings.TrimSpace(prop))
 	val = strings.TrimSpace(val)
 	val = style.StripCSSComments(val)
+	lvMinMax := strings.ToLower(strings.TrimSpace(val))
+	if (strings.HasPrefix(lvMinMax, "min(") || strings.HasPrefix(lvMinMax, "max(")) &&
+		(strings.Contains(lvMinMax, "hz") || strings.Contains(lvMinMax, "dpi") || strings.Contains(lvMinMax, "dpcm") || strings.Contains(lvMinMax, "dppx") || strings.Contains(lvMinMax, "fr")) {
+		return
+	}
 	requestedVal := val
 	if prop == "background-image" {
 		lv := strings.ToLower(strings.TrimSpace(val))
