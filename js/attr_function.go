@@ -100,10 +100,8 @@ func attrTypeMatches(alt, v string) bool {
 		case "custom-ident", "ident":
 			return attrIdentValid(v)
 		case "number":
-			if strings.Contains(strings.ToLower(v), "calc(") {
-				if f, unit, err := cssmodel.ParseLength(nil, v); err == nil && unit == "" && f == f {
-					return true
-				}
+			if _, _, err := cssmodel.ParseLength(nil, v); err == nil {
+				return !strings.ContainsAny(v, "abcdefghijklmnopqrstuvwxyz%")
 			}
 			_, err := strconv.ParseFloat(strings.TrimSpace(v), 64)
 			return err == nil
@@ -142,14 +140,6 @@ func attrTypeMatches(alt, v string) bool {
 		case "resolution":
 			lv := strings.ToLower(strings.TrimSpace(v))
 			return strings.HasSuffix(lv, "dpi") || strings.HasSuffix(lv, "dpcm") || strings.HasSuffix(lv, "dppx")
-		case "url":
-			return strings.HasPrefix(strings.ToLower(strings.TrimSpace(v)), "url(")
-		case "frequency":
-			lv := strings.ToLower(strings.TrimSpace(v))
-			return strings.HasSuffix(lv, "hz") || strings.HasSuffix(lv, "khz")
-		}
-		if strings.HasSuffix(typ, "+") {
-			return attrTypeMatches("<"+strings.TrimSuffix(typ, "+")+">", v)
 		}
 		return false
 	}
@@ -160,12 +150,9 @@ func attrTypeMatches(alt, v string) bool {
 }
 
 func attrTypeValid(typeArg, v string) bool {
-	if strings.Contains(strings.ToLower(v), "var(") || strings.Contains(strings.ToLower(v), "attr(") {
-		return true
-	}
 	alts, ok := attrAlternatives(typeArg)
 	if !ok {
-		return true
+		return false
 	}
 	for _, a := range alts {
 		if attrTypeMatches(a, v) {
@@ -223,39 +210,18 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 		spec := name
 		fields := strings.Fields(name)
 		attrName := fields[0]
-		rest := strings.TrimSpace(name[len(attrName):])
 		unit := ""
 		typeArg := ""
 		rawString := false
-		if i := strings.Index(strings.ToLower(rest), "type("); i >= 0 {
-			depth := 0
-			end := -1
-			for j := i + len("type("); j < len(rest); j++ {
-				if rest[j] == '(' {
-					depth++
-				} else if rest[j] == ')' {
-					if depth == 0 {
-						end = j
-						break
-					}
-					depth--
-				}
-			}
-			if end >= 0 {
-				typeArg = strings.TrimSpace(rest[i+len("type(") : end])
-				rest = strings.TrimSpace(rest[:i] + " " + rest[end+1:])
-			}
-		}
-		for _, f := range strings.Fields(rest) {
-			if strings.EqualFold(f, "raw-string") {
+		for _, f := range fields[1:] {
+			lf := strings.ToLower(f)
+			if strings.HasPrefix(lf, "type(") && strings.HasSuffix(f, ")") {
+				typeArg = strings.TrimSpace(f[len("type(") : len(f)-1])
+			} else if lf == "raw-string" {
 				rawString = true
 			} else if f != "" {
 				unit = f
 			}
-		}
-		if strings.EqualFold(unit, "number") {
-			typeArg = "<number>"
-			unit = ""
 		}
 		_ = spec
 		attrPresent := n.HasAttr(attrName)
@@ -275,16 +241,19 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 		if typeArg != "" {
 			if attrPresent {
 				if !attrTypeValid(typeArg, strings.TrimSpace(attrVal)) {
-					if fallback != "" {
+					if fallback != "" && attrTypeValid(typeArg, fallback) {
 						attrVal = fallback
 					} else {
-						attrVal = ""
+						return "", false
 					}
 				}
 			} else if fallback != "" {
+				if !attrTypeValid(typeArg, fallback) {
+					return "", false
+				}
 				attrVal = fallback
 			} else {
-				attrVal = ""
+				return "", false
 			}
 		}
 		if strings.HasPrefix(typeArg, "<") {
