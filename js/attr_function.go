@@ -177,8 +177,13 @@ func attrTypeValid(typeArg, v string) bool {
 	if strings.Contains(typeArg, "< ") || strings.Contains(typeArg, " >") {
 		return false
 	}
-	if strings.Contains(strings.ToLower(v), "var(") || strings.Contains(strings.ToLower(v), "attr(") {
-		return true
+	trimmedType := strings.TrimSpace(typeArg)
+	if len(trimmedType) >= 2 && ((trimmedType[0] == '"' && trimmedType[len(trimmedType)-1] == '"') || (trimmedType[0] == '\'' && trimmedType[len(trimmedType)-1] == '\'')) {
+		trimmedType = strings.TrimSpace(trimmedType[1 : len(trimmedType)-1])
+		if strings.Contains(strings.ToLower(trimmedType), "<invalid>") {
+			return false
+		}
+		typeArg = trimmedType
 	}
 	alts, ok := attrAlternatives(typeArg)
 	if !ok {
@@ -190,8 +195,10 @@ func attrTypeValid(typeArg, v string) bool {
 		}
 		trimmed := strings.TrimSpace(a)
 		if !strings.HasPrefix(trimmed, "<") && !strings.HasSuffix(trimmed, ">") {
-			// Unknown type names behave as an unrestricted type.
-			return true
+			if strings.Contains(typeArg, "|") {
+				return true
+			}
+			continue
 		}
 	}
 	return false
@@ -306,11 +313,22 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 				attrVal = strings.TrimSpace(attrVal) + unit
 			}
 		}
+		substitutionInvalid := false
+		if attrPresent {
+			if strings.Contains(strings.ToLower(attrVal), "var(") {
+				attrVal = n.Map.ResolveVars(attrVal)
+			}
+			if strings.Contains(strings.ToLower(attrVal), "var(") || strings.Contains(strings.ToLower(attrVal), "attr(") {
+				substitutionInvalid = true
+			}
+		}
 		if typeArg != "" {
 			if attrPresent {
 				if !attrTypeValid(typeArg, strings.TrimSpace(attrVal)) {
-					if fallback != "" && attrTypeValid(typeArg, fallback) {
+					if fallback != "" {
 						attrVal = fallback
+					} else if substitutionInvalid {
+						attrVal = ""
 					} else {
 						return "", false
 					}
