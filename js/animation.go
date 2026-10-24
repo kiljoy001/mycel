@@ -558,6 +558,12 @@ func interpolateKeyframes(prop, base string, n *nodes.Node, kfs []animKeyframe, 
 		}
 		return tv, true
 	}
+	if from.composite == "add" || from.composite == "accumulate" {
+		fv = addValues(prop, base, fv)
+	}
+	if to.composite == "add" || to.composite == "accumulate" {
+		tv = addValues(prop, base, tv)
+	}
 	if v, ok := interpolateContainIntrinsic(n, prop, fv, tv, local); ok {
 		return v, true
 	}
@@ -574,12 +580,6 @@ func interpolateKeyframes(prop, base string, n *nodes.Node, kfs []animKeyframe, 
 			return "\x00" + chosen, true
 		}
 	}
-	if from.composite == "add" || from.composite == "accumulate" {
-		fv = addValues(prop, base, fv)
-	}
-	if to.composite == "add" || to.composite == "accumulate" {
-		tv = addValues(prop, base, tv)
-	}
 	res := interpolateValues(prop, fv, tv, local, true)
 	return res, true
 }
@@ -593,8 +593,34 @@ func minInt(a, b int) int {
 
 func addValues(prop, base, val string) string {
 	low := strings.ToLower(strings.TrimSpace(val))
-	if low == "auto" || low == "none" || low == "" {
+	if low == "" {
 		return val
+	}
+	if (low == "auto" || low == "none") && !style.IsSizingProperty(prop) {
+		return val
+	}
+	if style.IsSizingProperty(prop) {
+		baseLow := strings.ToLower(strings.TrimSpace(base))
+		if isIntrinsicKeyword(low) {
+			if f, _, err := style.ParseLength(nil, base); err == nil {
+				return "calc-size(" + low + ", " + strconv.FormatFloat(f, 'f', -1, 64) + "px + size)"
+			}
+			return val
+		}
+		if strings.HasPrefix(low, "calc-size(") && strings.HasSuffix(low, ")") {
+			inner := strings.TrimSpace(low[len("calc-size(") : len(low)-1])
+			parts := splitComma(inner)
+			if len(parts) == 2 {
+				if f, _, err := style.ParseLength(nil, base); err == nil {
+					return "calc-size(" + parts[0] + ", " + strconv.FormatFloat(f, 'f', -1, 64) + "px + " + parts[1] + ")"
+				}
+			}
+		}
+		if isIntrinsicKeyword(baseLow) {
+			if _, _, err := style.ParseLength(nil, val); err == nil {
+				return "calc-size(" + baseLow + ", " + val + " + size)"
+			}
+		}
 	}
 	if prop == "aspect-ratio" {
 		r1, a1, ok1 := parseAspectRatio(base)
