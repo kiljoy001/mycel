@@ -406,6 +406,9 @@ func (js *JS) animatedValue(n *nodes.Node, prop, base string) (string, bool) {
 				raw = (elapsed - tr.delay) / tr.duration
 			}
 			p := easingProgress(tr.easing, raw)
+			if prop == "interpolate-size" && tr.allowDiscrete {
+				return tr.to, true
+			}
 			if prop == "overlay" {
 				if tr.viaAll {
 					return tr.to, true
@@ -531,6 +534,9 @@ func interpolateKeyframes(prop, base string, n *nodes.Node, kfs []animKeyframe, 
 		local = (p - from.offset) / span
 	}
 	fv, tv := from.values[prop], to.values[prop]
+	if prop == "interpolate-size" {
+		return fv, true
+	}
 	if prop == "overlay" {
 		if strings.EqualFold(strings.TrimSpace(fv), strings.TrimSpace(tv)) {
 			return fv, true
@@ -1035,7 +1041,7 @@ func interpolateSizing(n *nodes.Node, prop, from, to string, p float64) (string,
 		}
 	}
 	res := f1 + (f2-f1)*p
-	if res < 0 && (prop == "width" || prop == "height" || strings.HasSuffix(prop, "-width") || strings.HasSuffix(prop, "-height")) {
+	if res < 0 && (prop == "width" || prop == "height") {
 		res = 0
 	}
 	return style.FormatCalcSizePx(res), true, true

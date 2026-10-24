@@ -167,7 +167,7 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 					if strings.TrimSpace(val) == "" {
 						val = uaDefaultColor(n, cssProp)
 					}
-					if !cssmodel.IsInsetProperty(cssProp) {
+					if cssProp == "width" || cssProp == "height" {
 						if f, err := strconv.ParseFloat(strings.TrimSuffix(val, "px"), 64); err == nil && f < 0 {
 							val = "0px"
 						}
