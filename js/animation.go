@@ -1112,6 +1112,11 @@ func interpolateValues(prop, from, to string, p float64, animationInfinity bool)
 			return formatColor(lerpInt(r1, r2, p), lerpInt(g1, g2, p), lerpInt(b1, b2, p), lerpInt(a1, a2, p))
 		}
 	}
+	if prop == "text-indent" {
+		if v, ok := interpolateTextIndent(from, to, p); ok {
+			return v
+		}
+	}
 	if p == 0 {
 		return from
 	}
@@ -1135,6 +1140,31 @@ func interpolateValues(prop, from, to string, p float64, animationInfinity bool)
 		return from
 	}
 	return to
+}
+
+func interpolateTextIndent(from, to string, p float64) (string, bool) {
+	lf, lt := strings.ToLower(strings.TrimSpace(from)), strings.ToLower(strings.TrimSpace(to))
+	if strings.Contains(lf, "%") || strings.Contains(lt, "%") {
+		if p == 0 {
+			return from, true
+		}
+		if p == 1 {
+			return to, true
+		}
+		unwrap := func(v string) string {
+			v = strings.TrimSpace(v)
+			if strings.HasPrefix(strings.ToLower(v), "calc(") && strings.HasSuffix(v, ")") {
+				return strings.TrimSpace(v[len("calc(") : len(v)-1])
+			}
+			return v
+		}
+		a, b := 1-p, p
+		return fmt.Sprintf("calc(((%s) * %s) + ((%s) * %s))", unwrap(from), strconv.FormatFloat(a, 'g', -1, 64), unwrap(to), strconv.FormatFloat(b, 'g', -1, 64)), true
+	}
+	if p == 0 && lf == "0em" {
+		return "0px", true
+	}
+	return "", false
 }
 
 func canCombineUnits(a, b map[string]float64) bool {

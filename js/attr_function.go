@@ -258,9 +258,7 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 			unit = ""
 		}
 		_ = spec
-		if typeArg == "" && !rawString {
-			// Untyped attr() produces a string token.
-		}
+		attrQuotedContext := strings.HasPrefix(prop, "--") && (strings.Contains(strings.ToLower(value), "image-set(") || strings.Contains(strings.ToLower(value), "src(") || strings.Contains(strings.ToLower(value), "image(") || strings.Contains(strings.ToLower(value), "string(") || strings.Contains(strings.ToLower(value), "url("))
 		attrPresent := n.HasAttr(attrName)
 		attrVal := ""
 		if attrPresent {
@@ -291,6 +289,18 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 				attrVal = fallback
 			} else {
 				return "", false
+			}
+		}
+		if typeArg == "" && attrQuotedContext && attrVal != "" && !strings.HasPrefix(attrVal, "\"") && !strings.HasPrefix(attrVal, "'") {
+			attrVal = strconv.Quote(attrVal)
+		}
+		if strings.EqualFold(strings.TrimSpace(typeArg), "<url>") {
+			lv := strings.ToLower(strings.TrimSpace(attrVal))
+			if strings.HasPrefix(lv, "url(") && strings.HasSuffix(lv, ")") {
+				inner := strings.TrimSpace(attrVal[4 : len(attrVal)-1])
+				if !strings.HasPrefix(inner, "\"") && !strings.HasPrefix(inner, "'") {
+					attrVal = "url(" + strconv.Quote(inner) + ")"
+				}
 			}
 		}
 		if strings.HasPrefix(typeArg, "<") {

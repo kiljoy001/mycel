@@ -527,6 +527,13 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	prop = strings.ToLower(strings.TrimSpace(prop))
 	val = strings.TrimSpace(val)
 	val = style.StripCSSComments(val)
+	requestedVal := val
+	if prop == "background-image" {
+		lv := strings.ToLower(strings.TrimSpace(val))
+		if strings.Contains(lv, "attr(") && (strings.HasPrefix(lv, "attr(") || strings.HasPrefix(lv, "image-set(") || strings.HasPrefix(lv, "src(") || strings.HasPrefix(lv, "image(")) {
+			return
+		}
+	}
 	if prop == "background-image" && (strings.HasPrefix(strings.ToLower(val), "url(") || style.ContainsURLRequestModifier(val)) {
 		canon, ok := style.CanonicalURLRequestModifiers(val)
 		if !ok {
@@ -631,6 +638,9 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		val = resolved
 	} else {
 		return
+	}
+	if prop == "background-image" {
+		val = canonicalizeImageFunction(val)
 	}
 	if val != "" {
 		val = style.BalanceMathParens(val)
@@ -797,6 +807,13 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	}
 	styleAttr := n.Attr("style")
 	decls := parseInlineStyle(styleAttr)
+	oldRawVal := ""
+	for _, d := range decls {
+		if d.prop == prop {
+			oldRawVal = d.val
+			break
+		}
+	}
 
 	setDecl := func(p, v string) {
 		for i := range decls {
@@ -861,7 +878,14 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		n.SetAttr("style", s)
 	}
 	if val != "" {
-		js.recordTransition(n, prop, oldVal, val)
+		trFrom, trTo := oldVal, val
+		if prop == "text-indent" {
+			if oldRawVal != "" {
+				trFrom = oldRawVal
+			}
+			trTo = requestedVal
+		}
+		js.recordTransition(n, prop, trFrom, trTo)
 	} else {
 		js.refreshDocumentStyles()
 		js.recordTransition(n, prop, oldVal, n.Css(prop))
