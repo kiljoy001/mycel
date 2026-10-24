@@ -263,6 +263,9 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 			if cssProp == "color" || strings.HasSuffix(cssProp, "-color") {
 				val = serializeLegacyComputedColor(val)
 			}
+			if cssProp == "background-image" && strings.TrimSpace(val) == "" {
+				val = "none"
+			}
 		} else {
 			decls := parseInlineStyle(n.Attr("style"))
 			for _, d := range decls {
@@ -1220,6 +1223,9 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 					val = strconv.FormatFloat(math.Floor(f+0.5), 'f', 0, 64)
 				}
 			}
+			if prop == "background-image" && strings.TrimSpace(val) == "" {
+				val = "none"
+			}
 			return vm.ToValue(val)
 		}
 		if dm := js.styleDeclMap(call.This); dm != nil {
@@ -1283,7 +1289,10 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 
 	cssStyleDeclProto.Set("setProperty", func(call goja.FunctionCall) goja.Value {
 		prop := strings.ToLower(strings.TrimSpace(call.Argument(0).String()))
-		val := call.Argument(1).String()
+		val := ""
+		if v := call.Argument(1); !goja.IsNull(v) && !goja.IsUndefined(v) {
+			val = v.String()
+		}
 		n := js.unwrapNode(call.This)
 		if n != nil {
 			js.setInlineStyleProperty(n, prop, val)

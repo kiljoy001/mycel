@@ -527,6 +527,22 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	prop = strings.ToLower(strings.TrimSpace(prop))
 	val = strings.TrimSpace(val)
 	val = style.StripCSSComments(val)
+	if val == "" {
+		decls := parseInlineStyle(n.Attr("style"))
+		next := decls[:0]
+		for _, d := range decls {
+			if d.prop != prop {
+				next = append(next, d)
+			}
+		}
+		if s := serializeInlineStyle(next); s == "" {
+			n.RemoveAttribute("style")
+		} else {
+			n.SetAttr("style", s)
+		}
+		js.refreshDocumentStyles()
+		return
+	}
 	lvMinMax := strings.ToLower(strings.TrimSpace(val))
 	if (strings.HasPrefix(lvMinMax, "min(") || strings.HasPrefix(lvMinMax, "max(")) &&
 		(strings.Contains(lvMinMax, "hz") || strings.Contains(lvMinMax, "dpi") || strings.Contains(lvMinMax, "dpcm") || strings.Contains(lvMinMax, "dppx") || strings.Contains(lvMinMax, "fr")) {
