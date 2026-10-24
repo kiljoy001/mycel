@@ -3686,6 +3686,9 @@ func (cs Map) Css(propName string) string {
 	if strings.Contains(val, "var(") {
 		val = cs.ResolveVars(val)
 	}
+	if propName == "text-indent" && strings.Contains(val, "%") {
+		return val
+	}
 	if propName == "object-position" {
 		return CanonicalObjectPosition(&cs, val)
 	}

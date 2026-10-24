@@ -654,7 +654,8 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	relativeColor := val != "" && style.IsColorProperty(prop) && style.SupportedRelativeColor(val)
 	calcSizeValue := strings.HasPrefix(strings.ToLower(strings.TrimSpace(val)), "calc-size(")
 	progressValue := strings.Contains(strings.ToLower(val), "progress(")
-	skipMath := relativeColor || calcSizeValue || progressValue || randomValue
+	textIndentPercent := prop == "text-indent" && strings.Contains(val, "%")
+	skipMath := relativeColor || calcSizeValue || progressValue || textIndentPercent || randomValue
 	if val != "" && !skipMath && !style.ValidMathSyntax(val) {
 		return
 	}

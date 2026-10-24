@@ -372,7 +372,7 @@ func (js *JS) animatedValue(n *nodes.Node, prop, base string) (string, bool) {
 		raw := (a.current - a.delay) / a.duration
 		p := easingProgress(a.easing, raw)
 		if v, ok := interpolateKeyframes(prop, base, n, a.keyframes, p); ok {
-			return js.finishAnimated(n, prop, v), true
+			return js.finishAnimatedValue(n, prop, v), true
 		}
 	}
 	// CSS Animations.
@@ -393,7 +393,7 @@ func (js *JS) animatedValue(n *nodes.Node, prop, base string) (string, bool) {
 			delay := parseTime(pick(delays, i))
 			p := easingProgress(pick(easings, i), -delay/dur)
 			if v, ok := interpolateKeyframes(prop, base, n, kfs, p); ok {
-				return js.finishAnimated(n, prop, v), true
+				return js.finishAnimatedValue(n, prop, v), true
 			}
 		}
 	}
@@ -459,7 +459,7 @@ func (js *JS) animatedValue(n *nodes.Node, prop, base string) (string, bool) {
 				}
 				return js.finishAnimated(n, prop, tr.to), true
 			}
-			return js.finishAnimated(n, prop, interpolateValues(prop, tr.from, tr.to, p, false)), true
+			return js.finishAnimatedValue(n, prop, interpolateValues(prop, tr.from, tr.to, p, false)), true
 		}
 	}
 	return "", false
@@ -588,6 +588,13 @@ func interpolateKeyframes(prop, base string, n *nodes.Node, kfs []animKeyframe, 
 	}
 	res := interpolateValues(prop, fv, tv, local, true)
 	return res, true
+}
+
+func (js *JS) finishAnimatedValue(n *nodes.Node, prop, v string) string {
+	if prop == "text-indent" && strings.Contains(v, "%") {
+		return v
+	}
+	return js.finishAnimated(n, prop, v)
 }
 
 func minInt(a, b int) int {
@@ -1153,6 +1160,16 @@ func interpolateTextIndent(from, to string, p float64) (string, bool) {
 	if strings.Contains(lf, "%") || strings.Contains(lt, "%") {
 		if p == 0 {
 			return from, true
+		}
+		if lf == "0%" {
+			if f, u, ok := parseNumUnit(strings.TrimSpace(to)); ok {
+				return fmt.Sprintf("calc(0%% + %g%s)", f*p, u), true
+			}
+		}
+		if lt == "0%" {
+			if f, u, ok := parseNumUnit(strings.TrimSpace(from)); ok {
+				return fmt.Sprintf("calc(0%% + %g%s)", f*(1-p), u), true
+			}
 		}
 		if p == 1 {
 			return to, true
