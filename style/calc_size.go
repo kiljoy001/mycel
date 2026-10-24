@@ -20,10 +20,19 @@ func isIntrinsicSizeKeyword(s string) bool {
 }
 
 func (cs Map) pseudoSize(prop string) (float64, bool) {
+	physical := prop
+	switch prop {
+	case "block-size", "min-block-size", "max-block-size":
+		physical = "height"
+	case "inline-size", "min-inline-size", "max-inline-size":
+		physical = "width"
+	}
 	for _, name := range []string{"before", "after"} {
 		if pm, ok := cs.Pseudo(name); ok {
-			if f, _, err := ParseLength(&pm, pm.RawCss(prop)); err == nil && f > 0 {
-				return f, true
+			for _, p := range []string{prop, physical} {
+				if f, _, err := ParseLength(&pm, pm.RawCss(p)); err == nil && f > 0 {
+					return f, true
+				}
 			}
 		}
 	}

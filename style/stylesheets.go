@@ -3576,7 +3576,7 @@ func (cs Map) Css(propName string) string {
 			}
 		}
 	}
-	if phys := physicalLogicalProperty(cs, propName); phys != propName {
+	if phys := physicalLogicalProperty(cs, propName); phys != propName && val == "" {
 		if pv := cs.RawCss(phys); pv != "" {
 			val = pv
 		}
