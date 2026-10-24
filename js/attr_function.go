@@ -65,10 +65,15 @@ func attrAlternatives(typeArg string) ([]string, bool) {
 		if p == "" {
 			return nil, false
 		}
-		if strings.HasPrefix(p, "<") || strings.HasSuffix(p, ">") {
-			if !strings.HasPrefix(p, "<") || !strings.HasSuffix(p, ">") {
+		plus := strings.HasSuffix(p, "+")
+		base := strings.TrimSuffix(p, "+")
+		if strings.HasPrefix(base, "<") || strings.HasSuffix(base, ">") {
+			if !strings.HasPrefix(base, "<") || !strings.HasSuffix(base, ">") {
 				return nil, false
 			}
+		}
+		if plus {
+			p = base + "+"
 		}
 		out = append(out, p)
 	}
@@ -174,7 +179,7 @@ func attrTypeMatches(alt, v string) bool {
 }
 
 func attrTypeValid(typeArg, v string) bool {
-	if strings.Contains(typeArg, "< ") || strings.Contains(typeArg, " >") {
+	if strings.Contains(typeArg, "< ") || strings.Contains(typeArg, " >") || strings.ContainsAny(typeArg, "()") {
 		return false
 	}
 	trimmedType := strings.TrimSpace(typeArg)
@@ -256,6 +261,7 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 		unit := ""
 		typeArg := ""
 		rawString := false
+		stringMissing := false
 		if i := strings.Index(strings.ToLower(rest), "type("); i >= 0 {
 			depth := 0
 			end := -1
@@ -279,6 +285,11 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 			if strings.EqualFold(f, "raw-string") {
 				rawString = true
 			} else if strings.EqualFold(f, "string") {
+				if n.HasAttr(attrName) {
+					return "", false
+				}
+				stringMissing = true
+			} else if strings.HasPrefix(f, "<") {
 				return "", false
 			} else if f != "" {
 				unit = f
@@ -342,7 +353,7 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 				return "", false
 			}
 		}
-		if typeArg == "" && !attrPresent && fallback == "" && !rawString {
+		if typeArg == "" && !attrPresent && fallback == "" && !rawString && !stringMissing {
 			attrVal = "\"\""
 		}
 		if typeArg == "" && attrQuotedContext && attrVal != "" && !strings.HasPrefix(attrVal, "\"") && !strings.HasPrefix(attrVal, "'") {
