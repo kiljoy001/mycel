@@ -893,7 +893,17 @@ func FetchNodeRules(doc *html.Node, cssText string) (m map[*html.Node][]Rule, rV
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse: %w", err)
 	}
-	processRule := func(m map[*html.Node][]Rule, r Rule) (err error) {
+	if strings.Contains(strings.ToLower(cssText), "@container") {
+		kept := s.Rules[:0]
+		for _, r := range s.Rules {
+			if !strings.HasPrefix(r.Prelude, "@container") {
+				kept = append(kept, r)
+			}
+		}
+		extracted := extractContainerRules(cssText)
+		s.Rules = append(kept, extracted...)
+	}
+	processRule := func(m map[*html.Node][]Rule, r Rule, filter func(*html.Node) bool) (err error) {
 		for _, sel := range r.Selectors {
 			selVal := sel.Val
 			if selVal == ":root" {
@@ -946,6 +956,9 @@ func FetchNodeRules(doc *html.Node, cssText string) (m map[*html.Node][]Rule, rV
 					if hasLang && !langMatches(el, langWant) {
 						continue
 					}
+					if filter != nil && !filter(el) {
+						continue
+					}
 					existing, ok := m[el]
 					if !ok {
 						existing = make([]Rule, 0, 3)
@@ -968,7 +981,7 @@ func FetchNodeRules(doc *html.Node, cssText string) (m map[*html.Node][]Rule, rV
 		return
 	}
 	for _, r := range s.Rules {
-		if err := processRule(m, r); err != nil {
+		if err := processRule(m, r, nil); err != nil {
 			return nil, nil, fmt.Errorf("process rule: %w", err)
 		}
 
@@ -979,12 +992,22 @@ func FetchNodeRules(doc *html.Node, cssText string) (m map[*html.Node][]Rule, rV
 			yes, err := MatchQuery(p, MediaValues)
 			if err != nil {
 				log.Errorf("match query %v: %v", r.Prelude, err)
+				continue
 			} else if !yes {
 				continue
 			}
 		}
+		containerQuery := ""
+		if strings.HasPrefix(r.Prelude, "@container") {
+			containerQuery = strings.TrimSpace(strings.TrimPrefix(r.Prelude, "@container"))
+		}
 		for _, rr := range r.Rules {
-			if err := processRule(m, rr); err != nil {
+			var filter func(*html.Node) bool
+			if containerQuery != "" {
+				cq := containerQuery
+				filter = func(el *html.Node) bool { return matchContainerQuery(el, cq, m) }
+			}
+			if err := processRule(m, rr, filter); err != nil {
 				return nil, nil, fmt.Errorf("process embedded rule: %w", err)
 			}
 		}
@@ -3658,6 +3681,13 @@ func (cs Map) Css(propName string) string {
 
 func (cs Map) cssInternal(propName string) string {
 	val := StripCSSComments(cs.RawCss(propName))
+	treeImage := propName == "background-image" && (strings.Contains(strings.ToLower(val), "sibling-index(") || strings.Contains(strings.ToLower(val), "sibling-count("))
+	if strings.Contains(strings.ToLower(val), "sibling-index(") || strings.Contains(strings.ToLower(val), "sibling-count(") {
+		resolved := ResolveTreeCounting(cs, val)
+		if propName != "background-image" && strings.Contains(resolved, "%") {
+			return SimplifyScaledMathTerms(resolved)
+		}
+	}
 	if propName == "background-image" && strings.HasPrefix(strings.ToLower(strings.TrimSpace(val)), "url(") {
 		val = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(val), ";"))
 	}
@@ -4005,6 +4035,9 @@ func (cs Map) cssInternal(propName string) string {
 	}
 	if propName == "background-image" {
 		val = canonicalizeImageSetResolutions(val)
+		if treeImage {
+			val = canonicalizeImageColors(&cs, val)
+		}
 	}
 	if propName == "filter" {
 		val = CanonicalizeFilterColors(&cs, val)
@@ -4400,4 +4433,295 @@ func CanonicalizePaletteMix(v string) string {
 		}
 	}
 	return "palette-mix(" + strings.Join(parts, ", ") + ")"
+}
+
+var imageColorFunctions = []string{"linear-gradient(", "radial-gradient(", "conic-gradient(", "cross-fade(", "image-set("}
+
+// canonicalizeImageColors normalizes colors inside computed image functions.
+func canonicalizeImageColors(cs *Map, v string) string {
+	low := strings.ToLower(v)
+	for _, fn := range imageColorFunctions {
+		idx := strings.Index(low, fn)
+		if idx < 0 {
+			continue
+		}
+		end := mathMatchParen(v, idx+len(fn)-1)
+		if end < 0 {
+			continue
+		}
+		inner := v[idx+len(fn) : end]
+		parts := splitColorMixArgs(inner)
+		for i, part := range parts {
+			part = strings.TrimSpace(part)
+			lead, rest := splitLeadingImageColor(part)
+			if lead == "" {
+				parts[i] = canonicalizeImageColors(cs, part)
+				continue
+			}
+			ll := strings.ToLower(lead)
+			nested := false
+			for _, nf := range imageColorFunctions {
+				if strings.HasPrefix(ll, nf) {
+					lead = canonicalizeImageColors(cs, lead)
+					nested = true
+					break
+				}
+			}
+			if !nested {
+				c := CanonicalizeColor(cs, lead)
+				if c != lead {
+					lead = legacyFilterColor(c)
+				}
+			}
+			parts[i] = lead + rest
+		}
+		v = v[:idx+len(fn)] + strings.Join(parts, ", ") + v[end:]
+		low = strings.ToLower(v)
+	}
+	v = reImageRGB.ReplaceAllStringFunc(v, func(m string) string {
+		if c := CanonicalizeColor(cs, m); c != m {
+			return legacyFilterColor(c)
+		}
+		return legacyFilterColor(m)
+	})
+	v = reImageColorWord.ReplaceAllStringFunc(v, func(m string) string {
+		if _, ok := ColorHex(cs, m); !ok {
+			return m
+		}
+		if c := CanonicalizeColor(cs, m); c != m {
+			return legacyFilterColor(c)
+		}
+		return m
+	})
+	return v
+}
+
+var (
+	reImageRGB       = regexp.MustCompile(`(?i)rgb\([^()]*\)`)
+	reImageColorWord = regexp.MustCompile(`\b[A-Za-z]+\b`)
+)
+
+func splitLeadingImageColor(part string) (string, string) {
+	part = strings.TrimSpace(part)
+	if part == "" {
+		return "", ""
+	}
+	low := strings.ToLower(part)
+	for _, fn := range imageColorFunctions {
+		if strings.HasPrefix(low, fn) {
+			end := mathMatchParen(part, len(fn)-1)
+			if end >= 0 {
+				return part[:end+1], part[end+1:]
+			}
+		}
+	}
+	if xi := strings.Index(low, "("); xi > 0 && !strings.ContainsAny(low[:xi], " \t\r\n") {
+		end := mathMatchParen(part, xi)
+		if end >= 0 {
+			return part[:end+1], part[end+1:]
+		}
+	}
+	end := strings.IndexAny(part, " \t\r\n")
+	if end < 0 {
+		return part, ""
+	}
+	return part[:end], part[end:]
+}
+
+func siblingIndexCountForNode(n *html.Node) (int, int) {
+	if n == nil || n.Parent == nil {
+		return 0, 0
+	}
+	idx, count := 0, 0
+	for c := n.Parent.FirstChild; c != nil; c = c.NextSibling {
+		if c.Type == html.ElementNode {
+			count++
+			if c == n {
+				idx = count
+			}
+		}
+	}
+	return idx, count
+}
+
+func inlineDeclForNode(n *html.Node, prop string) string {
+	if n == nil {
+		return ""
+	}
+	for _, a := range n.Attr {
+		if a.Key != "style" {
+			continue
+		}
+		for _, d := range parseInlineDeclarationsFallback(a.Val) {
+			if strings.EqualFold(strings.TrimSpace(d.Prop), prop) {
+				return strings.TrimSpace(d.Val)
+			}
+		}
+	}
+	return ""
+}
+
+func nearestContainerNode(n *html.Node, m map[*html.Node][]Rule) *html.Node {
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p.Type != html.ElementNode {
+			continue
+		}
+		if inlineDeclForNode(p, "width") != "" || inlineDeclForNode(p, "height") != "" || inlineDeclForNode(p, "container-type") != "" {
+			return p
+		}
+		if declaredValueForNode(m, p, "container-type") != "" || declaredValueForNode(m, p, "width") != "" || declaredValueForNode(m, p, "height") != "" {
+			return p
+		}
+		for _, a := range p.Attr {
+			if a.Key == "style" && strings.Contains(a.Val, "--") {
+				return p
+			}
+		}
+		for _, r := range m[p] {
+			for _, d := range r.Declarations {
+				if strings.HasPrefix(d.Prop, "--") {
+					return p
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func resolveSiblingForNode(v string, n *html.Node) string {
+	idx, count := siblingIndexCountForNode(n)
+	v = regexp.MustCompile(`(?i)sibling-index\(\s*\)`).ReplaceAllString(v, strconv.Itoa(idx))
+	v = regexp.MustCompile(`(?i)sibling-count\(\s*\)`).ReplaceAllString(v, strconv.Itoa(count))
+	return v
+}
+
+func queryLengthPx(v string) (float64, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0, false
+	}
+	if f, unit, err := ParseLength(nil, v); err == nil && (unit == "" || unit == "px") {
+		return f, true
+	}
+	if f, _, err := calc(nil, "calc("+v+")"); err == nil {
+		return f, true
+	}
+	return 0, false
+}
+
+func matchContainerQuery(el *html.Node, query string, m map[*html.Node][]Rule) bool {
+	container := nearestContainerNode(el, m)
+	if container == nil {
+		return false
+	}
+	q := strings.TrimSpace(query)
+	low := strings.ToLower(q)
+	if strings.HasPrefix(low, "style(") && strings.HasSuffix(q, ")") {
+		inner := strings.TrimSpace(q[len("style(") : len(q)-1])
+		colon := strings.Index(inner, ":")
+		if colon <= 0 {
+			return false
+		}
+		name := strings.TrimSpace(inner[:colon])
+		expected := resolveSiblingForNode(strings.TrimSpace(inner[colon+1:]), container)
+		actual := inlineDeclForNode(container, name)
+		if actual == "" {
+			actual = declaredValueForNode(m, container, name)
+		}
+		af, aok := queryLengthPx(actual)
+		ef, eok := queryLengthPx(expected)
+		if aok && eok {
+			return math.Abs(af-ef) < 1e-6
+		}
+		return strings.EqualFold(strings.TrimSpace(actual), strings.TrimSpace(expected))
+	}
+	q = trimOuterParens(q)
+	op, pos := "", -1
+	for _, candidate := range []string{"<=", ">=", "=", "<", ">"} {
+		if i := strings.Index(q, candidate); i >= 0 {
+			op, pos = candidate, i
+			break
+		}
+	}
+	if pos < 0 {
+		return false
+	}
+	feature := strings.ToLower(strings.TrimSpace(q[:pos]))
+	rhs := resolveSiblingForNode(strings.TrimSpace(q[pos+len(op):]), container)
+	actualRaw := inlineDeclForNode(container, feature)
+	if actualRaw == "" {
+		actualRaw = declaredValueForNode(m, container, feature)
+	}
+	af, aok := queryLengthPx(actualRaw)
+	ef, eok := queryLengthPx(rhs)
+	if !aok || !eok {
+		return false
+	}
+	switch op {
+	case "=":
+		return math.Abs(af-ef) < 1e-6
+	case "<":
+		return af < ef
+	case ">":
+		return af > ef
+	case "<=":
+		return af <= ef
+	case ">=":
+		return af >= ef
+	}
+	return false
+}
+
+func extractContainerRules(cssText string) []Rule {
+	var out []Rule
+	low := strings.ToLower(cssText)
+	for off := 0; ; {
+		i := strings.Index(low[off:], "@container")
+		if i < 0 {
+			break
+		}
+		i += off
+		j := strings.Index(cssText[i:], "{")
+		if j < 0 {
+			break
+		}
+		j += i
+		cond := strings.TrimSpace(cssText[i+len("@container") : j])
+		depth, end := 0, -1
+		for k := j; k < len(cssText); k++ {
+			switch cssText[k] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth == 0 {
+					end = k
+				}
+			}
+			if end >= 0 {
+				break
+			}
+		}
+		if end < 0 {
+			break
+		}
+		body := cssText[j+1 : end]
+		if parsed, err := Parse(body, false); err == nil {
+			out = append(out, Rule{Prelude: "@container " + cond, Rules: parsed.Rules})
+		}
+		off = end + 1
+	}
+	return out
+}
+
+func declaredValueForNode(m map[*html.Node][]Rule, n *html.Node, prop string) string {
+	v := ""
+	for _, r := range m[n] {
+		for _, d := range r.Declarations {
+			if strings.EqualFold(strings.TrimSpace(d.Prop), prop) {
+				v = strings.TrimSpace(d.Val)
+			}
+		}
+	}
+	return v
 }

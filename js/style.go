@@ -93,6 +93,7 @@ func uaDefaultColor(n *nodes.Node, prop string) string {
 		if tag == "mark" {
 			return cssmodel.SystemColorValue("Mark", dark)
 		}
+		return "rgba(0, 0, 0, 0)"
 	case "color":
 		if buttonLike {
 			return cssmodel.SystemColorValue("ButtonText", dark)
@@ -160,7 +161,7 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 					} else {
 						val = raw
 					}
-				} else if (strings.Contains(raw, "%") || strings.Contains(raw, "fit-content(")) && !strings.Contains(strings.ToLower(raw), "calc-size(") && !strings.Contains(strings.ToLower(raw), "nan") && !strings.Contains(strings.ToLower(raw), "infinity") && !viewportMathValue(raw) {
+				} else if (strings.Contains(raw, "%") || strings.Contains(raw, "fit-content(")) && !strings.Contains(strings.ToLower(raw), "calc-size(") && !strings.Contains(strings.ToLower(raw), "nan") && !strings.Contains(strings.ToLower(raw), "infinity") && !viewportMathValue(raw) && !strings.Contains(strings.ToLower(raw), "sibling-index(") && !strings.Contains(strings.ToLower(raw), "sibling-count(") {
 					val = raw
 				} else {
 					val = n.Css(cssProp)
@@ -259,6 +260,9 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 			}
 			if cssProp == "color" && strings.TrimSpace(val) == "" {
 				return vm.ToValue("rgb(0, 0, 0)")
+			}
+			if cssProp == "background-color" && strings.TrimSpace(val) == "" {
+				val = "rgba(0, 0, 0, 0)"
 			}
 			if cssProp == "color" || strings.HasSuffix(cssProp, "-color") {
 				val = serializeLegacyComputedColor(val)

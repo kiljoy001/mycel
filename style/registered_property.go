@@ -362,6 +362,7 @@ func (cs Map) IsRegisteredCustomProperty(name string) bool {
 }
 
 var reScaledMathTerm = regexp.MustCompile(`(-?[0-9]+(?:\.[0-9]+)?)\s*\*\s*(-?[0-9]+(?:\.[0-9]+)?)([a-zA-Z%]+)`)
+var reScaledMathTermRev = regexp.MustCompile(`(-?[0-9]+(?:\.[0-9]+)?)([a-zA-Z%]+)\s*\*\s*(-?[0-9]+(?:\.[0-9]+)?)`)
 var reRedundantMathParen = regexp.MustCompile(`([ (])\((-?[0-9]+(?:\.[0-9]+)?[a-zA-Z%]+)\)`)
 
 func distributeScaledMathTerms(v string) string {
@@ -376,14 +377,36 @@ func distributeScaledMathTerms(v string) string {
 			return strconv.FormatFloat(a*b, 'g', -1, 64) + sub[3]
 		})
 		if next == v {
-			for {
-				next := reRedundantMathParen.ReplaceAllString(v, "$1$2")
-				if next == v {
-					return v
-				}
-				v = next
-			}
+			break
 		}
 		v = next
 	}
+	for {
+		next := reScaledMathTermRev.ReplaceAllStringFunc(v, func(m string) string {
+			sub := reScaledMathTermRev.FindStringSubmatch(m)
+			a, e1 := strconv.ParseFloat(sub[1], 64)
+			b, e2 := strconv.ParseFloat(sub[3], 64)
+			if e1 != nil || e2 != nil {
+				return m
+			}
+			return strconv.FormatFloat(a*b, 'g', -1, 64) + sub[2]
+		})
+		if next == v {
+			break
+		}
+		v = next
+	}
+	for {
+		next := reRedundantMathParen.ReplaceAllString(v, "$1$2")
+		if next == v {
+			return v
+		}
+		v = next
+	}
+}
+
+// SimplifyScaledMathTerms folds numeric multipliers of unit terms while
+// preserving symbolic percentages and relative units.
+func SimplifyScaledMathTerms(v string) string {
+	return distributeScaledMathTerms(v)
 }

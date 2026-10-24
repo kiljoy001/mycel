@@ -721,8 +721,10 @@ func (js *JS) addChildNodeMethods(proto *goja.Object) {
 		n := js.unwrapNode(call.This)
 		if n != nil && n.ParentNode() != nil {
 			n.ParentNode().RemoveChild(n)
+			js.markDirty()
 		} else if n != nil {
 			n.Remove()
+			js.markDirty()
 		}
 		return goja.Undefined()
 	})

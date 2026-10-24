@@ -81,6 +81,7 @@ type JS struct {
 	animations                []*animation
 	transitions               map[*nodes.Node]map[string]*transition
 	keyframesCache            map[string][]animKeyframe
+	stylesDirty               bool
 
 	// Tracks nullable IDL attributes that have been explicitly set to null
 	// Key: *nodes.Node pointer cast to uintptr, Value: map[attrName]isNull
@@ -321,6 +322,7 @@ func (js *JS) QueueJob(f func()) {
 // and the duit UI tree should be re-laid-out. The consumer
 // (browser.go) debounces this to avoid layout storms.
 func (js *JS) markDirty() {
+	js.stylesDirty = true
 	select {
 	case js.RelayoutChan <- struct{}{}:
 	default:
