@@ -3698,6 +3698,12 @@ func (cs Map) Css(propName string) string {
 	if strings.Contains(strings.ToLower(val), "random(") {
 		val = ResolveRandom(&cs, propName, val)
 	}
+	if propName == "background-image" {
+		lv := strings.ToLower(strings.TrimSpace(val))
+		if strings.Contains(lv, "attr(") && (strings.HasPrefix(lv, "attr(") || strings.HasPrefix(lv, "image-set(") || strings.HasPrefix(lv, "src(") || strings.HasPrefix(lv, "image(")) {
+			return "none"
+		}
+	}
 	val = ResolveTreeCounting(cs, val)
 	if ContainsMathFunction(val) {
 		val = SimplifyComputedMath(&cs, propName, val)

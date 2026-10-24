@@ -156,6 +156,8 @@ func attrTypeMatches(alt, v string) bool {
 			return strings.HasSuffix(lv, "dpi") || strings.HasSuffix(lv, "dpcm") || strings.HasSuffix(lv, "dppx")
 		case "url":
 			return strings.HasPrefix(strings.ToLower(strings.TrimSpace(v)), "url(")
+		case "image":
+			return true
 		case "frequency":
 			lv := strings.ToLower(strings.TrimSpace(v))
 			return strings.HasSuffix(lv, "hz") || strings.HasSuffix(lv, "khz")
@@ -275,10 +277,7 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 				unit = f
 			}
 		}
-		if strings.EqualFold(unit, "number") {
-			typeArg = "<number>"
-			unit = ""
-		}
+
 		_ = spec
 		attrQuotedContext := strings.HasPrefix(prop, "--") && (strings.Contains(strings.ToLower(value), "image-set(") || strings.Contains(strings.ToLower(value), "src(") || strings.Contains(strings.ToLower(value), "image(") || strings.Contains(strings.ToLower(value), "string(") || strings.Contains(strings.ToLower(value), "url("))
 		attrPresent := n.HasAttr(attrName)
@@ -293,7 +292,19 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 				attrVal = ""
 			}
 		} else if unit != "" {
-			attrVal = strings.TrimSpace(attrVal) + unit
+			if strings.EqualFold(unit, "number") {
+				if _, err := strconv.ParseFloat(strings.TrimSpace(attrVal), 64); err != nil {
+					attrVal = ""
+				}
+			} else if _, err := strconv.ParseFloat(strings.TrimSpace(attrVal), 64); err != nil {
+				if fallback != "" {
+					attrVal = fallback
+				} else {
+					attrVal = ""
+				}
+			} else {
+				attrVal = strings.TrimSpace(attrVal) + unit
+			}
 		}
 		if typeArg != "" {
 			if attrPresent {
@@ -312,6 +323,9 @@ func (js *JS) resolveAttrFunction(n *nodes.Node, prop, value string) (string, bo
 			} else {
 				return "", false
 			}
+		}
+		if typeArg == "" && !attrPresent && fallback == "" && !rawString {
+			attrVal = "\"\""
 		}
 		if typeArg == "" && attrQuotedContext && attrVal != "" && !strings.HasPrefix(attrVal, "\"") && !strings.HasPrefix(attrVal, "'") {
 			attrVal = strconv.Quote(attrVal)
