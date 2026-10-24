@@ -53,6 +53,9 @@ func resolveOneRandom(body string) (string, bool) {
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(body)), "fixed") {
 		return "random(" + body + ")", true
 	}
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(body)), "fixed") {
+		return "random(" + body + ")", true
+	}
 	args := splitRandomArgs(body)
 	if len(args) < 2 {
 		return "", false
@@ -69,6 +72,9 @@ func resolveOneRandom(body string) (string, bool) {
 	id := ""
 	minStr, maxStr := "", ""
 	stepStr := ""
+	if len(args) < 2 {
+		return "", false
+	}
 	if len(args) == 2 {
 		minStr, maxStr = evalBound(args[0]), evalBound(args[1])
 	} else {
@@ -89,27 +95,20 @@ func resolveOneRandom(body string) (string, bool) {
 			}
 		}
 	}
-	lowMin, lowMax, lowStep := strings.ToLower(minStr), strings.ToLower(maxStr), strings.ToLower(stepStr)
-	if strings.Contains(lowMin, "nan") || strings.Contains(lowMax, "nan") || strings.Contains(lowStep, "nan") {
-		return "0", true
-	}
-	if strings.Contains(lowMin, "infinity") && !strings.Contains(lowMin, "-infinity") {
-		return "1e9", true
-	}
-	if strings.Contains(lowMax, "infinity") {
-		return "0", true
-	}
-	if strings.Contains(lowStep, "infinity") {
-		if strings.Contains(lowStep, "-infinity") {
-			stepStr = ""
-		} else {
-			if mv, mu, ok := numberUnit(minStr); ok {
-				return strconv.FormatFloat(mv, 'g', -1, 64) + mu, true
-			}
+	parseRandomNumber := func(v string) (float64, string, bool) {
+		low := strings.ToLower(strings.TrimSpace(v))
+		switch low {
+		case "infinity", "+infinity":
+			return math.Inf(1), "", true
+		case "-infinity":
+			return math.Inf(-1), "", true
+		case "nan":
+			return math.NaN(), "", true
 		}
+		return numberUnit(v)
 	}
-	minV, minU, ok1 := numberUnit(minStr)
-	maxV, maxU, ok2 := numberUnit(maxStr)
+	minV, minU, ok1 := parseRandomNumber(minStr)
+	maxV, maxU, ok2 := parseRandomNumber(maxStr)
 	if !ok1 || !ok2 {
 		return "", false
 	}
@@ -122,20 +121,48 @@ func resolveOneRandom(body string) (string, bool) {
 	if minU != maxU {
 		return "", false
 	}
-	if minV > maxV {
-		return fmt.Sprintf("%g%s", minV, minU), true
+	if math.IsNaN(minV) || math.IsNaN(maxV) {
+		return "NaN", true
+	}
+	if math.IsInf(minV, 1) {
+		return "1e9", true
+	}
+	if math.IsInf(minV, -1) {
+		return "NaN", true
+	}
+	if math.IsInf(maxV, 0) || math.IsInf(maxV-minV, 0) {
+		return "NaN", true
+	}
+	if maxV < minV {
+		maxV = minV
+	}
+	var stepV float64
+	hasStep := false
+	if stepStr != "" {
+		var su string
+		var ok bool
+		stepV, su, ok = parseRandomNumber(stepStr)
+		if !ok {
+			return "", false
+		}
+		_ = su
+		if math.IsNaN(stepV) {
+			return "NaN", true
+		}
+		if math.IsInf(stepV, 0) {
+			return fmt.Sprintf("%g%s", minV, minU), true
+		}
+		hasStep = true
 	}
 	t := randomHash(id + ":" + minStr + ":" + maxStr + ":" + stepStr)
-	v := minV + (maxV-minV)*t
-	if stepStr != "" {
-		if step, _, ok := numberUnit(stepStr); ok && step > 0 {
-			steps := math.Floor((maxV - minV) / step)
-			idx := int(math.Floor(t * (steps + 1)))
-			if float64(idx) > steps {
-				idx = int(steps)
-			}
-			v = minV + float64(idx)*step
+	v := minV + t*(maxV-minV)
+	if hasStep && stepV > 0 {
+		n := int((maxV - minV) / stepV)
+		stepIndex := int(math.Floor(t * float64(n+1)))
+		if stepIndex > n {
+			stepIndex = n
 		}
+		v = minV + float64(stepIndex)*stepV
 	}
 	return fmt.Sprintf("%g%s", v, minU), true
 }
