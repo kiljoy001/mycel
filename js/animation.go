@@ -5,6 +5,7 @@ package js
 // sufficient for the WPT interpolation suites.
 
 import (
+	"fmt"
 	"math"
 	"regexp"
 	"strconv"
@@ -381,7 +382,7 @@ func (js *JS) animatedValue(n *nodes.Node, prop, base string) (string, bool) {
 		delays := splitComma(animationStyleValue(n, "animation-delay"))
 		easings := splitComma(animationStyleValue(n, "animation-timing-function"))
 		for i, nm := range names {
-			kfs := js.cssKeyframes(strings.TrimSpace(nm))
+			kfs := js.cssKeyframes(strings.TrimSpace(nm), n)
 			if len(kfs) == 0 {
 				continue
 			}
@@ -954,6 +955,11 @@ func sizingInfo(n *nodes.Node, prop, val string) (float64, string, bool) {
 	case "auto", "min-content", "max-content", "fit-content", "stretch":
 		return style.ResolveCalcSize(&n.Map, prop, "calc-size("+low+", size)")
 	}
+	if strings.HasSuffix(v, "%") {
+		if pct, err := strconv.ParseFloat(strings.TrimSuffix(v, "%"), 64); err == nil {
+			return pct * n.Map.PercentageBasis(prop) / 100, "length", true
+		}
+	}
 	if f, unit, err := style.ParseLength(&n.Map, v); err == nil {
 		if unit == "%" || unit == "" || unit == "px" {
 			return f, "length", true
@@ -967,6 +973,15 @@ func sizingInfo(n *nodes.Node, prop, val string) (float64, string, bool) {
 
 func interpolateSizing(n *nodes.Node, prop, from, to string, p float64) (string, bool, bool) {
 	lowF, lowT := strings.ToLower(from), strings.ToLower(to)
+	if strings.Count(lowF, "calc-size(") > 10 || strings.Count(lowT, "calc-size(") > 10 {
+		return "", false, false
+	}
+	if n != nil && strings.Contains(lowF, "calc-size(") && strings.Contains(lowT, "calc-size(") &&
+		(strings.Contains(lowF, "%") || strings.Contains(lowT, "%")) && n.Map.PercentageBasis(prop) == 0 {
+		if f, _, ok := style.ResolveCalcSize(&n.Map, prop, "calc-size(auto, size)"); ok {
+			return style.FormatCalcSizePx(f), true, true
+		}
+	}
 	if !strings.Contains(lowF, "calc-size(") && !strings.Contains(lowT, "calc-size(") &&
 		!isIntrinsicKeyword(lowF) && !isIntrinsicKeyword(lowT) &&
 		strings.TrimSpace(from) != "" && strings.TrimSpace(to) != "" {
@@ -979,6 +994,7 @@ func interpolateSizing(n *nodes.Node, prop, from, to string, p float64) (string,
 	}
 	allowKeywords := n != nil && strings.EqualFold(strings.TrimSpace(n.Css("interpolate-size")), "allow-keywords")
 	hasCalcSize := strings.Contains(lowF, "calc-size(") || strings.Contains(lowT, "calc-size(")
+	bothCalcSize := strings.Contains(lowF, "calc-size(") && strings.Contains(lowT, "calc-size(")
 	keywordKind := func(k string) bool { return k != "length" && k != "any" }
 	calcLengthSide := (k1 == "length" && strings.Contains(lowF, "calc-size(")) ||
 		(k2 == "length" && strings.Contains(lowT, "calc-size("))
@@ -988,7 +1004,7 @@ func interpolateSizing(n *nodes.Node, prop, from, to string, p float64) (string,
 				return "", false, false
 			}
 			// A plain length can interpolate with a keyword basis.
-		} else if !(allowKeywords && ((k1 == "length" && keywordKind(k2)) || (k2 == "length" && keywordKind(k1)))) {
+		} else if !((allowKeywords || bothCalcSize) && ((k1 == "length" && keywordKind(k2)) || (k2 == "length" && keywordKind(k1)))) {
 			return "", false, false
 		}
 	}
@@ -1261,11 +1277,18 @@ func clamp255(v int) int {
 }
 
 // cssKeyframes parses @keyframes rules from document style elements.
-func (js *JS) cssKeyframes(name string) []animKeyframe {
+func (js *JS) cssKeyframes(name string, n *nodes.Node) []animKeyframe {
 	if js.keyframesCache == nil {
 		js.keyframesCache = make(map[string][]animKeyframe)
 	}
-	if kfs, ok := js.keyframesCache[name]; ok {
+	root := js.Root
+	if n != nil {
+		if od := n.OwnerDocument(); od != nil {
+			root = od
+		}
+	}
+	cacheKey := fmt.Sprintf("%p/%s", root, name)
+	if kfs, ok := js.keyframesCache[cacheKey]; ok {
 		return kfs
 	}
 	var css string
@@ -1278,7 +1301,7 @@ func (js *JS) cssKeyframes(name string) []animKeyframe {
 			walk(c)
 		}
 	}
-	walk(js.Root)
+	walk(root)
 	var result []animKeyframe
 	idx := 0
 	for {
@@ -1360,7 +1383,7 @@ func (js *JS) cssKeyframes(name string) []animKeyframe {
 		}
 		break
 	}
-	js.keyframesCache[name] = result
+	js.keyframesCache[cacheKey] = result
 	return result
 }
 

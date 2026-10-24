@@ -241,8 +241,11 @@ func CanonicalSizing(prop, value string) (string, bool) {
 			innerBasis := strings.TrimSpace(parts[0][len("calc-size(") : len(parts[0])-1])
 			ip := splitCalcSizeArgs(innerBasis)
 			if len(ip) == 2 {
-				if f, unit, err := ParseLength(nil, ip[0]); err == nil && unit != "%" {
-					parts[0] = "calc-size(" + strconv.FormatFloat(f, 'g', -1, 64) + "px, " + ip[1] + ")"
+				innerBasis := strings.ToLower(strings.TrimSpace(ip[0]))
+				if !isIntrinsicSizeKeyword(innerBasis) && innerBasis != "any" && !strings.HasSuffix(innerBasis, "%") {
+					if f, unit, err := ParseLength(nil, ip[0]); err == nil && unit != "%" {
+						parts[0] = "calc-size(" + strconv.FormatFloat(f, 'g', -1, 64) + "px, " + ip[1] + ")"
+					}
 				}
 			}
 		}
@@ -380,7 +383,10 @@ func CanonicalizeContainIntrinsicComputed(cs *Map, prop, value string) string {
 func canonicalCalcSizeExpr(expr string) string {
 	e := strings.TrimSpace(expr)
 	if strings.HasPrefix(e, "size * ") {
-		return strings.TrimSpace(e[len("size * "):]) + " * size"
+		rest := strings.TrimSpace(e[len("size * "):])
+		if rest != "" && !strings.ContainsAny(rest, " \t\r\n+-*/()") {
+			return rest + " * size"
+		}
 	}
 	if i := strings.Index(e, "size / "); i >= 0 {
 		rest := e[i+len("size / "):]

@@ -999,6 +999,8 @@ type Map struct {
 	BeforeDeclarations map[string]Declaration
 	AfterDeclarations  map[string]Declaration
 	Registered         map[string]RegisteredProperty
+	ViewportWidth      int
+	ViewportHeight     int
 	DomTree            `json:"-"`
 }
 
@@ -1010,6 +1012,8 @@ func (cs Map) Styled(hovered bool) Map {
 		Declarations:      make(map[string]Declaration),
 		HoverDeclarations: cs.HoverDeclarations,
 		Registered:        cs.Registered,
+		ViewportWidth:     cs.ViewportWidth,
+		ViewportHeight:    cs.ViewportHeight,
 		DomTree:           cs.DomTree,
 	}
 	for k, v := range cs.Declarations {
@@ -1024,9 +1028,11 @@ func (cs Map) Styled(hovered bool) Map {
 
 func (cs Map) Pseudo(name string) (res Map, ok bool) {
 	res = Map{
-		DomTree:      cs.DomTree,
-		Declarations: make(map[string]Declaration),
-		Registered:   cs.Registered,
+		DomTree:        cs.DomTree,
+		Declarations:   make(map[string]Declaration),
+		Registered:     cs.Registered,
+		ViewportWidth:  cs.ViewportWidth,
+		ViewportHeight: cs.ViewportHeight,
 	}
 	var source map[string]Declaration
 	switch name {
@@ -1163,6 +1169,14 @@ func (cs Map) ApplyChildStyle(ccs Map, copyAll bool) (res Map) {
 	res.Declarations = make(map[string]Declaration)
 	res.HoverDeclarations = make(map[string]Declaration)
 	res.Registered = cs.Registered
+	res.ViewportWidth = cs.ViewportWidth
+	res.ViewportHeight = cs.ViewportHeight
+	if ccs.ViewportWidth > 0 {
+		res.ViewportWidth = ccs.ViewportWidth
+	}
+	if ccs.ViewportHeight > 0 {
+		res.ViewportHeight = ccs.ViewportHeight
+	}
 	if len(ccs.Registered) > 0 {
 		merged := make(map[string]RegisteredProperty, len(cs.Registered)+len(ccs.Registered))
 		for k, v := range cs.Registered {
@@ -1182,6 +1196,9 @@ func (cs Map) ApplyChildStyle(ccs Map, copyAll bool) (res Map) {
 			if !copyAll {
 				continue
 			}
+		}
+		if !copyAll {
+			v.Specificity = [3]int{}
 		}
 		res.Declarations[k] = v
 	}
@@ -2725,7 +2742,7 @@ func calc(cs *Map, l string) (f float64, unit string, err error) {
 
 	// Pre-process units: replace absolute units with their pixel values
 	// and relative units with their computed values based on the context.
-	units := []string{"cqmin", "cqmax", "cqw", "cqh", "cqi", "cqb", "rem", "em", "vw", "vh", "cm", "mm", "in", "pt", "pc", "px", "deg", "rad", "grad", "turn", "%"}
+	units := []string{"cqmin", "cqmax", "cqw", "cqh", "cqi", "cqb", "rem", "em", "svw", "svh", "svmin", "svmax", "lvw", "lvh", "lvmin", "lvmax", "dvw", "dvh", "dvmin", "dvmax", "vw", "vh", "vmin", "vmax", "cm", "mm", "in", "pt", "pc", "px", "deg", "rad", "grad", "turn", "%"}
 	// Sort by length descending to avoid partial matches (e.g. 'em' before 'rem')
 	for i := 0; i < len(units); i++ {
 		for j := i + 1; j < len(units); j++ {
@@ -2764,7 +2781,7 @@ func calc(cs *Map, l string) (f float64, unit string, err error) {
 				val = val * math.Pi / 200.0
 			case "turn":
 				val = val * 2 * math.Pi
-			case "rem", "em", "vw", "vh", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax", "%":
+			case "rem", "em", "vw", "vh", "vmin", "vmax", "svw", "svh", "svmin", "svmax", "lvw", "lvh", "lvmin", "lvmax", "dvw", "dvh", "dvmin", "dvmax", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax", "%":
 				// These need context from cs
 				v, _, err := ParseLength(cs, numStr+u)
 				if err == nil {
@@ -3039,6 +3056,19 @@ func nearestQueryContainer(node DomTree) (inlineSize, blockSize float64, ok bool
 	return 0, 0, false
 }
 
+func viewportSize(cs *Map) (int, int) {
+	w, h := WindowWidth, WindowHeight
+	if cs != nil {
+		if cs.ViewportWidth > 0 {
+			w = cs.ViewportWidth
+		}
+		if cs.ViewportHeight > 0 {
+			h = cs.ViewportHeight
+		}
+	}
+	return w, h
+}
+
 func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 	var s string
 
@@ -3050,7 +3080,7 @@ func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 		return calc(cs, l)
 	}
 
-	for _, suffix := range []string{"cqmin", "cqmax", "cqw", "cqh", "cqi", "cqb", "dvi", "dvb", "svi", "svb", "lvi", "lvb", "vi", "vb", "rem", "rlh", "lh", "cap", "ic", "ch", "em", "ex", "vw", "vh", "vmin", "vmax", "cm", "mm", "q", "in", "pt", "pc", "px", "%"} {
+	for _, suffix := range []string{"cqmin", "cqmax", "cqw", "cqh", "cqi", "cqb", "dvi", "dvb", "svi", "svb", "lvi", "lvb", "vi", "vb", "rem", "rlh", "lh", "cap", "ic", "ch", "em", "ex", "svw", "svh", "svmin", "svmax", "lvw", "lvh", "lvmin", "lvmax", "dvw", "dvh", "dvmin", "dvmax", "vw", "vh", "vmin", "vmax", "cm", "mm", "q", "in", "pt", "pc", "px", "%"} {
 		if strings.HasSuffix(l, suffix) {
 			if s = strings.TrimSuffix(l, suffix); s != "" {
 				f, err = strconv.ParseFloat(s, 64)
@@ -3121,17 +3151,19 @@ func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 		} else {
 			f *= cs.FontHeight() * 1.2
 		}
-	case "vmin":
-		if WindowWidth < WindowHeight {
-			f *= float64(WindowWidth) / 100.0
+	case "vmin", "svmin", "lvmin", "dvmin":
+		vw, vh := viewportSize(cs)
+		if vw < vh {
+			f *= float64(vw) / 100.0
 		} else {
-			f *= float64(WindowHeight) / 100.0
+			f *= float64(vh) / 100.0
 		}
-	case "vmax":
-		if WindowWidth > WindowHeight {
-			f *= float64(WindowWidth) / 100.0
+	case "vmax", "svmax", "lvmax", "dvmax":
+		vw, vh := viewportSize(cs)
+		if vw > vh {
+			f *= float64(vw) / 100.0
 		} else {
-			f *= float64(WindowHeight) / 100.0
+			f *= float64(vh) / 100.0
 		}
 	case "em", "ex":
 		// TODO: distinguish between em and ex
@@ -3142,30 +3174,34 @@ func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 		}
 	case "vi", "svi", "lvi", "dvi":
 		vertical := false
-		if cs != nil && cs.DomTree != nil {
-			wm := strings.ToLower(strings.TrimSpace(cs.DomTree.Style().RawCss("writing-mode")))
+		if cs != nil {
+			wm := strings.ToLower(strings.TrimSpace(cs.RawCss("writing-mode")))
 			vertical = strings.HasPrefix(wm, "vertical") || strings.HasPrefix(wm, "sideways")
 		}
+		vw, vh := viewportSize(cs)
 		if vertical {
-			f *= float64(WindowHeight) / 100.0
+			f *= float64(vh) / 100.0
 		} else {
-			f *= float64(WindowWidth) / 100.0
+			f *= float64(vw) / 100.0
 		}
 	case "vb", "svb", "lvb", "dvb":
 		vertical := false
-		if cs != nil && cs.DomTree != nil {
-			wm := strings.ToLower(strings.TrimSpace(cs.DomTree.Style().RawCss("writing-mode")))
+		if cs != nil {
+			wm := strings.ToLower(strings.TrimSpace(cs.RawCss("writing-mode")))
 			vertical = strings.HasPrefix(wm, "vertical") || strings.HasPrefix(wm, "sideways")
 		}
+		vw, vh := viewportSize(cs)
 		if vertical {
-			f *= float64(WindowWidth) / 100.0
+			f *= float64(vw) / 100.0
 		} else {
-			f *= float64(WindowHeight) / 100.0
+			f *= float64(vh) / 100.0
 		}
-	case "vw":
-		f *= float64(WindowWidth) / 100.0
-	case "vh":
-		f *= float64(WindowHeight) / 100.0
+	case "vw", "svw", "lvw", "dvw":
+		vw, _ := viewportSize(cs)
+		f *= float64(vw) / 100.0
+	case "vh", "svh", "lvh", "dvh":
+		_, vh := viewportSize(cs)
+		f *= float64(vh) / 100.0
 	case "%":
 		if cs == nil || cs.DomTree == nil {
 			return f, "%", nil
@@ -3222,9 +3258,33 @@ func (cs Map) Height() int {
 	if !ok {
 		return 0
 	}
-	f, _, err := ParseLength(&cs, d.Val)
-	if err != nil {
-		log.Errorf("cannot parse height: %v", err)
+	var f float64
+	raw := strings.TrimSpace(d.Val)
+	if strings.HasSuffix(raw, "%") {
+		if pct, err := strconv.ParseFloat(strings.TrimSuffix(raw, "%"), 64); err == nil {
+			basis := 0
+			if cs.DomTree != nil {
+				if p, ok := cs.DomTree.Parent(); ok {
+					basis = p.Style().Height()
+				}
+			}
+			if basis <= 0 {
+				if cs.ViewportHeight > 0 {
+					basis = cs.ViewportHeight
+				} else {
+					basis = WindowHeight
+				}
+			}
+			f = pct * float64(basis) / 100
+		} else {
+			f, _, _ = ParseLength(&cs, raw)
+		}
+	} else {
+		var err error
+		f, _, err = ParseLength(&cs, raw)
+		if err != nil {
+			log.Errorf("cannot parse height: %v", err)
+		}
 	}
 	h := int(f)
 	if cs.BoxSizing() == "border-box" {
@@ -3610,6 +3670,9 @@ func (cs Map) Css(propName string) string {
 	if strings.Contains(val, "var(") {
 		val = cs.ResolveVars(val)
 	}
+	if propName == "object-position" {
+		return CanonicalObjectPosition(&cs, val)
+	}
 	if strings.Contains(strings.ToLower(val), "progress(") {
 		val = SimplifyProgress(&cs, val, true)
 	}
@@ -3628,6 +3691,7 @@ func (cs Map) Css(propName string) string {
 	} else if low := strings.ToLower(strings.TrimSpace(val)); strings.Contains(low, "calc(") && !IsSingleCalcExpression(low) {
 		val = ResolveNestedCalc(&cs, val)
 	}
+	val = ResolveViewportPercentMath(&cs, propName, val)
 	if v, unit, ok := ResolveSpecialCalc(val); ok {
 		val = FormatComputedSpecial(propName, v, unit)
 	} else if v, unit, ok := ResolveSpecialFunction(val); ok {

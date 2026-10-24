@@ -612,6 +612,32 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		t.Fatalf("Parse error: %v", err)
 	}
 
+	longTimeout := false
+	var scanTimeoutMeta func(*html.Node)
+	scanTimeoutMeta = func(n *html.Node) {
+		if n == nil {
+			return
+		}
+		if n.Type == html.ElementNode && strings.EqualFold(n.Data, "meta") {
+			name, content := "", ""
+			for _, a := range n.Attr {
+				switch strings.ToLower(a.Key) {
+				case "name":
+					name = strings.ToLower(strings.TrimSpace(a.Val))
+				case "content":
+					content = strings.ToLower(strings.TrimSpace(a.Val))
+				}
+			}
+			if name == "timeout" && content == "long" {
+				longTimeout = true
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			scanTimeoutMeta(c)
+		}
+	}
+	scanTimeoutMeta(doc)
+
 	nt := nodes.NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
 	nodeByHTML := make(map[*html.Node]*nodes.Node)
 	nt.Traverse(func(_ int, n *nodes.Node) {
@@ -1034,6 +1060,9 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 	timeoutDuration := 10 * time.Second
 	if !hasHarness {
 		timeoutDuration = 50 * time.Millisecond
+	}
+	if longTimeout && hasHarness {
+		timeoutDuration = 60 * time.Second
 	}
 	if opts.timeout > 0 {
 		timeoutDuration = opts.timeout

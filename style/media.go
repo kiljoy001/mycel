@@ -67,24 +67,31 @@ func MatchQuery(mediaQuery string, values map[string]string) (yes bool, err erro
 					break exprLoop
 				}
 			case "width", "height", "device-width", "device-height":
+				expValue = resolveMediaViewportLength(expValue, feature, values)
 				if expValueFloat, err = toPx(expValue); err != nil {
+					every = false
 					break exprLoop
 				}
 				if valueFloat, err = toPx(value); err != nil {
+					every = false
 					break exprLoop
 				}
 			case "resolution":
 				if expValueFloat, err = toDpi(expValue); err != nil {
+					every = false
 					break exprLoop
 				}
 				if valueFloat, err = toDpi(value); err != nil {
+					every = false
 					break exprLoop
 				}
 			case "aspect-ratio", "device-aspect-ratio" /* Deprecated */, "device-pixel-ratio":
 				if expValueFloat, err = toDecimal(expValue); err != nil {
+					every = false
 					break exprLoop
 				}
 				if valueFloat, err = toDecimal(value); err != nil {
+					every = false
 					break exprLoop
 				}
 			case "grid", "color", "color-index", "monochrome":
@@ -182,18 +189,19 @@ func toDecimal(ratio string) (decimal float64, err error) {
 		if numbers == nil {
 			return 0, fmt.Errorf("cannot parse %v", ratio)
 		}
-		p, err := strconv.ParseFloat(numbers[1], 64)
-		if err != nil {
+		p, perr := strconv.ParseFloat(numbers[1], 64)
+		if perr != nil {
 			return 0, fmt.Errorf("cannot parse %v", p)
 		}
-		q, err := strconv.ParseFloat(numbers[2], 64)
-		if err != nil {
+		q, qerr := strconv.ParseFloat(numbers[2], 64)
+		if qerr != nil {
 			return 0, fmt.Errorf("cannot parse %v", q)
 		}
 		if q == 0 {
 			return 0, fmt.Errorf("division by zero")
 		}
 		decimal = p / q
+		err = nil
 	}
 	return
 }
@@ -237,4 +245,48 @@ func toPx(length string) (value float64, err error) {
 		value *= 16
 	}
 	return
+}
+
+func resolveMediaViewportLength(v, feature string, values map[string]string) string {
+	low := strings.ToLower(strings.TrimSpace(v))
+	units := []string{"svmin", "svmax", "lvmin", "lvmax", "dvmin", "dvmax", "vmin", "vmax",
+		"svw", "svh", "lvw", "lvh", "dvw", "dvh", "svi", "svb", "lvi", "lvb", "dvi", "dvb", "vw", "vh", "vi", "vb"}
+	for _, u := range units {
+		if !strings.HasSuffix(low, u) {
+			continue
+		}
+		num := strings.TrimSpace(strings.TrimSuffix(low, u))
+		f, err := strconv.ParseFloat(num, 64)
+		if err != nil {
+			return v
+		}
+		w, err := toPx(values["width"])
+		if err != nil {
+			return v
+		}
+		h, err := toPx(values["height"])
+		if err != nil {
+			return v
+		}
+		base := w
+		switch u {
+		case "svh", "lvh", "dvh", "vh", "svb", "lvb", "dvb", "vb":
+			base = h
+		case "vmin", "svmin", "lvmin", "dvmin":
+			if h < w {
+				base = h
+			}
+		case "vmax", "svmax", "lvmax", "dvmax":
+			if h > w {
+				base = h
+			}
+		}
+		if feature == "height" || feature == "device-height" {
+			if strings.HasSuffix(u, "w") || strings.HasSuffix(u, "vi") || strings.HasSuffix(u, "i") {
+				base = w
+			}
+		}
+		return strconv.FormatFloat(f*base/100, 'g', -1, 64) + "px"
+	}
+	return v
 }

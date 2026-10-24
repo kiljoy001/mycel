@@ -51,6 +51,10 @@ func (cs Map) childContentSize(prop string) (float64, bool) {
 	return 0, false
 }
 
+func (cs Map) PercentageBasis(prop string) float64 {
+	return cs.percentageBasis(prop)
+}
+
 func (cs Map) percentageBasis(prop string) float64 {
 	if cs.DomTree == nil {
 		return 0
@@ -61,7 +65,14 @@ func (cs Map) percentageBasis(prop string) float64 {
 	}
 	switch prop {
 	case "height", "min-height", "max-height", "block-size", "min-block-size", "max-block-size":
-		return float64(p.Style().Height())
+		if h := p.Style().Height(); h > 0 {
+			return float64(h)
+		}
+		if raw := strings.ToLower(strings.TrimSpace(p.Style().RawCss("height"))); raw == "100%" || raw == "100vh" {
+			_, vh := viewportSize(&cs)
+			return float64(vh)
+		}
+		return 0
 	default:
 		return float64(p.Style().Width())
 	}
@@ -77,10 +88,12 @@ func (cs Map) IntrinsicSize(prop, keyword string) (float64, bool) {
 	case "auto", "stretch":
 		if !vertical {
 			if cs.DomTree != nil {
-				if p, ok := cs.DomTree.Parent(); ok {
-					w := p.Style().Width()
-					if w > 0 {
+				for p, ok := cs.DomTree.Parent(); ok; p, ok = p.Parent() {
+					if w := p.Style().Width(); w > 0 {
 						return float64(w), true
+					}
+					if _, hasParent := p.Parent(); !hasParent {
+						break
 					}
 				}
 			}
@@ -176,14 +189,14 @@ func ResolveCalcSize(cs *Map, prop, value string) (px float64, kind string, ok b
 		}
 		return base, kind, true
 	}
-	sub := reSizeWord.ReplaceAllString(expr, fmt.Sprintf("%gpx", base))
+	sub := reSizeWord.ReplaceAllString(expr, fmt.Sprintf("(%gpx)", base))
 	pctBasis := cs.percentageBasis(prop)
 	sub = reCalcSizePercent.ReplaceAllStringFunc(sub, func(tok string) string {
 		f, err := strconv.ParseFloat(strings.TrimSuffix(tok, "%"), 64)
 		if err != nil {
 			return tok
 		}
-		return strconv.FormatFloat(f*pctBasis/100, 'g', -1, 64) + "px"
+		return "(" + strconv.FormatFloat(f*pctBasis/100, 'g', -1, 64) + "px)"
 	})
 	resolved, unit, err := calc(cs, "calc("+sub+")")
 	if err != nil {
@@ -238,7 +251,7 @@ func isComputedLengthProperty(prop string) bool {
 		"inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size", "max-block-size",
 		"top", "right", "bottom", "left", "font-size", "line-height", "letter-spacing", "word-spacing",
 		"border-radius", "border-top-left-radius", "border-top-right-radius", "border-bottom-left-radius", "border-bottom-right-radius",
-		"outline-width", "outline-offset", "text-indent", "gap", "row-gap", "column-gap", "flex-basis":
+		"outline-width", "outline-offset", "text-indent", "gap", "row-gap", "column-gap", "flex-basis", "border-spacing", "vertical-align":
 		return true
 	}
 	for _, p := range []string{"margin-", "padding-", "border-", "inset-", "scroll-margin-", "scroll-padding-"} {
@@ -389,4 +402,36 @@ func CanonicalizeRelativeCalcs(cs *Map, value string) string {
 		pos = idx + len(repl)
 	}
 	return v
+}
+
+var reViewportPercentTerm = regexp.MustCompile(`-?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)%`)
+
+// ResolveViewportPercentMath resolves percentages in a calc() expression when
+// the property has a definite percentage basis.
+func ResolveViewportPercentMath(cs *Map, prop, value string) string {
+	if cs == nil || !strings.Contains(value, "%") {
+		return value
+	}
+	low := strings.ToLower(value)
+	if !strings.Contains(low, "vw") && !strings.Contains(low, "vh") &&
+		!strings.Contains(low, "vi") && !strings.Contains(low, "vb") && !strings.Contains(low, "vmin") && !strings.Contains(low, "vmax") {
+		return value
+	}
+	basis := cs.percentageBasis(prop)
+	if basis <= 0 {
+		return value
+	}
+	resolved := reViewportPercentTerm.ReplaceAllStringFunc(value, func(tok string) string {
+		f, err := strconv.ParseFloat(strings.TrimSuffix(tok, "%"), 64)
+		if err != nil {
+			return tok
+		}
+		return strconv.FormatFloat(f*basis/100, 'g', -1, 64) + "px"
+	})
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(resolved)), "calc(") {
+		if f, unit, err := calc(cs, resolved); err == nil && unit == "px" {
+			return FormatCalcSizePx(f)
+		}
+	}
+	return value
 }

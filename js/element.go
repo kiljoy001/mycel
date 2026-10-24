@@ -1191,6 +1191,15 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			js.ensureLayout()
 			n := js.unwrapNode(call.This)
+			if n != nil && n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "html") {
+				if n.Map.ViewportWidth > 0 {
+					return vm.ToValue(n.Map.ViewportWidth)
+				}
+				if js.Width > 0 {
+					return vm.ToValue(js.Width)
+				}
+				return vm.ToValue(style.WindowWidth)
+			}
 			if w, _, ok := containIntrinsicClientSize(n); ok {
 				return vm.ToValue(w)
 			}
@@ -1212,6 +1221,15 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			js.ensureLayout()
 			n := js.unwrapNode(call.This)
+			if n != nil && n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "html") {
+				if n.Map.ViewportHeight > 0 {
+					return vm.ToValue(n.Map.ViewportHeight)
+				}
+				if js.Height > 0 {
+					return vm.ToValue(js.Height)
+				}
+				return vm.ToValue(style.WindowHeight)
+			}
 			if _, h, ok := containIntrinsicClientSize(n); ok {
 				return vm.ToValue(h)
 			}
@@ -2287,6 +2305,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					})
 
 					js.populateIFrameWindow(win, n, frameURL)
+					js.bindIFrameComputedStyle(win, n)
 
 					thisObj.Set("__contentWindow", win)
 					return win

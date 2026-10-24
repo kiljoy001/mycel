@@ -192,7 +192,9 @@ func (s *typedSimplifier) evalCall(name, inner string) (string, bool) {
 			return "", false
 		}
 		if s.computed && !ContainsMathFunction(inner) && !strings.ContainsAny(inner, "*/") {
-			return "", false
+			if !(strings.Contains(inner, "%") && s.percentBase() > 0) {
+				return "", false
+			}
 		}
 		v, ok := s.evalExpr(inner)
 		if !ok {
@@ -369,20 +371,24 @@ func (s *typedSimplifier) canonicalPercentMinMax(name, inner string) (string, bo
 				px = f * mathFontSize(s.cs) * 0.7
 			case "ic", "lh", "rlh":
 				px = f * mathFontSize(s.cs)
-			case "vw", "vi", "svi", "lvi", "dvi":
-				px = f * float64(WindowWidth) / 100
-			case "vh", "vb", "svb", "lvb", "dvb":
-				px = f * float64(WindowHeight) / 100
+			case "vw", "vi", "svi", "lvi", "dvi", "svw", "lvw", "dvw":
+				vw, _ := viewportSize(s.cs)
+				px = f * float64(vw) / 100
+			case "vh", "vb", "svb", "lvb", "dvb", "svh", "lvh", "dvh":
+				_, vh := viewportSize(s.cs)
+				px = f * float64(vh) / 100
 			case "vmin", "svmin", "lvmin", "dvmin":
-				m := WindowWidth
-				if WindowHeight < m {
-					m = WindowHeight
+				vw, vh := viewportSize(s.cs)
+				m := vw
+				if vh < m {
+					m = vh
 				}
 				px = f * float64(m) / 100
 			case "vmax", "svmax", "lvmax", "dvmax":
-				m := WindowWidth
-				if WindowHeight > m {
-					m = WindowHeight
+				vw, vh := viewportSize(s.cs)
+				m := vw
+				if vh > m {
+					m = vh
 				}
 				px = f * float64(m) / 100
 			default:
@@ -497,7 +503,13 @@ func (s *typedSimplifier) percentBase() float64 {
 	case "height", "min-height", "max-height", "top", "bottom":
 		if s.cs.DomTree != nil {
 			if p, ok := s.cs.DomTree.Parent(); ok {
-				return float64(p.Style().Height())
+				if h := p.Style().Height(); h > 0 {
+					return float64(h)
+				}
+				if raw := strings.ToLower(strings.TrimSpace(p.Style().RawCss("height"))); raw == "100%" || raw == "100vh" {
+					_, vh := viewportSize(s.cs)
+					return float64(vh)
+				}
 			}
 		}
 		return 0
@@ -1148,19 +1160,23 @@ func (p *typedParser) unitValue(f float64, unit string) (typedVal, bool) {
 		}
 		return typedVal{v: f * h, d: typedDim{length: 1}}, true
 	case "vw", "svi", "lvi", "dvi", "svw", "lvw", "dvw", "vi":
-		return typedVal{v: f * float64(WindowWidth) / 100, d: typedDim{length: 1}}, true
+		vw, _ := viewportSize(p.s.cs)
+		return typedVal{v: f * float64(vw) / 100, d: typedDim{length: 1}}, true
 	case "vh", "svb", "lvb", "dvb", "svh", "lvh", "dvh", "vb":
-		return typedVal{v: f * float64(WindowHeight) / 100, d: typedDim{length: 1}}, true
+		_, vh := viewportSize(p.s.cs)
+		return typedVal{v: f * float64(vh) / 100, d: typedDim{length: 1}}, true
 	case "vmin", "svmin", "lvmin", "dvmin":
-		m := WindowWidth
-		if WindowHeight < m {
-			m = WindowHeight
+		vw, vh := viewportSize(p.s.cs)
+		m := vw
+		if vh < m {
+			m = vh
 		}
 		return typedVal{v: f * float64(m) / 100, d: typedDim{length: 1}}, true
 	case "vmax", "svmax", "lvmax", "dvmax":
-		m := WindowWidth
-		if WindowHeight > m {
-			m = WindowHeight
+		vw, vh := viewportSize(p.s.cs)
+		m := vw
+		if vh > m {
+			m = vh
 		}
 		return typedVal{v: f * float64(m) / 100, d: typedDim{length: 1}}, true
 	case "cqw", "cqi":

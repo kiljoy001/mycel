@@ -2,6 +2,7 @@ package js
 
 import (
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -54,6 +55,7 @@ func (js *JS) populateIFrameWindow(win *goja.Object, frame *nodes.Node, frameURL
 	}
 
 	nt := nodes.NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
+	nt.SetOwner(nt)
 	if js.documentURLs != nil {
 		if frameURL != nil {
 			js.documentURLs[nt] = cloneURL(frameURL)
@@ -129,4 +131,101 @@ func (js *JS) runScriptInWindow(win, doc *goja.Object, code string) {
 	if _, err := vm.RunString(code); err != nil {
 		log.Errorf("iframe script execution failed: %v", err)
 	}
+}
+
+func iframeViewportSize(frame *nodes.Node) (int, int) {
+	w, h := 300, 150
+	if frame != nil {
+		if v := frame.Css("width"); v != "" {
+			if f, _, err := style.ParseLength(&frame.Map, v); err == nil && f > 0 {
+				w = int(f)
+			}
+		}
+		if v := frame.Css("height"); v != "" {
+			if f, _, err := style.ParseLength(&frame.Map, v); err == nil && f > 0 {
+				h = int(f)
+			}
+		}
+	}
+	return w, h
+}
+
+// bindIFrameComputedStyle applies the iframe document's styles with the
+// iframe viewport active before delegating to the normal getComputedStyle.
+func (js *JS) bindIFrameComputedStyle(win *goja.Object, frame *nodes.Node) {
+	vm := js.Runtime
+	gcs := vm.GlobalObject().Get("getComputedStyle")
+	fn, ok := goja.AssertFunction(gcs)
+	if !ok {
+		return
+	}
+	win.Set("getComputedStyle", func(call goja.FunctionCall) goja.Value {
+		docVal := win.Get("document")
+		doc := js.unwrapNode(docVal)
+		if doc != nil {
+			js.refreshDocumentStyles()
+			w, h := iframeViewportSize(frame)
+			oldW, oldH := style.WindowWidth, style.WindowHeight
+			oldMW, oldMH := style.MediaValues["width"], style.MediaValues["height"]
+			style.WindowWidth, style.WindowHeight = w, h
+			style.MediaValues["width"] = strconv.Itoa(w) + "px"
+			style.MediaValues["height"] = strconv.Itoa(h) + "px"
+			defer func() {
+				style.WindowWidth, style.WindowHeight = oldW, oldH
+				style.MediaValues["width"], style.MediaValues["height"] = oldMW, oldMH
+			}()
+			csss := js.collectDocumentStyles(doc)
+			nodeMap := make(map[*html.Node]style.Map)
+			for _, cssText := range csss {
+				nm, err := style.FetchNodeMap(doc.DomSubtree, cssText)
+				if err != nil {
+					continue
+				}
+				style.MergeNodeMaps(nodeMap, nm)
+			}
+			registry := map[string]style.RegisteredProperty(nil)
+			for _, mp := range nodeMap {
+				if len(mp.Registered) > 0 {
+					registry = mp.Registered
+					break
+				}
+			}
+			inherited := style.Map{Registered: registry, ViewportWidth: w, ViewportHeight: h}
+			js.applyComputedStyles(doc, inherited, nodeMap)
+			if html := findIframeHTMLNode(doc); html != nil {
+				ov := strings.ToLower(html.Map.RawCss("overflow"))
+				if strings.Contains(ov, "scroll") {
+					w -= 15
+					h -= 15
+					if w < 0 {
+						w = 0
+					}
+					if h < 0 {
+						h = 0
+					}
+					style.MediaValues["width"] = strconv.Itoa(w) + "px"
+					style.MediaValues["height"] = strconv.Itoa(h) + "px"
+					inherited.ViewportWidth, inherited.ViewportHeight = w, h
+					js.applyComputedStyles(doc, inherited, nodeMap)
+				}
+			}
+		}
+		v, err := fn(goja.Undefined(), call.Arguments...)
+		if err != nil {
+			return goja.Undefined()
+		}
+		return v
+	})
+}
+
+func findIframeHTMLNode(doc *nodes.Node) *nodes.Node {
+	if doc == nil {
+		return nil
+	}
+	for _, c := range doc.Children {
+		if c != nil && c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "html") {
+			return c
+		}
+	}
+	return nil
 }

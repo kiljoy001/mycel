@@ -672,6 +672,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		if !style.ValidObjectPosition(val) {
 			return
 		}
+		val = style.SerializeObjectPosition(&n.Map, val)
 	}
 	if val != "" && prop == "overlay" {
 		switch strings.ToLower(val) {

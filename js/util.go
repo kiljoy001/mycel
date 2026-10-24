@@ -750,3 +750,16 @@ func matchDirectionSelector(n *nodes.Node, sel string) (bool, bool) {
 	}
 	return computedDirection(n) == want, true
 }
+
+func viewportMathValue(v string) bool {
+	low := strings.ToLower(v)
+	if !strings.Contains(low, "calc(") {
+		return false
+	}
+	for _, u := range []string{"vw", "vh", "vmin", "vmax", "vi", "vb"} {
+		if strings.Contains(low, u) {
+			return true
+		}
+	}
+	return false
+}

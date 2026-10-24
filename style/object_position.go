@@ -51,7 +51,10 @@ func logicalPositionKeyword(cs *Map, tok string) string {
 	case "y-start":
 		switch writingMode {
 		case "vertical-rl", "sideways-rl":
-			return "bottom"
+			if rtl {
+				return "bottom"
+			}
+			return "top"
 		case "vertical-lr":
 			if rtl {
 				return "bottom"
@@ -68,7 +71,10 @@ func logicalPositionKeyword(cs *Map, tok string) string {
 	case "y-end":
 		switch writingMode {
 		case "vertical-rl", "sideways-rl":
-			return "top"
+			if rtl {
+				return "top"
+			}
+			return "bottom"
 		case "vertical-lr":
 			if rtl {
 				return "top"
@@ -181,7 +187,7 @@ func CanonicalObjectPosition(cs *Map, value string) string {
 		switch t {
 		case "left", "right", "center":
 			return positionKeywordValue(t) + " 50%"
-		case "top", "bottom":
+		case "top", "bottom", "y-start", "y-end":
 			return "50% " + positionKeywordValue(t)
 		default:
 			return t + " 50%"
@@ -248,4 +254,92 @@ func ValidObjectPosition(value string) bool {
 		}
 	}
 	return hasX && hasY
+}
+
+func isPositionLogicalX(t string) bool { return t == "x-start" || t == "x-end" }
+func isPositionLogicalY(t string) bool { return t == "y-start" || t == "y-end" }
+func isPositionHorizontalAny(t string) bool {
+	return isPositionHorizontalKeyword(t) || isPositionLogicalX(t)
+}
+func isPositionVerticalAny(t string) bool {
+	return isPositionVerticalKeyword(t) || isPositionLogicalY(t)
+}
+
+// SerializeObjectPosition canonicalizes object-position for inline style
+// serialization without resolving percentages.
+func SerializeObjectPosition(cs *Map, value string) string {
+	v := strings.TrimSpace(strings.ToLower(value))
+	if v == "" || v == "initial" || v == "inherit" || v == "unset" || v == "revert" || v == "revert-layer" {
+		return value
+	}
+	parts := splitSpaceTopLevel(v)
+	if len(parts) == 1 {
+		t := parts[0]
+		switch t {
+		case "left", "right", "center", "x-start", "x-end":
+			return t + " center"
+		case "top", "bottom", "y-start", "y-end":
+			return "center " + t
+		default:
+			return t + " center"
+		}
+	}
+	if len(parts) == 2 {
+		a, b := parts[0], parts[1]
+		if b == "center" {
+			if isPositionVerticalAny(a) {
+				return "center " + a
+			}
+			return a + " center"
+		}
+		if a == "center" && isPositionHorizontalAny(b) {
+			return b + " center"
+		}
+		if isPositionVerticalAny(a) && isPositionHorizontalAny(b) {
+			return b + " " + a
+		}
+		return a + " " + b
+	}
+	x, y := []string{}, []string{}
+	for i := 0; i < len(parts); {
+		t := parts[i]
+		off := ""
+		if i+1 < len(parts) && isPositionLength(parts[i+1]) {
+			off = parts[i+1]
+		}
+		switch t {
+		case "left", "right", "x-start", "x-end":
+			x = append(x, t)
+			if off != "" {
+				x = append(x, off)
+				i += 2
+			} else {
+				i++
+			}
+		case "top", "bottom", "y-start", "y-end":
+			y = append(y, t)
+			if off != "" {
+				y = append(y, off)
+				i += 2
+			} else {
+				i++
+			}
+		default:
+			if isPositionLength(t) {
+				if len(x) == 0 {
+					x = append(x, t)
+				} else {
+					y = append(y, t)
+				}
+			}
+			i++
+		}
+	}
+	if len(x) == 0 {
+		x = []string{"center"}
+	}
+	if len(y) == 0 {
+		y = []string{"center"}
+	}
+	return strings.Join(x, " ") + " " + strings.Join(y, " ")
 }
