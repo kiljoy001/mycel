@@ -498,6 +498,9 @@ func splitComma(s string) []string {
 }
 
 func interpolateKeyframes(prop, base string, n *nodes.Node, kfs []animKeyframe, p float64) (string, bool) {
+	if prop == "interpolate-size" {
+		return "", false
+	}
 	var frames []animKeyframe
 	for _, k := range kfs {
 		if _, ok := k.values[prop]; ok {
