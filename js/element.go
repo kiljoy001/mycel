@@ -812,6 +812,11 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			if style.IsColorProperty(prop) || prop == "box-shadow" || prop == "text-shadow" || prop == "fill" || prop == "stroke" {
 				val = style.ResolveSystemColorsInValue(val, effectiveDarkScheme(n))
 			}
+			if strings.HasSuffix(val, "px") {
+				if f, err := strconv.ParseFloat(strings.TrimSuffix(val, "px"), 64); err == nil {
+					return js.wrapCSSUnitValue(f, "px")
+				}
+			}
 			return js.Runtime.ToValue(val)
 		})
 		return obj

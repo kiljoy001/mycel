@@ -1088,6 +1088,29 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 		js.DefineConstant(cssRuleProto, k, vm.ToValue(v))
 	}
 
+	cssUnitValueProto := createProto("CSSUnitValue", nil)
+	cssUnitValueCtor := vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
+		obj := call.This
+		value := 0.0
+		unit := ""
+		if len(call.Arguments) > 0 {
+			value = call.Argument(0).ToFloat()
+		}
+		if len(call.Arguments) > 1 {
+			unit = call.Argument(1).String()
+		}
+		obj.Set("value", value)
+		obj.Set("unit", unit)
+		obj.Set("toString", func(call goja.FunctionCall) goja.Value {
+			return vm.ToValue(strconv.FormatFloat(value, 'g', -1, 64) + unit)
+		})
+		return obj
+	})
+	if ctorObj := cssUnitValueCtor.ToObject(vm); ctorObj != nil {
+		ctorObj.Set("prototype", cssUnitValueProto)
+	}
+	vm.Set("CSSUnitValue", cssUnitValueCtor)
+
 	cssNS := vm.NewObject()
 	cssNS.Set("supports", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 1 {
@@ -1247,6 +1270,11 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 			}
 			if cssmodel.IsColorProperty(prop) || prop == "box-shadow" || prop == "text-shadow" || prop == "fill" || prop == "stroke" {
 				val = cssmodel.ResolveSystemColorsInValue(val, effectiveDarkScheme(n))
+			}
+			if strings.HasSuffix(val, "px") {
+				if f, err := strconv.ParseFloat(strings.TrimSuffix(val, "px"), 64); err == nil {
+					return js.wrapCSSUnitValue(f, "px")
+				}
 			}
 			return vm.ToValue(val)
 		})
@@ -1482,4 +1510,17 @@ func effectiveDarkScheme(n *nodes.Node) bool {
 		}
 	}
 	return false
+}
+
+func (js *JS) wrapCSSUnitValue(value float64, unit string) goja.Value {
+	ctorVal := js.Runtime.Get("CSSUnitValue")
+	ctor, ok := goja.AssertConstructor(ctorVal)
+	if !ok {
+		return js.Runtime.ToValue(strconv.FormatFloat(value, 'g', -1, 64) + unit)
+	}
+	obj, err := ctor(nil, js.Runtime.ToValue(value), js.Runtime.ToValue(unit))
+	if err != nil || obj == nil {
+		return js.Runtime.ToValue(strconv.FormatFloat(value, 'g', -1, 64) + unit)
+	}
+	return obj
 }
