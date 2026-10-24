@@ -548,6 +548,13 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		js.recordTransition(n, prop, oldVal, n.Css(prop))
 		return
 	}
+	lowPct := strings.ToLower(val)
+	if (strings.Contains(lowPct, "sign(") || strings.Contains(lowPct, "abs(")) && strings.Contains(lowPct, "%") {
+		allowed := style.PercentResolvesForProperty(prop) || prop == "font-size" || prop == "line-height"
+		if !allowed {
+			return
+		}
+	}
 	lvMinMax := strings.ToLower(strings.TrimSpace(val))
 	if (strings.HasPrefix(lvMinMax, "min(") || strings.HasPrefix(lvMinMax, "max(")) &&
 		(strings.Contains(lvMinMax, "hz") || strings.Contains(lvMinMax, "dpi") || strings.Contains(lvMinMax, "dpcm") || strings.Contains(lvMinMax, "dppx") || strings.Contains(lvMinMax, "fr")) {

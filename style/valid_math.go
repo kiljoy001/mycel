@@ -391,3 +391,49 @@ func ValidInheritFunction(value string) bool {
 		off = end + 1
 	}
 }
+
+// ComputedIdentFunction evaluates ident() to its resulting identifier.
+func ComputedIdentFunction(value string) string {
+	v := strings.TrimSpace(value)
+	low := strings.ToLower(v)
+	if !strings.HasPrefix(low, "ident(") || !strings.HasSuffix(v, ")") {
+		return value
+	}
+	inner := strings.TrimSpace(v[len("ident(") : len(v)-1])
+	var sb strings.Builder
+	for i := 0; i < len(inner); {
+		c := inner[i]
+		if c == '"' || c == '\'' {
+			q := c
+			i++
+			for i < len(inner) {
+				if inner[i] == '\\' && i+1 < len(inner) {
+					sb.WriteByte(inner[i+1])
+					i += 2
+					continue
+				}
+				if inner[i] == q {
+					i++
+					break
+				}
+				sb.WriteByte(inner[i])
+				i++
+			}
+			continue
+		}
+		if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+			i++
+			continue
+		}
+		sb.WriteByte(c)
+		i++
+	}
+	res := sb.String()
+	if res == "" {
+		return "none"
+	}
+	if (res[0] >= '0' && res[0] <= '9') || (res[0] == '-' && len(res) > 1 && res[1] >= '0' && res[1] <= '9') {
+		res = "\\3" + string(res[0]) + " " + res[1:]
+	}
+	return res
+}

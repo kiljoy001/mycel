@@ -3715,6 +3715,9 @@ func (cs Map) Css(propName string) string {
 	if strings.Contains(strings.ToLower(val), "random(") {
 		val = ResolveRandom(&cs, propName, val)
 	}
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(val)), "ident(") {
+		val = ComputedIdentFunction(val)
+	}
 	if propName == "font-size" && strings.HasSuffix(strings.TrimSpace(val), "%") {
 		if pct, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(val), "%"), 64); err == nil {
 			base := FontBaseSize
