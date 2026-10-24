@@ -173,6 +173,14 @@ func (js *JS) refreshDocumentStyles() {
 			}
 			style.MergeNodeMaps(nodeMap, nm)
 		}
+		registry := map[string]style.RegisteredProperty(nil)
+		for _, mp := range nodeMap {
+			if len(mp.Registered) > 0 {
+				registry = mp.Registered
+				break
+			}
+		}
+		inherited.Registered = registry
 		js.applyComputedStyles(root, inherited, nodeMap)
 	}
 
@@ -494,6 +502,44 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	prop = strings.ToLower(strings.TrimSpace(prop))
 	val = strings.TrimSpace(val)
 	val = style.StripCSSComments(val)
+	if strings.HasPrefix(prop, "--") {
+		if strings.Contains(strings.ToLower(val), "attr(") {
+			resolved, ok := js.resolveAttrFunction(n, prop, val)
+			if !ok {
+				return
+			}
+			val = resolved
+		}
+		decls := parseInlineStyle(n.Attr("style"))
+		if val == "" {
+			next := decls[:0]
+			for _, d := range decls {
+				if d.prop != prop {
+					next = append(next, d)
+				}
+			}
+			decls = next
+		} else {
+			found := false
+			for i := range decls {
+				if decls[i].prop == prop {
+					decls[i].val = val
+					found = true
+					break
+				}
+			}
+			if !found {
+				decls = append(decls, cssDecl{prop: prop, val: val})
+			}
+		}
+		if s := serializeInlineStyle(decls); s == "" {
+			n.RemoveAttribute("style")
+		} else {
+			n.SetAttr("style", s)
+		}
+		js.refreshDocumentStyles()
+		return
+	}
 	if canon, ok := style.CanonicalIdentFunction(val); !ok {
 		return
 	} else {

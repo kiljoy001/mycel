@@ -2,6 +2,7 @@ package style
 
 import (
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -103,6 +104,9 @@ func splitTopLevelWord(s, word string) []string {
 
 func (cs Map) customPropertyValue(name string) string {
 	name = strings.TrimSpace(name)
+	if reg, ok := cs.Registered[name]; ok {
+		return cs.registeredCustomPropertyValue(name, reg)
+	}
 	if d, ok := cs.Declarations[name]; ok {
 		v := strings.TrimSpace(d.Val)
 		if strings.EqualFold(v, "inherit") || strings.EqualFold(v, "unset") {
@@ -112,7 +116,7 @@ func (cs Map) customPropertyValue(name string) string {
 				}
 			}
 		}
-		return v
+		return cs.resolveCustomAttr(v)
 	}
 	if cs.DomTree != nil {
 		if p, ok := cs.DomTree.Parent(); ok {
@@ -124,9 +128,78 @@ func (cs Map) customPropertyValue(name string) string {
 	return ""
 }
 
+func ifUnitCategory(unit string) string {
+	switch strings.ToLower(strings.TrimSpace(unit)) {
+	case "", "number":
+		return ""
+	case "%":
+		return "%"
+	case "deg", "grad", "rad", "turn":
+		return "angle"
+	case "s", "ms":
+		return "time"
+	case "hz", "khz":
+		return "frequency"
+	case "dpi", "dpcm", "dppx":
+		return "resolution"
+	default:
+		return "length"
+	}
+}
+
+func ifDimensionValue(v string) (float64, string, bool) {
+	v = strings.ToLower(strings.TrimSpace(v))
+	if v == "" {
+		return 0, "", false
+	}
+	i := len(v)
+	for i > 0 {
+		c := v[i-1]
+		if (c >= 'a' && c <= 'z') || c == '%' {
+			i--
+			continue
+		}
+		break
+	}
+	num, unit := strings.TrimSpace(v[:i]), v[i:]
+	if num == "" || unit == "" {
+		return 0, "", false
+	}
+	f, err := strconv.ParseFloat(num, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, "", false
+	}
+	switch unit {
+	case "turn":
+		f *= 360
+	case "grad":
+		f *= 0.9
+	case "rad":
+		f = f * 180 / math.Pi
+	case "s":
+		f *= 1000
+	case "khz":
+		f *= 1000
+	case "dppx":
+		f *= 96
+	case "dpcm":
+		f *= 96 / 2.54
+	}
+	return f, ifUnitCategory(unit), true
+}
+
 func ifValueNumber(cs Map, v string) (float64, string, bool) {
 	v = strings.TrimSpace(v)
-	if strings.Contains(strings.ToLower(v), "calc(") || strings.ContainsAny(v, "+*/") {
+	if isCSSWideKeyword(v) {
+		return 0, "", false
+	}
+	low := strings.ToLower(v)
+	if strings.Contains(low, "calc(") || strings.ContainsAny(v, "+*/") {
+		if f, unit, err := ParseLength(&cs, v); err == nil {
+			if cat := ifUnitCategory(unit); cat != "" {
+				return f, cat, true
+			}
+		}
 		if f, _, err := calc(&cs, "calc("+v+")"); err == nil {
 			return f, "", true
 		}
@@ -134,24 +207,59 @@ func ifValueNumber(cs Map, v string) (float64, string, bool) {
 	if f, err := strconv.ParseFloat(v, 64); err == nil {
 		return f, "", true
 	}
-	if f, unit, err := ParseLength(&cs, v); err == nil {
-		switch unit {
-		case "turn":
-			f *= 360
-		case "rad":
-			f = f * 180 / math.Pi
-		case "grad":
-			f *= 0.9
-		case "s":
-			f *= 1000
-		case "dppx":
-			f *= 96
-		case "dpcm":
-			f *= 96 / 2.54
+	if f, cat, ok := ifDimensionValue(v); ok {
+		if cat == "length" {
+			if pf, _, err := ParseLength(&cs, v); err == nil {
+				return pf, "length", true
+			}
 		}
-		return f, unit, true
+		return f, cat, true
+	}
+	if f, unit, err := ParseLength(&cs, v); err == nil {
+		return f, ifUnitCategory(unit), true
 	}
 	return 0, "", false
+}
+
+func ifUnitsCompatible(a float64, ua string, b float64, ub string) bool {
+	if ua == ub {
+		return true
+	}
+	// A unitless zero is compatible with absolute lengths, but not percentages.
+	if ua == "" && ub == "length" {
+		return a == 0
+	}
+	if ub == "" && ua == "length" {
+		return b == 0
+	}
+	return false
+}
+
+func normalizeIfValue(v string) string {
+	return strings.Join(strings.Fields(v), " ")
+}
+
+func ifCustomValuesEqual(cs Map, a, b string) bool {
+	a = strings.TrimSpace(cs.ResolveVars(strings.TrimSpace(a)))
+	b = strings.TrimSpace(cs.ResolveVars(strings.TrimSpace(b)))
+	if strings.EqualFold(normalizeIfValue(a), normalizeIfValue(b)) {
+		return true
+	}
+	unquote := func(v string) string {
+		if len(v) >= 2 && ((v[0] == '"' && v[len(v)-1] == '"') || (v[0] == '\'' && v[len(v)-1] == '\'')) {
+			return v[1 : len(v)-1]
+		}
+		return v
+	}
+	if strings.EqualFold(unquote(normalizeIfValue(a)), unquote(normalizeIfValue(b))) {
+		return true
+	}
+	if ca := CanonicalizeColor(&cs, a); ca != a {
+		if cb := CanonicalizeColor(&cs, b); cb != b {
+			return strings.EqualFold(ca, cb)
+		}
+	}
+	return false
 }
 
 func ifValuesEqual(cs Map, a, b string) bool {
@@ -161,9 +269,7 @@ func ifValuesEqual(cs Map, a, b string) bool {
 	}
 	if fa, ua, oka := ifValueNumber(cs, a); oka {
 		if fb, ub, okb := ifValueNumber(cs, b); okb {
-			_ = ua
-			_ = ub
-			return math.Abs(fa-fb) < 1e-9
+			return ifUnitsCompatible(fa, ua, fb, ub) && math.Abs(fa-fb) < 1e-9
 		}
 	}
 	if ca := CanonicalizeColor(&cs, a); ca != a {
@@ -174,6 +280,17 @@ func ifValuesEqual(cs Map, a, b string) bool {
 	return false
 }
 
+func ifOperandValue(cs Map, v string) string {
+	v = strings.TrimSpace(v)
+	if strings.HasPrefix(v, "--") && !strings.ContainsAny(v, " \t\r\n") {
+		return cs.customPropertyValue(v)
+	}
+	if strings.Contains(v, "var(") {
+		return strings.TrimSpace(cs.ResolveVars(v))
+	}
+	return v
+}
+
 func (cs Map) evalIfExpr(expr string) bool {
 	e := trimOuterParens(expr)
 	if e == "" {
@@ -181,6 +298,9 @@ func (cs Map) evalIfExpr(expr string) bool {
 	}
 	low := strings.ToLower(e)
 	if strings.HasPrefix(low, "not ") {
+		if parts := splitTopLevelWord(e, " or "); len(parts) > 1 {
+			return false
+		}
 		return !cs.evalIfExpr(e[4:])
 	}
 	if parts := splitTopLevelWord(e, " or "); len(parts) > 1 {
@@ -207,11 +327,12 @@ func (cs Map) evalIfExpr(expr string) bool {
 		return cs.evalIfExpr(inner)
 	}
 	if strings.HasPrefix(low, "media(") && strings.HasSuffix(e, ")") {
-		ok, err := MatchQuery(strings.TrimSpace(e[len("media("):len(e)-1]), MediaValues)
+		q := normalizeIfMediaQuery(strings.TrimSpace(e[len("media(") : len(e)-1]))
+		ok, err := MatchQuery(q, MediaValues)
 		return err == nil && ok
 	}
 	if strings.HasPrefix(low, "supports(") && strings.HasSuffix(e, ")") {
-		return true
+		return cs.evalSupports(strings.TrimSpace(e[len("supports(") : len(e)-1]))
 	}
 	// Custom property comparison.
 	if strings.HasPrefix(e, "--") {
@@ -224,7 +345,15 @@ func (cs Map) evalIfExpr(expr string) bool {
 			} else if e[i] == ':' && depth == 0 {
 				name := strings.TrimSpace(e[:i])
 				expected := strings.TrimSpace(e[i+1:])
+				expected = cs.resolveCustomAttr(strings.TrimSpace(cs.ResolveVars(expected)))
 				actual := cs.customPropertyValue(name)
+				if reg, ok := cs.Registered[name]; ok {
+					exp, valid := cs.registeredExpectedValue(name, reg, expected)
+					if !valid || actual == "" {
+						return false
+					}
+					return cs.registeredValuesEqual(reg, actual, exp)
+				}
 				if strings.EqualFold(expected, "inherit") || strings.EqualFold(expected, "unset") {
 					if cs.DomTree != nil {
 						if p, ok := cs.DomTree.Parent(); ok {
@@ -239,43 +368,241 @@ func (cs Map) evalIfExpr(expr string) bool {
 				if actual == "" {
 					return false
 				}
-				return ifValuesEqual(cs, actual, expected)
+				return ifCustomValuesEqual(cs, actual, expected)
 			}
 		}
-		return cs.customPropertyValue(e) != ""
+		if !strings.ContainsAny(e, " \t\r\n=<>!+*/") {
+			return cs.customPropertyValue(e) != ""
+		}
 	}
-	// Numeric/string comparisons.
-	for _, op := range []string{">=", "<=", "!=", "=", ">", "<"} {
-		if idx := strings.Index(e, op); idx > 0 {
-			left := strings.TrimSpace(e[:idx])
-			right := strings.TrimSpace(e[idx+len(op):])
-			if fl, _, okl := ifValueNumber(cs, left); okl {
-				if fr, _, okr := ifValueNumber(cs, right); okr {
-					switch op {
-					case ">":
-						return fl > fr
-					case "<":
-						return fl < fr
-					case ">=":
-						return fl >= fr
-					case "<=":
-						return fl <= fr
-					case "=":
-						return math.Abs(fl-fr) < 1e-9
-					case "!=":
-						return math.Abs(fl-fr) >= 1e-9
-					}
-				}
+	// Numeric/string comparisons, including chained ranges.
+	vals, ops := splitIfComparisons(e)
+	if len(ops) > 0 {
+		for i, op := range ops {
+			if i+1 >= len(vals) {
+				return false
 			}
-			if op == "=" {
-				return ifValuesEqual(cs, left, right)
+			left := strings.TrimSpace(vals[i])
+			right := strings.TrimSpace(vals[i+1])
+			lv, rv := ifOperandValue(cs, left), ifOperandValue(cs, right)
+			if !ifCompareValues(cs, op, left, right, lv, rv) {
+				return false
 			}
-			if op == "!=" {
-				return !ifValuesEqual(cs, left, right)
+		}
+		return true
+	}
+	return false
+}
+
+func splitIfComparisons(e string) (vals, ops []string) {
+	depth := 0
+	start := 0
+	for i := 0; i < len(e); i++ {
+		switch e[i] {
+		case '(':
+			depth++
+			continue
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+			continue
+		}
+		if depth != 0 {
+			continue
+		}
+		op := ""
+		if i+1 < len(e) {
+			switch e[i : i+2] {
+			case ">=", "<=", "!=":
+				op = e[i : i+2]
+			}
+		}
+		if op == "" {
+			switch e[i] {
+			case '>', '<', '=':
+				op = e[i : i+1]
+			}
+		}
+		if op == "" {
+			continue
+		}
+		vals = append(vals, strings.TrimSpace(e[start:i]))
+		ops = append(ops, op)
+		i += len(op) - 1
+		start = i + 1
+	}
+	if len(ops) == 0 {
+		return nil, nil
+	}
+	vals = append(vals, strings.TrimSpace(e[start:]))
+	return vals, ops
+}
+
+func ifCompareValues(cs Map, op, rawLeft, rawRight, left, right string) bool {
+	fl, ul, okl := ifValueNumber(cs, left)
+	fr, ur, okr := ifValueNumber(cs, right)
+	if okl && okr && ifUnitsCompatible(fl, ul, fr, ur) {
+		switch op {
+		case ">":
+			return fl > fr
+		case "<":
+			return fl < fr
+		case ">=":
+			return fl >= fr
+		case "<=":
+			return fl <= fr
+		case "=":
+			return math.Abs(fl-fr) < 1e-9
+		case "!=":
+			return math.Abs(fl-fr) >= 1e-9
+		}
+	}
+	switch op {
+	case "=":
+		if isCSSWideKeyword(rawLeft) || isCSSWideKeyword(rawRight) {
+			return false
+		}
+		return ifValuesEqual(cs, left, right)
+	case "!=":
+		return !ifCompareValues(cs, "=", rawLeft, rawRight, left, right)
+	}
+	return false
+}
+
+func isCSSWideKeyword(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "initial", "inherit", "unset", "revert", "revert-layer":
+		return true
+	}
+	return false
+}
+
+var reIfMediaRange = regexp.MustCompile(`(?i)([a-z][a-z0-9-]*)\s*(<=|>=|<|>)\s*([0-9.]+[a-z%]*)`)
+
+func normalizeIfMediaQuery(q string) string {
+	q = strings.TrimSpace(q)
+	q = reIfMediaRange.ReplaceAllStringFunc(q, func(m string) string {
+		sub := reIfMediaRange.FindStringSubmatch(m)
+		if len(sub) != 4 {
+			return m
+		}
+		prop, op, val := sub[1], sub[2], sub[3]
+		switch op {
+		case "<=":
+			prop = "max-" + prop
+		case ">=":
+			prop = "min-" + prop
+		case "<":
+			prop = "max-" + prop
+		case ">":
+			prop = "min-" + prop
+		}
+		return prop + ": " + val
+	})
+	if !strings.HasPrefix(q, "(") {
+		q = "(" + q + ")"
+	}
+	return q
+}
+
+func (cs Map) evalSupports(s string) bool {
+	s = trimOuterParens(s)
+	if s == "" {
+		return false
+	}
+	low := strings.ToLower(s)
+	if strings.HasPrefix(low, "not ") {
+		return !cs.evalSupports(s[4:])
+	}
+	if parts := splitTopLevelWord(s, " or "); len(parts) > 1 {
+		for _, p := range parts {
+			if cs.evalSupports(p) {
+				return true
+			}
+		}
+		return false
+	}
+	if parts := splitTopLevelWord(s, " and "); len(parts) > 1 {
+		for _, p := range parts {
+			if !cs.evalSupports(p) {
+				return false
+			}
+		}
+		return true
+	}
+	if strings.HasPrefix(low, "selector(") && strings.HasSuffix(s, ")") {
+		return true
+	}
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ':':
+			if depth == 0 {
+				prop := strings.ToLower(strings.TrimSpace(s[:i]))
+				val := strings.TrimSpace(s[i+1:])
+				return validSupportsDeclaration(prop, val)
 			}
 		}
 	}
 	return false
+}
+
+func validSupportsDeclaration(prop, val string) bool {
+	prop, val = strings.ToLower(strings.TrimSpace(prop)), strings.TrimSpace(val)
+	if prop == "" || val == "" {
+		return false
+	}
+	switch prop {
+	case "display":
+		switch strings.ToLower(val) {
+		case "none", "contents", "block", "inline", "inline-block", "flex", "inline-flex",
+			"grid", "inline-grid", "table", "inline-table", "table-row", "table-cell",
+			"table-column", "table-caption", "table-row-group", "table-header-group",
+			"table-footer-group", "table-column-group", "list-item", "flow-root", "ruby":
+			return true
+		}
+		return false
+	case "transform-origin":
+		fields := strings.Fields(val)
+		if len(fields) == 0 || len(fields) > 3 {
+			return false
+		}
+		for _, f := range fields {
+			switch strings.ToLower(f) {
+			case "left", "right", "top", "bottom", "center":
+				continue
+			}
+			if _, _, err := ParseLength(nil, f); err != nil {
+				return false
+			}
+		}
+		return true
+	}
+	if !isKnownCSSProperty(prop) {
+		return false
+	}
+	return true
+}
+
+func isKnownCSSProperty(prop string) bool {
+	switch prop {
+	case "color", "background", "background-color", "width", "height", "min-width", "min-height",
+		"max-width", "max-height", "margin", "padding", "border", "opacity", "position",
+		"top", "right", "bottom", "left", "font", "font-size", "font-family", "font-weight",
+		"line-height", "text-align", "text-indent", "text-transform", "overflow", "visibility",
+		"z-index", "transform", "transform-origin", "transition", "animation", "content",
+		"inset", "gap", "row-gap", "column-gap", "grid", "grid-template-columns",
+		"grid-template-rows", "flex", "flex-direction", "align-items", "justify-content":
+		return true
+	}
+	return strings.HasPrefix(prop, "--")
 }
 
 func (cs Map) resolveIfValue(v string) string {
@@ -306,14 +633,30 @@ func (cs Map) resolveIfValue(v string) string {
 			return v
 		}
 		body := v[idx+3 : end]
-		var chosen string
-		for _, clause := range splitIfClauses(body) {
-			cond, val, ok := splitIfCondition(clause)
-			if !ok {
+		clauses := splitIfClauses(body)
+		conds := make([]string, 0, len(clauses))
+		vals := make([]string, 0, len(clauses))
+		for _, clause := range clauses {
+			if strings.TrimSpace(clause) == "" {
 				continue
 			}
+			cond, val, ok := splitIfCondition(clause)
+			if !ok {
+				return ""
+			}
+			if strings.Contains(val, "!") {
+				return ""
+			}
+			if !strings.EqualFold(strings.TrimSpace(cond), "else") && !cs.validIfCondition(cond) {
+				return ""
+			}
+			conds = append(conds, cond)
+			vals = append(vals, val)
+		}
+		var chosen string
+		for i, cond := range conds {
 			if strings.EqualFold(strings.TrimSpace(cond), "else") || cs.ifCondition(cond) {
-				chosen = val
+				chosen = vals[i]
 				break
 			}
 		}
@@ -333,26 +676,115 @@ func (cs Map) resolveIfValue(v string) string {
 	}
 }
 
-func (cs Map) ifCondition(cond string) bool {
+func (cs Map) validIfCondition(cond string) bool {
 	c := strings.TrimSpace(cond)
-	low := strings.ToLower(c)
-	if strings.HasPrefix(low, "not ") {
-		return !cs.ifCondition(c[4:])
+	if c == "" || strings.HasPrefix(c, "!") {
+		return false
 	}
-	if strings.HasPrefix(low, "style(") && strings.HasSuffix(c, ")") {
-		return cs.evalIfExpr(c[len("style(") : len(c)-1])
+	if strings.HasPrefix(strings.ToLower(c), "not ") {
+		return cs.validIfCondition(c[4:])
 	}
-	if strings.HasPrefix(low, "media(") && strings.HasSuffix(c, ")") {
-		q := strings.TrimSpace(c[len("media(") : len(c)-1])
-		ok, err := MatchQuery(q, MediaValues)
-		return err == nil && ok
-	}
-	if strings.HasPrefix(low, "supports(") && strings.HasSuffix(c, ")") {
-		q := strings.TrimSpace(c[len("supports(") : len(c)-1])
-		if colon := strings.Index(q, ":"); colon > 0 {
-			return true
+	if parts := splitTopLevelWord(c, " or "); len(parts) > 1 {
+		for _, p := range parts {
+			if !cs.validIfCondition(p) {
+				return false
+			}
 		}
 		return true
 	}
+	if parts := splitTopLevelWord(c, " and "); len(parts) > 1 {
+		for _, p := range parts {
+			if !cs.validIfCondition(p) {
+				return false
+			}
+		}
+		return true
+	}
+	c = trimOuterParens(c)
+	low := strings.ToLower(c)
+	switch {
+	case strings.HasPrefix(low, "style(") && strings.HasSuffix(c, ")"):
+		return cs.validStyleQuery(strings.TrimSpace(c[len("style(") : len(c)-1]))
+	case strings.HasPrefix(low, "media(") && strings.HasSuffix(c, ")"):
+		return true
+	case strings.HasPrefix(low, "supports(") && strings.HasSuffix(c, ")"):
+		return true
+	}
 	return false
+}
+
+func (cs Map) validStyleQuery(q string) bool {
+	q = strings.TrimSpace(q)
+	if q == "" {
+		return false
+	}
+	wrapped := strings.HasPrefix(q, "(")
+	low := strings.ToLower(q)
+	if strings.HasPrefix(low, "not ") {
+		if !wrapped {
+			if parts := splitTopLevelWord(q, " or "); len(parts) > 1 {
+				return false
+			}
+			if parts := splitTopLevelWord(q, " and "); len(parts) > 1 {
+				return false
+			}
+		}
+		return cs.validStyleQuery(strings.TrimSpace(q[4:]))
+	}
+	if parts := splitTopLevelWord(q, " or "); len(parts) > 1 {
+		for _, p := range parts {
+			if !cs.validStyleQuery(p) {
+				return false
+			}
+		}
+		return true
+	}
+	if parts := splitTopLevelWord(q, " and "); len(parts) > 1 {
+		for _, p := range parts {
+			if !cs.validStyleQuery(p) {
+				return false
+			}
+		}
+		return true
+	}
+	q = trimOuterParens(q)
+	low = strings.ToLower(q)
+	if strings.HasPrefix(low, "not ") {
+		return cs.validStyleQuery(q[4:])
+	}
+	if strings.HasPrefix(low, "style(") || strings.HasPrefix(low, "var(") {
+		return true
+	}
+	if strings.HasPrefix(q, "--") {
+		return true
+	}
+	vals, ops := splitIfComparisons(q)
+	if len(ops) > 0 {
+		for _, v := range vals {
+			if strings.TrimSpace(v) == "" {
+				return false
+			}
+		}
+		return true
+	}
+	depth := 0
+	for i := 0; i < len(q); i++ {
+		switch q[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case ':':
+			if depth == 0 {
+				return strings.TrimSpace(q[:i]) != "" && strings.TrimSpace(q[i+1:]) != ""
+			}
+		}
+	}
+	return true
+}
+
+func (cs Map) ifCondition(cond string) bool {
+	return cs.evalIfExpr(cond)
 }

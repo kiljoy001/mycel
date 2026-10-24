@@ -59,8 +59,14 @@ var WindowHeight = 1080
 var MediaValues = map[string]string{
 	"type":                 "screen",
 	"width":                fmt.Sprintf("%vpx", WindowWidth),
+	"height":               fmt.Sprintf("%vpx", WindowHeight),
 	"orientation":          "landscape",
 	"prefers-color-scheme": "dark",
+	"color":                "8",
+	"color-index":          "0",
+	"monochrome":           "0",
+	"grid":                 "0",
+	"resolution":           "96dpi",
 }
 
 const AddOnCSS = `
@@ -161,11 +167,75 @@ func MergeNodeMaps(m, addOn map[*html.Node]Map) {
 	}
 }
 
+func ParseRegisteredProperties(cssText string) map[string]RegisteredProperty {
+	low := strings.ToLower(cssText)
+	var out map[string]RegisteredProperty
+	for pos := 0; pos < len(cssText); {
+		i := strings.Index(low[pos:], "@property")
+		if i < 0 {
+			break
+		}
+		i += pos
+		brace := strings.IndexByte(cssText[i:], '{')
+		if brace < 0 {
+			break
+		}
+		brace += i
+		name := strings.TrimSpace(cssText[i+len("@property") : brace])
+		depth, end := 1, -1
+		quote := byte(0)
+		for j := brace + 1; j < len(cssText); j++ {
+			c := cssText[j]
+			if quote != 0 {
+				if c == quote {
+					quote = 0
+				}
+				continue
+			}
+			if c == '"' || c == '\'' {
+				quote = c
+				continue
+			}
+			if c == '{' {
+				depth++
+			} else if c == '}' {
+				depth--
+				if depth == 0 {
+					end = j
+					break
+				}
+			}
+		}
+		if end < 0 || name == "" {
+			break
+		}
+		rp := RegisteredProperty{}
+		for _, d := range parseInlineDeclarationsFallback(cssText[brace+1 : end]) {
+			switch strings.ToLower(strings.TrimSpace(d.Prop)) {
+			case "syntax":
+				rp.Syntax = strings.Trim(strings.TrimSpace(d.Val), `"'`)
+			case "inherits":
+				rp.Inherits = strings.EqualFold(strings.TrimSpace(d.Val), "true")
+			case "initial-value":
+				rp.Initial = strings.TrimSpace(d.Val)
+				rp.HasInitial = true
+			}
+		}
+		if out == nil {
+			out = make(map[string]RegisteredProperty)
+		}
+		out[name] = rp
+		pos = end + 1
+	}
+	return out
+}
+
 func FetchNodeMap(doc *html.Node, cssText string) (m map[*html.Node]Map, err error) {
 	mr, _, err := FetchNodeRules(doc, cssText)
 	if err != nil {
 		return nil, fmt.Errorf("fetch rules: %w", err)
 	}
+	reg := ParseRegisteredProperties(cssText)
 	m = make(map[*html.Node]Map)
 	for n, rs := range mr {
 		ds := make(map[string]Declaration)
@@ -206,6 +276,7 @@ func FetchNodeMap(doc *html.Node, cssText string) (m map[*html.Node]Map, err err
 			HoverDeclarations:  hds,
 			BeforeDeclarations: bds,
 			AfterDeclarations:  ads,
+			Registered:         reg,
 		}
 	}
 	return
@@ -915,11 +986,19 @@ type DomTree interface {
 	BorderRadius() (tl, tr, br, bl float64)
 }
 
+type RegisteredProperty struct {
+	Syntax     string
+	Inherits   bool
+	Initial    string
+	HasInitial bool
+}
+
 type Map struct {
 	Declarations       map[string]Declaration
 	HoverDeclarations  map[string]Declaration
 	BeforeDeclarations map[string]Declaration
 	AfterDeclarations  map[string]Declaration
+	Registered         map[string]RegisteredProperty
 	DomTree            `json:"-"`
 }
 
@@ -930,6 +1009,7 @@ func (cs Map) Styled(hovered bool) Map {
 	res := Map{
 		Declarations:      make(map[string]Declaration),
 		HoverDeclarations: cs.HoverDeclarations,
+		Registered:        cs.Registered,
 		DomTree:           cs.DomTree,
 	}
 	for k, v := range cs.Declarations {
@@ -946,6 +1026,7 @@ func (cs Map) Pseudo(name string) (res Map, ok bool) {
 	res = Map{
 		DomTree:      cs.DomTree,
 		Declarations: make(map[string]Declaration),
+		Registered:   cs.Registered,
 	}
 	var source map[string]Declaration
 	switch name {
@@ -1081,6 +1162,17 @@ func parseInlineDeclarationsFallback(v string) []Declaration {
 func (cs Map) ApplyChildStyle(ccs Map, copyAll bool) (res Map) {
 	res.Declarations = make(map[string]Declaration)
 	res.HoverDeclarations = make(map[string]Declaration)
+	res.Registered = cs.Registered
+	if len(ccs.Registered) > 0 {
+		merged := make(map[string]RegisteredProperty, len(cs.Registered)+len(ccs.Registered))
+		for k, v := range cs.Registered {
+			merged[k] = v
+		}
+		for k, v := range ccs.Registered {
+			merged[k] = v
+		}
+		res.Registered = merged
+	}
 
 	for k, v := range cs.Declarations {
 		switch k {
@@ -1095,7 +1187,7 @@ func (cs Map) ApplyChildStyle(ccs Map, copyAll bool) (res Map) {
 	}
 	// overwrite with higher prio child props
 	for k, d := range ccs.Declarations {
-		if d.Val == "inherit" {
+		if d.Val == "inherit" && !strings.HasPrefix(k, "--") {
 			if pv, ok := cs.Declarations[k]; ok && pv.Val != "inherit" {
 				switch k {
 				case "color":
