@@ -4725,3 +4725,9 @@ func declaredValueForNode(m map[*html.Node][]Rule, n *html.Node, prop string) st
 	}
 	return v
 }
+
+// ParseDescriptorDeclarations parses declarations in an at-rule such as
+// @font-face or @counter-style.
+func ParseDescriptorDeclarations(v string) []Declaration {
+	return parseInlineDeclarationsFallback(strings.TrimSpace(v))
+}

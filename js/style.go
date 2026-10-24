@@ -210,6 +210,9 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 				if strings.HasPrefix(cssProp, "--") && n.Map.IsRegisteredCustomProperty(cssProp) {
 					val = n.Map.ResolveCustomPropertyValue(cssProp, val)
 				}
+				if cssProp == "transform" {
+					val = cssmodel.ComputedTransform(&n.Map, val)
+				}
 			}
 			if cssmodel.IsIntegerProperty(cssProp) {
 				if f, err := strconv.ParseFloat(strings.TrimSpace(val), 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
@@ -615,6 +618,10 @@ func splitTopLevelRules(cssText string) []string {
 }
 
 func (js *JS) parseRuleTexts(cssText string) []string {
+	lowCSS := strings.ToLower(cssText)
+	if strings.Contains(lowCSS, "@font-palette-values") || strings.Contains(lowCSS, "@counter-style") || strings.Contains(lowCSS, "@font-feature-values") || strings.Contains(lowCSS, "@container") {
+		return splitTopLevelRules(cssText)
+	}
 	parsed, err := cssmodel.Parse(cssText, false)
 	if err != nil {
 		return splitTopLevelRules(cssText)
@@ -759,6 +766,9 @@ func (js *JS) wrapCSSRuleFromText(ruleText string, parentSheet *goja.Object) *go
 		defineRO(obj, "parentStyleSheet", pt)
 		condition := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(r.Prelude), "@media"))
 		defineRO(obj, "conditionText", vm.ToValue(condition))
+		mediaObj := vm.NewObject()
+		defineRO(mediaObj, "mediaText", vm.ToValue(strings.TrimSpace(r.Prelude[len("@media"):])))
+		defineRO(obj, "media", mediaObj)
 		nested := make([]string, 0, len(r.Rules))
 		for _, child := range r.Rules {
 			if t := strings.TrimSpace(serializeParsedRule(child)); t != "" {
@@ -781,6 +791,62 @@ func (js *JS) wrapCSSRuleFromText(ruleText string, parentSheet *goja.Object) *go
 		return obj
 	}
 
+	prelude = strings.ToLower(strings.TrimSpace(r.Prelude))
+	if strings.HasPrefix(prelude, "@page") || strings.HasPrefix(prelude, "@font-face") {
+		obj := vm.NewObject()
+		obj.SetPrototype(js.protos["CSSRule"])
+		defineRO(obj, "type", vm.ToValue(5))
+		defineRO(obj, "parentRule", goja.Null())
+		defineRO(obj, "parentStyleSheet", pt)
+		obj.Set("cssText", serializeParsedRule(r))
+		obj.Set("style", js.wrapStandaloneCSSStyleDeclaration(filterSiblingDeclarations(r.Declarations)))
+		return obj
+	}
+	if strings.HasPrefix(prelude, "@font-palette-values") || strings.HasPrefix(prelude, "@counter-style") {
+		obj := vm.NewObject()
+		obj.SetPrototype(js.protos["CSSRule"])
+		defineRO(obj, "type", vm.ToValue(0))
+		defineRO(obj, "parentRule", goja.Null())
+		defineRO(obj, "parentStyleSheet", pt)
+		obj.Set("cssText", serializeParsedRule(r))
+		decls := cssmodel.ParseDescriptorDeclarations(ruleBody(trimmed))
+		for _, d := range decls {
+			if hasSiblingValue(d.Val) {
+				continue
+			}
+			if strings.HasPrefix(prelude, "@counter-style") && strings.Contains(strings.ToLower(d.Val), "gradient(") {
+				continue
+			}
+			name := descriptorJSName(strings.ToLower(strings.TrimSpace(d.Prop)))
+			if name != "" {
+				defineRO(obj, name, vm.ToValue(strings.TrimSpace(d.Val)))
+			}
+		}
+		return obj
+	}
+	if strings.HasPrefix(prelude, "@font-feature-values") {
+		obj := vm.NewObject()
+		obj.SetPrototype(js.protos["CSSRule"])
+		defineRO(obj, "type", vm.ToValue(0))
+		defineRO(obj, "parentRule", goja.Null())
+		defineRO(obj, "parentStyleSheet", pt)
+		obj.Set("cssText", serializeParsedRule(r))
+		for feature, values := range parseFontFeatureValues(ruleBody(trimmed)) {
+			vals := values
+			fobj := vm.NewObject()
+			fobj.Set("get", func(call goja.FunctionCall) goja.Value {
+				key := strings.ToLower(strings.TrimSpace(call.Argument(0).String()))
+				arr := vm.NewArray()
+				for i, v := range vals[key] {
+					_ = arr.Set(strconv.Itoa(i), vm.ToValue(v))
+				}
+				return arr
+			})
+			defineRO(obj, feature, fobj)
+		}
+		return obj
+	}
+
 	obj := vm.NewObject()
 	obj.SetPrototype(js.protos["CSSRule"])
 	defineRO(obj, "type", vm.ToValue(0))
@@ -788,6 +854,95 @@ func (js *JS) wrapCSSRuleFromText(ruleText string, parentSheet *goja.Object) *go
 	defineRO(obj, "parentStyleSheet", pt)
 	obj.Set("cssText", serializeParsedRule(r))
 	return obj
+}
+
+func hasSiblingValue(v string) bool {
+	lv := strings.ToLower(v)
+	return strings.Contains(lv, "sibling-index(") || strings.Contains(lv, "sibling-count(")
+}
+
+func filterSiblingDeclarations(decls []cssmodel.Declaration) []cssmodel.Declaration {
+	out := make([]cssmodel.Declaration, 0, len(decls))
+	for _, d := range decls {
+		if !hasSiblingValue(d.Val) {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func ruleBody(rule string) string {
+	i := strings.Index(rule, "{")
+	j := strings.LastIndex(rule, "}")
+	if i < 0 || j <= i {
+		return ""
+	}
+	return rule[i+1 : j]
+}
+
+func descriptorJSName(prop string) string {
+	switch prop {
+	case "base-palette":
+		return "basePalette"
+	case "override-colors":
+		return "overrideColors"
+	case "system", "negative", "prefix", "suffix", "range", "pad", "symbols":
+		return prop
+	}
+	return ""
+}
+
+func parseFontFeatureValues(body string) map[string]map[string][]any {
+	out := make(map[string]map[string][]any)
+	low := strings.ToLower(body)
+	for off := 0; ; {
+		i := strings.Index(low[off:], "@")
+		if i < 0 {
+			break
+		}
+		i += off
+		j := strings.Index(body[i:], "{")
+		if j < 0 {
+			break
+		}
+		j += i
+		feature := strings.ToLower(strings.TrimSpace(body[i+1 : j]))
+		depth, end := 0, -1
+		for k := j; k < len(body); k++ {
+			switch body[k] {
+			case '{':
+				depth++
+			case '}':
+				depth--
+				if depth == 0 {
+					end = k
+				}
+			}
+			if end >= 0 {
+				break
+			}
+		}
+		if end < 0 {
+			break
+		}
+		if out[feature] == nil {
+			out[feature] = make(map[string][]any)
+		}
+		for _, d := range cssmodel.ParseDescriptorDeclarations(body[j+1 : end]) {
+			if hasSiblingValue(d.Val) {
+				continue
+			}
+			key := strings.ToLower(strings.TrimSpace(d.Prop))
+			val := strings.TrimSpace(d.Val)
+			if f, err := strconv.ParseFloat(val, 64); err == nil {
+				out[feature][key] = append(out[feature][key], f)
+			} else {
+				out[feature][key] = append(out[feature][key], val)
+			}
+		}
+		off = end + 1
+	}
+	return out
 }
 
 func (js *JS) wrapCSSStyleSheet(rules []string) *goja.Object {
@@ -1227,6 +1382,9 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 				if strings.HasPrefix(prop, "--") && n.Map.IsRegisteredCustomProperty(prop) {
 					val = n.Map.ResolveCustomPropertyValue(prop, val)
 				}
+				if prop == "transform" {
+					val = cssmodel.ComputedTransform(&n.Map, val)
+				}
 			}
 			if cssmodel.IsColorProperty(prop) || prop == "box-shadow" || prop == "text-shadow" || prop == "fill" || prop == "stroke" {
 				val = cssmodel.ResolveSystemColorsInValue(val, effectiveDarkScheme(n))
@@ -1280,6 +1438,9 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 				val = av
 				if strings.HasPrefix(prop, "--") && n.Map.IsRegisteredCustomProperty(prop) {
 					val = n.Map.ResolveCustomPropertyValue(prop, val)
+				}
+				if prop == "transform" {
+					val = cssmodel.ComputedTransform(&n.Map, val)
 				}
 			}
 			if cssmodel.IsIntegerProperty(prop) {

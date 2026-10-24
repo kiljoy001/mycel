@@ -23,6 +23,18 @@ func ComputedTransform(cs *Map, value string) string {
 		}
 		return v[:open+1] + strings.Join(parts, ", ") + ")"
 	}
+	if strings.HasPrefix(low, "translatex(") && strings.HasSuffix(v, ")") {
+		inner := strings.TrimSpace(v[len("translatex(") : len(v)-1])
+		if f, unit, err := ParseLength(cs, inner); err == nil && (unit == "px" || unit == "") {
+			return "matrix(1, 0, 0, 1, " + strconv.FormatFloat(f, 'g', 10, 64) + ", 0)"
+		}
+	}
+	if strings.HasPrefix(low, "translatey(") && strings.HasSuffix(v, ")") {
+		inner := strings.TrimSpace(v[len("translatey(") : len(v)-1])
+		if f, unit, err := ParseLength(cs, inner); err == nil && (unit == "px" || unit == "") {
+			return "matrix(1, 0, 0, 1, 0, " + strconv.FormatFloat(f, 'g', 10, 64) + ")"
+		}
+	}
 	if strings.HasPrefix(low, "scale(") && strings.HasSuffix(v, ")") {
 		if res, ok := computedScale(cs, v[len("scale("):len(v)-1]); ok {
 			return res
