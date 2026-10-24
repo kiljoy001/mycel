@@ -17,6 +17,41 @@ func parseProgressComponent(cs *Map, s string) (float64, bool) {
 	for strings.HasPrefix(v, "(") && strings.HasSuffix(v, ")") {
 		v = strings.TrimSpace(v[1 : len(v)-1])
 	}
+	v = replaceProgressSignCalls(cs, v)
+	lowv := strings.ToLower(v)
+	if strings.HasPrefix(lowv, "sign(") && strings.HasSuffix(v, ")") {
+		if f, ok := parseProgressComponent(cs, v[len("sign("):len(v)-1]); ok {
+			switch {
+			case f < 0:
+				return -1, true
+			case f > 0:
+				return 1, true
+			default:
+				return 0, true
+			}
+		}
+	}
+	if strings.HasPrefix(lowv, "abs(") && strings.HasSuffix(v, ")") {
+		if f, ok := parseProgressComponent(cs, v[len("abs("):len(v)-1]); ok {
+			return math.Abs(f), true
+		}
+	}
+	if strings.HasPrefix(lowv, "hypot(") && strings.HasSuffix(v, ")") {
+		args := splitColorMixArgs(v[len("hypot(") : len(v)-1])
+		sum := 0.0
+		ok := len(args) > 0
+		for _, a := range args {
+			f, good := parseProgressComponent(cs, a)
+			if !good {
+				ok = false
+				break
+			}
+			sum += f * f
+		}
+		if ok {
+			return math.Sqrt(sum), true
+		}
+	}
 	if strings.ContainsAny(v, "+-*/()") {
 		if f, _, err := calc(cs, "calc("+v+")"); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 			return f, true
@@ -109,7 +144,7 @@ func replaceProgress(cs *Map, value string, computed bool) (string, bool) {
 			break
 		}
 		repl := strconv.FormatFloat(ratio, 'g', -1, 64)
-		if !computed {
+		if !computed && !strings.HasSuffix(strings.ToLower(strings.TrimSpace(res[:idx])), "calc(") {
 			repl = "calc(" + repl + ")"
 		}
 		res = res[:idx] + repl + res[end+1:]
@@ -258,5 +293,30 @@ func ValidProgress(prop, value string) bool {
 			return false
 		}
 		res = res[end+1:]
+	}
+}
+
+func replaceProgressSignCalls(cs *Map, v string) string {
+	for {
+		low := strings.ToLower(v)
+		idx := strings.Index(low, "sign(")
+		if idx < 0 {
+			return v
+		}
+		end := mathMatchParen(v, idx+len("sign")-1)
+		if end < 0 {
+			return v
+		}
+		f, ok := parseProgressComponent(cs, v[idx+len("sign("):end])
+		if !ok {
+			return v
+		}
+		val := "0"
+		if f < 0 {
+			val = "-1"
+		} else if f > 0 {
+			val = "1"
+		}
+		v = v[:idx] + val + v[end+1:]
 	}
 }

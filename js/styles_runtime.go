@@ -549,7 +549,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		return
 	}
 	lowPct := strings.ToLower(val)
-	if (strings.Contains(lowPct, "sign(") || strings.Contains(lowPct, "abs(")) && strings.Contains(lowPct, "%") {
+	if (strings.Contains(lowPct, "sign(") || strings.Contains(lowPct, "abs(")) && strings.Contains(lowPct, "%") && !strings.Contains(lowPct, "progress(") {
 		allowed := style.PercentResolvesForProperty(prop) || prop == "font-size" || prop == "line-height"
 		if !allowed {
 			return
