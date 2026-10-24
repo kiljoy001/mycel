@@ -286,9 +286,9 @@ func (cs Map) registeredValuesEqual(reg RegisteredProperty, a, b string) bool {
 
 // ComputedCustomProperty resolves, substitutes, and canonicalizes a custom
 // property value for getComputedStyle().
-func (cs Map) ComputedCustomProperty(name string) string {
+func (cs Map) ResolveCustomPropertyValue(name, value string) string {
 	name = strings.TrimSpace(name)
-	v := strings.TrimSpace(cs.customPropertyValue(name))
+	v := strings.TrimSpace(value)
 	if v == "" {
 		return ""
 	}
@@ -297,8 +297,32 @@ func (cs Map) ComputedCustomProperty(name string) string {
 	if strings.Contains(strings.ToLower(v), "random(") {
 		v = ResolveRandom(&cs, name, v)
 	}
+	reg, hasReg := cs.Registered[name]
+	if !hasReg {
+		reg, hasReg = JSRegisteredProperty(name)
+	}
 	if ContainsMathFunction(v) {
-		v = SimplifyComputedMath(&cs, name, v)
+		simpProp := name
+		if hasReg {
+			switch strings.ToLower(strings.TrimSpace(reg.Syntax)) {
+			case "<angle>":
+				simpProp = "rotate"
+			case "<time>":
+				simpProp = "transition-duration"
+			case "<length>", "<percentage>", "<length-percentage>":
+				simpProp = "width"
+			case "<number>", "<integer>":
+				simpProp = "opacity"
+			}
+		}
+		v = SimplifyTypedArithmetic(&cs, simpProp, v)
+		lowv := strings.ToLower(strings.TrimSpace(v))
+		if strings.HasPrefix(lowv, "calc(") && strings.HasSuffix(v, ")") {
+			inner := strings.TrimSpace(v[len("calc(") : len(v)-1])
+			if len(strings.Fields(inner)) == 1 {
+				v = inner
+			}
+		}
 	}
 	if reg, ok := cs.Registered[name]; ok {
 		v = cs.normalizeRegisteredValue(reg, v)
@@ -306,4 +330,13 @@ func (cs Map) ComputedCustomProperty(name string) string {
 		v = cs.normalizeRegisteredValue(reg, v)
 	}
 	return v
+}
+
+func (cs Map) ComputedCustomProperty(name string) string {
+	name = strings.TrimSpace(name)
+	v := strings.TrimSpace(cs.customPropertyValue(name))
+	if v == "" {
+		return ""
+	}
+	return cs.ResolveCustomPropertyValue(name, v)
 }

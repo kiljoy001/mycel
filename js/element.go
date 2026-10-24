@@ -805,6 +805,9 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			}
 			if av, ok := js.animatedValue(n, prop, val); ok {
 				val = av
+				if strings.HasPrefix(prop, "--") {
+					val = n.Map.ResolveCustomPropertyValue(prop, val)
+				}
 			}
 			if style.IsColorProperty(prop) || prop == "box-shadow" || prop == "text-shadow" || prop == "fill" || prop == "stroke" {
 				val = style.ResolveSystemColorsInValue(val, effectiveDarkScheme(n))

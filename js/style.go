@@ -206,6 +206,9 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 			}
 			if av, ok := js.animatedValue(n, cssProp, val); ok {
 				val = av
+				if strings.HasPrefix(cssProp, "--") {
+					val = n.Map.ResolveCustomPropertyValue(cssProp, val)
+				}
 			}
 			if cssmodel.IsIntegerProperty(cssProp) {
 				if f, err := strconv.ParseFloat(strings.TrimSpace(val), 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
@@ -1182,6 +1185,9 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 			}
 			if av, ok := js.animatedValue(n, prop, val); ok {
 				val = av
+				if strings.HasPrefix(prop, "--") {
+					val = n.Map.ResolveCustomPropertyValue(prop, val)
+				}
 			}
 			if cssmodel.IsColorProperty(prop) || prop == "box-shadow" || prop == "text-shadow" || prop == "fill" || prop == "stroke" {
 				val = cssmodel.ResolveSystemColorsInValue(val, effectiveDarkScheme(n))
@@ -1230,6 +1236,9 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 			}
 			if av, ok := js.animatedValue(n, prop, val); ok {
 				val = av
+				if strings.HasPrefix(prop, "--") {
+					val = n.Map.ResolveCustomPropertyValue(prop, val)
+				}
 			}
 			if cssmodel.IsIntegerProperty(prop) {
 				if f, err := strconv.ParseFloat(strings.TrimSpace(val), 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
