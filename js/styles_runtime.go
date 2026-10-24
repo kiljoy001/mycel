@@ -528,6 +528,10 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	val = strings.TrimSpace(val)
 	val = style.StripCSSComments(val)
 	if val == "" {
+		oldVal := animationStyleValue(n, prop)
+		if oldVal == "" {
+			oldVal = n.Css(prop)
+		}
 		decls := parseInlineStyle(n.Attr("style"))
 		next := decls[:0]
 		for _, d := range decls {
@@ -541,6 +545,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 			n.SetAttr("style", s)
 		}
 		js.refreshDocumentStyles()
+		js.recordTransition(n, prop, oldVal, n.Css(prop))
 		return
 	}
 	lvMinMax := strings.ToLower(strings.TrimSpace(val))
