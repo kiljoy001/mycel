@@ -18,7 +18,8 @@ func (js *JS) applyShadowTreeRules(doc, sr *nodes.Node) {
 		return
 	}
 	host := sr.ShadowHost
-	for _, cssText := range js.collectDocumentStyles(sr) {
+	cssSources := append(js.collectDocumentStyles(sr), sr.AdoptedStyleTexts...)
+	for _, cssText := range cssSources {
 		parsed, err := style.Parse(cssText, false)
 		if err != nil {
 			continue
@@ -29,6 +30,10 @@ func (js *JS) applyShadowTreeRules(doc, sr *nodes.Node) {
 				switch {
 				case strings.EqualFold(s, ":host"):
 					applyShadowDecls(host, r.Declarations, false)
+				case strings.HasPrefix(strings.ToLower(s), ":host("):
+					if hostPseudoArgMatches(host, s[len(":host("):len(s)-1]) {
+						applyShadowDecls(host, r.Declarations, false)
+					}
 				case strings.Contains(strings.ToLower(s), "::slotted("):
 					inner := slottedSelector(s)
 					for _, c := range host.Children {
@@ -163,4 +168,73 @@ func simpleSelectorMatches(n *nodes.Node, sel string) bool {
 		return false
 	}
 	return strings.EqualFold(n.Data(), sel)
+}
+
+func hostPseudoArgMatches(host *nodes.Node, arg string) bool {
+	arg = strings.TrimSpace(arg)
+	if arg == "" || arg == "*" {
+		return true
+	}
+	for i := 0; i < len(arg); {
+		switch arg[i] {
+		case '.':
+			j := i + 1
+			for j < len(arg) && (arg[j] == '-' || arg[j] == '_' || arg[j] >= 'a' && arg[j] <= 'z' || arg[j] >= 'A' && arg[j] <= 'Z' || arg[j] >= '0' && arg[j] <= '9') {
+				j++
+			}
+			cls := arg[i+1 : j]
+			found := false
+			for _, c := range strings.Fields(host.Attr("class")) {
+				if c == cls {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return false
+			}
+			i = j
+		case '#':
+			j := i + 1
+			for j < len(arg) && (arg[j] == '-' || arg[j] == '_' || arg[j] >= 'a' && arg[j] <= 'z' || arg[j] >= 'A' && arg[j] <= 'Z' || arg[j] >= '0' && arg[j] <= '9') {
+				j++
+			}
+			if host.Attr("id") != arg[i+1:j] {
+				return false
+			}
+			i = j
+		case '[':
+			j := strings.IndexByte(arg[i:], ']')
+			if j < 0 {
+				return false
+			}
+			j += i
+			expr := strings.TrimSpace(arg[i+1 : j])
+			name := expr
+			want := ""
+			hasValue := false
+			if k := strings.IndexByte(expr, '='); k >= 0 {
+				name = strings.TrimSpace(expr[:k])
+				want = strings.Trim(strings.TrimSpace(expr[k+1:]), `"'`)
+				hasValue = true
+			}
+			if !host.HasAttr(name) {
+				return false
+			}
+			if hasValue && host.Attr(name) != want {
+				return false
+			}
+			i = j + 1
+		default:
+			j := i
+			for j < len(arg) && (arg[j] == '-' || arg[j] == '_' || arg[j] >= 'a' && arg[j] <= 'z' || arg[j] >= 'A' && arg[j] <= 'Z' || arg[j] >= '0' && arg[j] <= '9') {
+				j++
+			}
+			if j == i || !strings.EqualFold(host.Data(), arg[i:j]) {
+				return false
+			}
+			i = j
+		}
+	}
+	return true
 }

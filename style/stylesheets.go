@@ -883,6 +883,14 @@ var reFirstLine = regexp.MustCompile(`::first-line\b`)
 var reFirstLetter = regexp.MustCompile(`::first-letter\b`)
 
 func compile(v string) (cs cascadia.SelectorGroup, err error) {
+	lv := strings.ToLower(v)
+	for _, pe := range []string{"::after", "::before", "::first-letter", "::first-line", "::marker", "::placeholder", "::selection"} {
+		if strings.Contains(lv, pe) {
+			return cascadia.ParseGroup("*:not(*)")
+		}
+	}
+	v = strings.ReplaceAll(v, "[*|", "[")
+	v = regexp.MustCompile(`\[\|([^\]]+)\]`).ReplaceAllString(v, "[$1]")
 	return cascadia.ParseGroup(v)
 }
 
@@ -4000,6 +4008,9 @@ func (cs Map) cssInternal(propName string) string {
 		if strings.HasPrefix(strings.ToLower(n), "calc(") && strings.HasSuffix(n, ")") {
 			n = strings.TrimSpace(n[len("calc(") : len(n)-1])
 		}
+		if len(n) > 15 && IsBareIntegerLiteral(n) {
+			return n
+		}
 		if f, err := strconv.ParseFloat(n, 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 			return strconv.FormatFloat(math.Floor(f+0.5), 'f', 0, 64)
 		}
@@ -4730,4 +4741,129 @@ func declaredValueForNode(m map[*html.Node][]Rule, n *html.Node, prop string) st
 // @font-face or @counter-style.
 func ParseDescriptorDeclarations(v string) []Declaration {
 	return parseInlineDeclarationsFallback(strings.TrimSpace(v))
+}
+
+var reBareIntegerLiteral = regexp.MustCompile(`^-?[0-9]+$`)
+
+// IsBareIntegerLiteral reports whether v is an integer literal without units.
+func IsBareIntegerLiteral(v string) bool {
+	return reBareIntegerLiteral.MatchString(strings.TrimSpace(v))
+}
+
+// NormalizeSelectorText validates and normalizes a style rule selector.
+func NormalizeSelectorText(v string) (string, bool) {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return "", false
+	}
+	if strings.HasPrefix(v, "|") {
+		base := strings.TrimSpace(strings.TrimPrefix(v, "|"))
+		if base == "" || strings.ContainsAny(v, "{}") {
+			return "", false
+		}
+		if _, err := cascadia.ParseGroup(base); err != nil {
+			return "", false
+		}
+		return v, true
+	}
+	// Remove universal namespace prefixes outside attribute selectors.
+	var b strings.Builder
+	depth := 0
+	for i := 0; i < len(v); i++ {
+		if v[i] == '[' {
+			depth++
+		} else if v[i] == ']' && depth > 0 {
+			depth--
+		}
+		if depth == 0 && i+1 < len(v) && v[i] == '*' && v[i+1] == '|' {
+			i++
+			continue
+		}
+		b.WriteByte(v[i])
+	}
+	v = b.String()
+	if strings.HasPrefix(v, "*:") {
+		v = v[1:]
+	}
+	for _, pe := range []string{"after", "before", "first-letter", "first-line"} {
+		v = regexp.MustCompile(`(?i)(^|[^:]):`+regexp.QuoteMeta(pe)+`\b`).ReplaceAllString(v, "${1}::"+pe)
+	}
+	v = NormalizeSelectorWhitespace(v)
+	v = regexp.MustCompile(`\[\|([^\]]+)\]`).ReplaceAllString(v, "[$1]")
+	if strings.ContainsAny(v, "{}") {
+		return "", false
+	}
+	validation := v
+	validation = strings.ReplaceAll(validation, "[*|", "[")
+	pseudoElems := []string{"::after", "::before", "::first-letter", "::first-line", "::marker", "::placeholder", "::selection"}
+	for _, pe := range pseudoElems {
+		validation = strings.ReplaceAll(validation, pe, "")
+	}
+	validation = strings.TrimSpace(validation)
+	if validation != "" {
+		if _, err := cascadia.ParseGroup(validation); err != nil {
+			return "", false
+		}
+	}
+	return v, true
+}
+
+// NormalizeSelectorWhitespace canonicalizes spaces around top-level
+// combinators while leaving attribute values and functional pseudo arguments.
+func NormalizeSelectorWhitespace(v string) string {
+	v = strings.Join(strings.Fields(v), " ")
+	var b strings.Builder
+	bracket, paren := 0, 0
+	quote := byte(0)
+	writeSpace := func() {
+		if b.Len() > 0 && !strings.HasSuffix(b.String(), " ") {
+			b.WriteByte(' ')
+		}
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if quote != 0 {
+			b.WriteByte(c)
+			if c == '\\' && i+1 < len(v) {
+				i++
+				b.WriteByte(v[i])
+			} else if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			b.WriteByte(c)
+			continue
+		}
+		switch c {
+		case '[':
+			bracket++
+		case ']':
+			if bracket > 0 {
+				bracket--
+			}
+		case '(':
+			paren++
+		case ')':
+			if paren > 0 {
+				paren--
+			}
+		}
+		if bracket == 0 && paren == 0 && (c == '>' || c == '+' || c == '~') {
+			s := strings.TrimRight(b.String(), " ")
+			b.Reset()
+			b.WriteString(s)
+			writeSpace()
+			b.WriteByte(c)
+			b.WriteByte(' ')
+			for i+1 < len(v) && v[i+1] == ' ' {
+				i++
+			}
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return strings.TrimSpace(b.String())
 }

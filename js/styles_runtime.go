@@ -165,6 +165,7 @@ func (js *JS) refreshDocumentStyles() {
 			return
 		}
 		csss := js.collectDocumentStyles(root)
+		csss = append(csss, root.AdoptedStyleTexts...)
 		nodeMap := make(map[*html.Node]style.Map)
 		for _, cssText := range csss {
 			nm, err := style.FetchNodeMap(root.DomSubtree, cssText)
@@ -530,6 +531,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	val = strings.TrimSpace(val)
 	val = style.StripCSSComments(val)
 	if val == "" {
+		hadStyleAttr := n.HasAttr("style")
 		oldVal := animationStyleValue(n, prop)
 		if oldVal == "" {
 			oldVal = n.Css(prop)
@@ -542,7 +544,11 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 			}
 		}
 		if s := serializeInlineStyle(next); s == "" {
-			n.RemoveAttribute("style")
+			if hadStyleAttr {
+				n.SetAttr("style", "")
+			} else {
+				n.RemoveAttribute("style")
+			}
 		} else {
 			n.SetAttr("style", s)
 		}
@@ -671,6 +677,27 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 			if !found {
 				decls = append(decls, cssDecl{prop: prop, val: val})
 			}
+		}
+		if s := serializeInlineStyle(decls); s == "" {
+			n.RemoveAttribute("style")
+		} else {
+			n.SetAttr("style", s)
+		}
+		js.refreshDocumentStyles()
+		return
+	}
+	if strings.Contains(strings.ToLower(val), "var(") {
+		decls := parseInlineStyle(n.Attr("style"))
+		found := false
+		for i := range decls {
+			if decls[i].prop == prop {
+				decls[i].val = val
+				found = true
+				break
+			}
+		}
+		if !found {
+			decls = append(decls, cssDecl{prop: prop, val: val})
 		}
 		if s := serializeInlineStyle(decls); s == "" {
 			n.RemoveAttribute("style")
@@ -811,6 +838,8 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		if !ok {
 			if i, err := strconv.Atoi(lv); err == nil {
 				_ = i
+				ok = true
+			} else if style.IsBareIntegerLiteral(lv) {
 				ok = true
 			} else if strings.Contains(lv, "sibling-index(") || strings.Contains(lv, "sibling-count(") ||
 				strings.Contains(lv, "calc(") || strings.Contains(lv, "abs(") || strings.Contains(lv, "sign(") ||

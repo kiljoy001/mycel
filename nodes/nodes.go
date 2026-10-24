@@ -49,13 +49,15 @@ type Node struct {
 
 	// Shadow DOM links. ShadowHost is set on a shadow root and points at its
 	// host element; ShadowRootNode is set on the host and points at the root.
-	ShadowHost             *Node  `json:"-"`
-	ShadowRootNode         *Node  `json:"-"`
-	ShadowRootMode         string `json:"-"`
-	ShadowDelegatesFocus   bool   `json:"-"`
-	ShadowSlotAssignment   string `json:"-"`
-	ShadowRootClonable     bool   `json:"-"`
-	ShadowRootSerializable bool   `json:"-"`
+	ShadowHost             *Node    `json:"-"`
+	ShadowRootNode         *Node    `json:"-"`
+	ShadowRootMode         string   `json:"-"`
+	ShadowDelegatesFocus   bool     `json:"-"`
+	ShadowSlotAssignment   string   `json:"-"`
+	ShadowRootClonable     bool     `json:"-"`
+	ShadowRootSerializable bool     `json:"-"`
+	AdoptedStyleTexts      []string `json:"-"`
+	NonRendered            bool     `json:"-"`
 }
 
 func (n *Node) IsShadowRoot() bool {

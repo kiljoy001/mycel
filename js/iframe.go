@@ -55,6 +55,8 @@ func (js *JS) populateIFrameWindow(win *goja.Object, frame *nodes.Node, frameURL
 	}
 
 	nt := nodes.NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
+	frameStyle := strings.ToLower(frame.Attr("style"))
+	nt.NonRendered = frame.HasAttr("hidden") || strings.Contains(frameStyle, "display: none") || strings.Contains(frameStyle, "display:none")
 	nt.SetOwner(nt)
 	if js.documentURLs != nil {
 		if frameURL != nil {

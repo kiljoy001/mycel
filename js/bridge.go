@@ -1060,7 +1060,11 @@ func (js *JS) setupBridge() {
 				}
 			}
 		}
-		return js.wrapCSSStyleDeclaration(n, true)
+		obj := js.wrapCSSStyleDeclaration(n, true)
+		if !js.hasComputedStyle(n) {
+			obj.Set("__noComputedStyle", true)
+		}
+		return obj
 	})
 	window.Set("getComputedStyle", vm.Get("getComputedStyle"))
 
