@@ -558,7 +558,30 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		val = masked
 		maskedPlaceholders = true
 	}
-	if !strings.HasPrefix(prop, "--") && strings.Contains(strings.ToLower(val), "random(") && !style.ValidRandomPropertyValue(prop, val) {
+	randomValue := strings.Contains(strings.ToLower(val), "random(")
+	if !strings.HasPrefix(prop, "--") && randomValue {
+		if !style.ValidRandomPropertyValue(prop, val) {
+			return
+		}
+		val = style.CanonicalizeRandomValue(val)
+		decls := parseInlineStyle(n.Attr("style"))
+		found := false
+		for i := range decls {
+			if decls[i].prop == prop {
+				decls[i].val = val
+				found = true
+				break
+			}
+		}
+		if !found {
+			decls = append(decls, cssDecl{prop: prop, val: val})
+		}
+		if s := serializeInlineStyle(decls); s == "" {
+			n.RemoveAttribute("style")
+		} else {
+			n.SetAttr("style", s)
+		}
+		js.refreshDocumentStyles()
 		return
 	}
 	if strings.HasPrefix(prop, "--") {
@@ -621,7 +644,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	relativeColor := val != "" && style.IsColorProperty(prop) && style.SupportedRelativeColor(val)
 	calcSizeValue := strings.HasPrefix(strings.ToLower(strings.TrimSpace(val)), "calc-size(")
 	progressValue := strings.Contains(strings.ToLower(val), "progress(")
-	skipMath := relativeColor || calcSizeValue || progressValue
+	skipMath := relativeColor || calcSizeValue || progressValue || randomValue
 	if val != "" && !skipMath && !style.ValidMathSyntax(val) {
 		return
 	}
@@ -658,7 +681,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		}
 		val = canon
 	}
-	if val != "" && style.IsColorProperty(prop) && !style.ValidColor(val) && !relativeColor {
+	if val != "" && style.IsColorProperty(prop) && !style.ValidColor(val) && !relativeColor && !randomValue {
 		return
 	}
 	if val != "" && prop == "opacity" && !style.ValidOpacity(val) {

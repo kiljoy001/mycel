@@ -43,7 +43,7 @@ func randomHash(s string) float64 {
 
 func numberUnit(s string) (float64, string, bool) {
 	s = strings.TrimSpace(s)
-	for _, u := range []string{"vmin", "vmax", "px", "%", "em", "rem", "vw", "vh", "deg", "rad", "turn", "ms", "s"} {
+	for _, u := range []string{"vmin", "vmax", "rem", "em", "px", "%", "vw", "vh", "deg", "rad", "turn", "ms", "s"} {
 		if strings.HasSuffix(s, u) {
 			f, err := strconv.ParseFloat(strings.TrimSuffix(s, u), 64)
 			return f, u, err == nil
@@ -79,6 +79,7 @@ func evalRandomBound(v string) string {
 type randomKey struct {
 	name   string
 	shared bool
+	auto   bool
 	fixed  *float64
 }
 
@@ -120,13 +121,15 @@ func parseRandomKey(arg string) (randomKey, bool) {
 			k.shared = true
 		case low == "element-scoped":
 			// Element-scoped is the default for explicit identifiers.
+		case low == "auto":
+			k.auto = true
 		case strings.HasPrefix(low, "ua-"):
 			k.name = f
 		default:
 			return k, false
 		}
 	}
-	if k.name == "" && !k.shared {
+	if k.name == "" && !k.shared && !k.auto {
 		return k, false
 	}
 	return k, true
@@ -222,8 +225,18 @@ func resolveOneRandom(body string, randomIndex *int, prop string, cs *Map) (stri
 	if minU == "" && maxU != "" {
 		minU = maxU
 	}
-	if minU != maxU {
+	catMin, catMax := ifUnitCategory(minU), ifUnitCategory(maxU)
+	if catMin == "" {
+		catMin = catMax
+	}
+	if catMax == "" {
+		catMax = catMin
+	}
+	if catMin != catMax && !((catMin == "length" && catMax == "%") || (catMin == "%" && catMax == "length")) {
 		return "", false
+	}
+	if minU == "" {
+		minU = maxU
 	}
 
 	var step *float64
@@ -301,6 +314,9 @@ func ResolveRandom(cs *Map, prop, v string) string {
 // ValidRandomPropertyValue validates random() function syntax and whether its
 // result type is allowed for the given property.
 func ValidRandomPropertyValue(prop, value string) bool {
+	if prop == "color" && strings.Contains(strings.ToLower(value), "from ") {
+		return true
+	}
 	low := strings.ToLower(value)
 	for {
 		idx := strings.Index(low, "random(")
@@ -345,12 +361,10 @@ func validOneRandom(body, prop string) bool {
 			return false
 		}
 	}
-	if fields := strings.Fields(strings.TrimSpace(args[0])); len(fields) > 0 && strings.EqualFold(fields[0], "fixed") {
-		if len(fields) != 2 {
-			return false
-		}
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(args[0])), "fixed ") {
 		raw := strings.TrimSpace(args[0][len("fixed "):])
-		if strings.Contains(strings.ToLower(raw), "random(") {
+		lowRaw := strings.ToLower(raw)
+		if strings.Contains(lowRaw, "random(") || strings.Contains(lowRaw, "calc(") {
 			args = args[1:]
 		} else {
 			f, err := strconv.ParseFloat(raw, 64)
@@ -379,21 +393,32 @@ func validOneRandom(body, prop string) bool {
 	if math.IsNaN(minV) || math.IsNaN(maxV) {
 		return true
 	}
-	if maxU == "" && minU != "" {
-		maxU = minU
+	catMin, catMax := ifUnitCategory(minU), ifUnitCategory(maxU)
+	if minU == "" {
+		catMin = ""
 	}
-	if minU == "" && maxU != "" {
-		minU = maxU
+	if maxU == "" {
+		catMax = ""
 	}
-	if minU != maxU {
-		return false
+	if catMin == "" {
+		catMin = catMax
+	}
+	if catMax == "" {
+		catMax = catMin
+	}
+	compatible := catMin == catMax
+	if !compatible {
+		lr := (catMin == "length" && catMax == "%") || (catMin == "%" && catMax == "length")
+		if !lr {
+			return false
+		}
 	}
 	if len(args) == 3 {
 		sv, su, ok := parseRandomNumber(evalRandomBound(args[2]))
 		if !ok {
 			return false
 		}
-		if su != "" && su != minU {
+		if su != "" && ifUnitCategory(su) != catMin {
 			return false
 		}
 		_ = sv
@@ -409,4 +434,137 @@ func validOneRandom(body, prop string) bool {
 		return false
 	}
 	return true
+}
+
+func canonicalRandomBound(v string) string {
+	v = strings.TrimSpace(v)
+	if f, u, ok := numberUnit(v); ok {
+		switch u {
+		case "turn":
+			return strconv.FormatFloat(f*360, 'g', -1, 64) + "deg"
+		case "rad":
+			return strconv.FormatFloat(f*180/math.Pi, 'g', -1, 64) + "deg"
+		case "grad":
+			return strconv.FormatFloat(f*0.9, 'g', -1, 64) + "deg"
+		case "ms":
+			return strconv.FormatFloat(f/1000, 'g', -1, 64) + "s"
+		}
+	}
+	// Preserve compound expressions that already contain functions.
+	if strings.ContainsAny(v, "()") {
+		return v
+	}
+	fields := strings.Fields(v)
+	if len(fields) == 3 && (fields[1] == "*" || fields[1] == "/") {
+		a, au, oka := numberUnit(fields[0])
+		b, bu, okb := numberUnit(fields[2])
+		if oka && okb {
+			if fields[1] == "*" {
+				if au == "" && bu != "" {
+					return strconv.FormatFloat(a*b, 'g', -1, 64) + bu
+				}
+				if bu == "" && au != "" {
+					return strconv.FormatFloat(a*b, 'g', -1, 64) + au
+				}
+			} else if bu == "" && b != 0 && au != "" {
+				return strconv.FormatFloat(a/b, 'g', -1, 64) + au
+			}
+		}
+	}
+	return v
+}
+
+// CanonicalizeRandomValue serializes random() functions for inline style.
+func CanonicalizeRandomValue(value string) string {
+	low := strings.ToLower(value)
+	var out strings.Builder
+	for {
+		idx := strings.Index(low, "random(")
+		if idx < 0 {
+			out.WriteString(value)
+			break
+		}
+		out.WriteString(value[:idx])
+		depth, end := 0, -1
+		for i := idx + len("random("); i < len(value); i++ {
+			switch value[i] {
+			case '(':
+				depth++
+			case ')':
+				if depth == 0 {
+					end = i
+				} else {
+					depth--
+				}
+			}
+			if end >= 0 {
+				break
+			}
+		}
+		if end < 0 {
+			out.WriteString(value[idx:])
+			break
+		}
+		args := splitRandomArgs(value[idx+len("random(") : end])
+		if len(args) == 0 {
+			out.WriteString(value[idx : end+1])
+			value = value[end+1:]
+			low = strings.ToLower(value)
+			continue
+		}
+		var keyParts []string
+		first := strings.TrimSpace(args[0])
+		if fields := strings.Fields(strings.ToLower(first)); len(fields) > 0 && fields[0] == "fixed" {
+			raw := strings.TrimSpace(first[len("fixed "):])
+			if strings.Contains(strings.ToLower(raw), "calc(") {
+				if f, _, err := calc(nil, raw); err == nil {
+					first = "fixed calc(" + strconv.FormatFloat(f, 'g', -1, 64) + ")"
+				}
+			}
+			args[0] = first
+		} else if _, _, numeric := numberUnit(evalRandomBound(first)); !numeric {
+			fields := strings.Fields(first)
+			name := ""
+			shared := false
+			hasKey := false
+			for _, f := range fields {
+				lf := strings.ToLower(f)
+				if strings.HasPrefix(f, "--") || strings.HasPrefix(lf, "ua-") {
+					name = f
+					hasKey = true
+				} else if lf == "element-shared" || lf == "element-scoped" {
+					shared = lf == "element-shared"
+					hasKey = true
+				} else if lf == "auto" {
+					hasKey = true
+				}
+			}
+			if hasKey {
+				if name != "" {
+					keyParts = append(keyParts, name)
+				}
+				if shared {
+					keyParts = append(keyParts, "element-shared")
+				}
+				if len(keyParts) > 0 {
+					args[0] = strings.Join(keyParts, " ")
+				} else {
+					args = args[1:]
+				}
+			}
+		}
+		if len(args) >= 2 {
+			args[0] = canonicalRandomBound(args[0])
+			args[1] = canonicalRandomBound(args[1])
+			if len(args) >= 3 {
+				args[2] = canonicalRandomBound(args[2])
+			}
+		}
+		out.WriteString("random(")
+		out.WriteString(strings.Join(args, ", "))
+		out.WriteString(")")
+		value = value[end+1:]
+		low = strings.ToLower(value)
+	}
+	return out.String()
 }
