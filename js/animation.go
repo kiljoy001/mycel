@@ -537,6 +537,10 @@ func interpolateKeyframes(prop, base string, n *nodes.Node, kfs []animKeyframe, 
 		local = (p - from.offset) / span
 	}
 	fv, tv := from.values[prop], to.values[prop]
+	if n != nil {
+		fv = resolveViewportKeyframeLength(&n.Map, fv)
+		tv = resolveViewportKeyframeLength(&n.Map, tv)
+	}
 	if prop == "interpolate-size" {
 		return fv, true
 	}
@@ -1676,4 +1680,21 @@ func simplifyAnimatedCalc(v string) string {
 func formatAnimatedProduct(v float64) string {
 	rounded := math.Round(v*1e9) / 1e9
 	return strconv.FormatFloat(rounded, 'g', -1, 64)
+}
+
+func resolveViewportKeyframeLength(cs *style.Map, v string) string {
+	v = strings.TrimSpace(v)
+	if len(strings.Fields(v)) != 1 {
+		return v
+	}
+	low := strings.ToLower(v)
+	for _, u := range []string{"svmin", "svmax", "lvmin", "lvmax", "dvmin", "dvmax", "vmin", "vmax", "svh", "svb", "svw", "lvh", "lvb", "lvw", "dvh", "dvb", "dvw", "vh", "vb", "vw", "vi"} {
+		if strings.HasSuffix(low, u) {
+			if f, unit, err := style.ParseLength(cs, v); err == nil && unit != "" && unit != "%" {
+				return strconv.FormatFloat(f, 'g', -1, 64) + "px"
+			}
+			break
+		}
+	}
+	return v
 }

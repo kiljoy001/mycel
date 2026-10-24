@@ -155,6 +155,7 @@ func (js *JS) collectDocumentStyles(doc *nodes.Node) []string {
 }
 
 func (js *JS) refreshDocumentStyles() {
+	js.keyframesCache = nil
 	doc := js.documentForStyles()
 	if doc == nil || doc.DomSubtree == nil {
 		return
