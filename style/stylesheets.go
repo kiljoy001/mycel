@@ -1351,6 +1351,14 @@ func (cs Map) FontSize() float64 {
 			}
 		}
 	}
+	if strings.Contains(strings.ToLower(val), "ch") {
+		if cs.DomTree != nil {
+			if p, ok := cs.DomTree.Parent(); ok {
+				return p.Style().FontSize()
+			}
+		}
+		return FontBaseSize
+	}
 	f, _, err := ParseLength(&cs, val)
 	if err != nil {
 		return FontBaseSize
