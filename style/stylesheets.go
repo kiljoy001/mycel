@@ -2871,7 +2871,7 @@ type exprParser struct {
 
 func tokenize(expr string) []string {
 	// Simple tokenizer for numbers, operators, parens, and units
-	re := regexp.MustCompile(`[0-9.]+%?|Math\.[a-z]+\(|[a-z]+\(|[a-zA-Z_][a-zA-Z0-9_-]*|[+\-*/()]|,`)
+	re := regexp.MustCompile(`[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?%?|Math\.[a-z]+\(|[a-z]+\(|[a-zA-Z_][a-zA-Z0-9_-]*|[+\-*/()]|,`)
 	return re.FindAllString(expr, -1)
 }
 

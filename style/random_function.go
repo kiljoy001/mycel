@@ -175,19 +175,29 @@ func resolveOneRandom(body string, randomIndex *int, prop string, cs *Map) (stri
 	// fixed <number>
 	if fields := strings.Fields(strings.TrimSpace(args[0])); len(fields) >= 2 && strings.EqualFold(fields[0], "fixed") {
 		raw := strings.TrimSpace(args[0][len("fixed "):])
+		lowRaw := strings.ToLower(raw)
 		var f float64
 		var err error
-		if strings.Contains(strings.ToLower(raw), "calc(") || strings.Contains(strings.ToLower(raw), "random(") {
+		nestedRandom := strings.Contains(lowRaw, "random(")
+		if nestedRandom {
+			resolved := ResolveRandom(cs, prop, raw)
+			f, err = strconv.ParseFloat(strings.TrimSpace(resolved), 64)
+		} else if strings.Contains(lowRaw, "calc(") {
 			f, _, err = calc(nil, "calc("+raw+")")
-			if err != nil {
-				// A nested random base is resolved later; fall back to a stable hash.
-				f = randomHash("fixed:" + raw)
-			}
 		} else {
 			f, err = strconv.ParseFloat(raw, 64)
 		}
-		if err != nil || f < 0 || f > 1 {
+		if err != nil {
 			return "", false
+		}
+		if !nestedRandom && (f < 0 || f > 1) {
+			return "", false
+		}
+		if f < 0 {
+			f = 0
+		}
+		if f > 1 {
+			f = 1
 		}
 		if f == 1 {
 			f = math.Nextafter(1, 0)
@@ -260,6 +270,13 @@ func resolveOneRandom(body string, randomIndex *int, prop string, cs *Map) (stri
 		base = randomHash(cacheKeyString(key, cs, prop, *randomIndex))
 	}
 	*randomIndex = *randomIndex + 1
+	if strings.EqualFold(prop, "translate") && minU == "%" && maxU == "%" {
+		argsOut := []string{"fixed " + strconv.FormatFloat(base, 'g', -1, 64), minStr, maxStr}
+		if stepStr != "" {
+			argsOut = append(argsOut, stepStr)
+		}
+		return "random(" + strings.Join(argsOut, ", ") + ")", true
+	}
 	v := computeCSSRandomValue(base, minV, maxV, step)
 	if math.IsNaN(v) {
 		return "NaN", true
@@ -306,6 +323,9 @@ func ResolveRandom(cs *Map, prop, v string) string {
 		repl, ok := resolveOneRandom(v[idx+len("random("):end], &index, prop, cs)
 		if !ok {
 			return v
+		}
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(repl)), "random(") {
+			return v[:idx] + repl + ResolveRandom(cs, prop, v[end+1:])
 		}
 		v = v[:idx] + repl + v[end+1:]
 	}
