@@ -1041,6 +1041,18 @@ func (js *JS) setupBridge() {
 		if n == nil {
 			return goja.Null()
 		}
+		if len(call.Arguments) > 1 {
+			pseudo := strings.ToLower(strings.TrimSpace(call.Argument(1).String()))
+			pseudo = strings.TrimPrefix(pseudo, ":")
+			pseudo = strings.TrimPrefix(pseudo, ":")
+			if pseudo == "before" || pseudo == "after" {
+				if pm, ok := n.Map.Pseudo(pseudo); ok {
+					clone := *n
+					clone.Map = pm
+					return js.wrapCSSStyleDeclaration(&clone, true)
+				}
+			}
+		}
 		return js.wrapCSSStyleDeclaration(n, true)
 	})
 	window.Set("getComputedStyle", vm.Get("getComputedStyle"))

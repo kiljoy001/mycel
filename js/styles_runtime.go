@@ -558,6 +558,9 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		val = masked
 		maskedPlaceholders = true
 	}
+	if !strings.HasPrefix(prop, "--") && strings.Contains(strings.ToLower(val), "random(") && !style.ValidRandomPropertyValue(prop, val) {
+		return
+	}
 	if strings.HasPrefix(prop, "--") {
 		if strings.Contains(strings.ToLower(val), "attr(") {
 			resolved, ok := js.resolveAttrFunction(n, prop, val)

@@ -3680,7 +3680,7 @@ func (cs Map) Css(propName string) string {
 		val = cs.resolveIfValue(val)
 	}
 	if strings.Contains(strings.ToLower(val), "random(") {
-		val = ResolveRandom(val)
+		val = ResolveRandom(&cs, propName, val)
 	}
 	val = ResolveTreeCounting(cs, val)
 	if ContainsMathFunction(val) {

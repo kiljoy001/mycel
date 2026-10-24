@@ -32,14 +32,18 @@ func splitRandomArgs(s string) []string {
 }
 
 func randomHash(s string) float64 {
-	h := fnv.New32a()
+	h := fnv.New64a()
 	_, _ = h.Write([]byte(s))
-	return float64(h.Sum32()%10000) / 10000.0
+	v := float64(h.Sum64()>>11) / float64(uint64(1)<<53)
+	if v >= 1 || math.IsNaN(v) {
+		v = math.Nextafter(1, 0)
+	}
+	return v
 }
 
 func numberUnit(s string) (float64, string, bool) {
 	s = strings.TrimSpace(s)
-	for _, u := range []string{"px", "%", "em", "rem", "vw", "vh", "vmin", "vmax", "deg", "rad", "turn", "ms", "s"} {
+	for _, u := range []string{"vmin", "vmax", "px", "%", "em", "rem", "vw", "vh", "deg", "rad", "turn", "ms", "s"} {
 		if strings.HasSuffix(s, u) {
 			f, err := strconv.ParseFloat(strings.TrimSuffix(s, u), 64)
 			return f, u, err == nil
@@ -49,64 +53,164 @@ func numberUnit(s string) (float64, string, bool) {
 	return f, "", err == nil
 }
 
-func resolveOneRandom(body string) (string, bool) {
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(body)), "fixed") {
-		return "random(" + body + ")", true
+func parseRandomNumber(v string) (float64, string, bool) {
+	low := strings.ToLower(strings.TrimSpace(v))
+	switch low {
+	case "infinity", "+infinity":
+		return math.Inf(1), "", true
+	case "-infinity":
+		return math.Inf(-1), "", true
+	case "nan":
+		return math.NaN(), "", true
 	}
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(body)), "fixed") {
-		return "random(" + body + ")", true
+	return numberUnit(v)
+}
+
+func evalRandomBound(v string) string {
+	v = strings.TrimSpace(v)
+	if strings.ContainsAny(v, "+*/") && !strings.HasPrefix(v, "-") {
+		if f, unit, err := calc(nil, "calc("+v+")"); err == nil {
+			return strconv.FormatFloat(f, 'g', -1, 64) + unit
+		}
 	}
+	return v
+}
+
+type randomKey struct {
+	name   string
+	shared bool
+	fixed  *float64
+}
+
+func randomElementKey(cs *Map) string {
+	if cs == nil || cs.DomTree == nil {
+		return "no-element"
+	}
+	return fmt.Sprintf("%p", cs.DomTree)
+}
+
+func cacheKeyString(k randomKey, cs *Map, prop string, index int) string {
+	if k.shared {
+		if k.name == "" {
+			return "shared:element-shared"
+		}
+		return "shared:" + k.name
+	}
+	if k.name != "" {
+		return "element:" + randomElementKey(cs) + ":" + k.name
+	}
+	return fmt.Sprintf("element:%s:auto:%s:%d", randomElementKey(cs), strings.ToLower(prop), index)
+}
+
+func parseRandomKey(arg string) (randomKey, bool) {
+	var k randomKey
+	fields := strings.Fields(strings.TrimSpace(arg))
+	if len(fields) == 0 {
+		return k, false
+	}
+	for _, f := range fields {
+		low := strings.ToLower(f)
+		switch {
+		case strings.HasPrefix(f, "--"):
+			if k.name != "" {
+				return k, false
+			}
+			k.name = f
+		case low == "element-shared":
+			k.shared = true
+		case low == "element-scoped":
+			// Element-scoped is the default for explicit identifiers.
+		case strings.HasPrefix(low, "ua-"):
+			k.name = f
+		default:
+			return k, false
+		}
+	}
+	if k.name == "" && !k.shared {
+		return k, false
+	}
+	return k, true
+}
+
+func computeCSSRandomValue(randomBase, min, max float64, step *float64) float64 {
+	if max < min {
+		max = min
+	}
+	if math.IsInf(min, 0) {
+		return min
+	}
+	if math.IsInf(max-min, 0) || math.IsNaN(min) || math.IsNaN(max) {
+		return math.NaN()
+	}
+	if step == nil {
+		return min + randomBase*(max-min)
+	}
+	if math.IsInf(*step, 0) {
+		return min
+	}
+	if math.IsNaN(*step) {
+		return math.NaN()
+	}
+	if *step <= 0 {
+		return min + randomBase*(max-min)
+	}
+	n := int((max - min) / (*step))
+	stepIndex := int(math.Floor(randomBase * float64(n+1)))
+	if stepIndex > n {
+		stepIndex = n
+	}
+	return min + float64(stepIndex)*(*step)
+}
+
+func resolveOneRandom(body string, randomIndex *int, prop string, cs *Map) (string, bool) {
 	args := splitRandomArgs(body)
 	if len(args) < 2 {
 		return "", false
 	}
-	evalBound := func(v string) string {
-		v = strings.TrimSpace(v)
-		if strings.ContainsAny(v, "+*/") && !strings.HasPrefix(v, "-") {
-			if f, unit, err := calc(nil, "calc("+v+")"); err == nil {
-				return strconv.FormatFloat(f, 'g', -1, 64) + unit
-			}
-		}
-		return v
-	}
-	id := ""
-	minStr, maxStr := "", ""
-	stepStr := ""
-	if len(args) < 2 {
-		return "", false
-	}
-	if len(args) == 2 {
-		minStr, maxStr = evalBound(args[0]), evalBound(args[1])
-	} else {
-		first := evalBound(args[0])
-		if _, _, ok := numberUnit(first); ok {
-			minStr, maxStr = first, evalBound(args[1])
-			if len(args) >= 3 {
-				stepStr = evalBound(args[2])
+
+	var key randomKey
+	// fixed <number>
+	if fields := strings.Fields(strings.TrimSpace(args[0])); len(fields) >= 2 && strings.EqualFold(fields[0], "fixed") {
+		raw := strings.TrimSpace(args[0][len("fixed "):])
+		var f float64
+		var err error
+		if strings.Contains(strings.ToLower(raw), "calc(") || strings.Contains(strings.ToLower(raw), "random(") {
+			f, _, err = calc(nil, "calc("+raw+")")
+			if err != nil {
+				// A nested random base is resolved later; fall back to a stable hash.
+				f = randomHash("fixed:" + raw)
 			}
 		} else {
-			id = args[0]
-			if len(args) < 3 {
+			f, err = strconv.ParseFloat(raw, 64)
+		}
+		if err != nil || f < 0 || f > 1 {
+			return "", false
+		}
+		if f == 1 {
+			f = math.Nextafter(1, 0)
+		}
+		key.fixed = &f
+		args = args[1:]
+	} else {
+		first := evalRandomBound(args[0])
+		if _, _, numeric := numberUnit(first); !numeric {
+			k, ok := parseRandomKey(args[0])
+			if !ok {
 				return "", false
 			}
-			minStr, maxStr = evalBound(args[1]), evalBound(args[2])
-			if len(args) >= 4 {
-				stepStr = evalBound(args[3])
-			}
+			key = k
+			args = args[1:]
 		}
 	}
-	parseRandomNumber := func(v string) (float64, string, bool) {
-		low := strings.ToLower(strings.TrimSpace(v))
-		switch low {
-		case "infinity", "+infinity":
-			return math.Inf(1), "", true
-		case "-infinity":
-			return math.Inf(-1), "", true
-		case "nan":
-			return math.NaN(), "", true
-		}
-		return numberUnit(v)
+	if len(args) < 2 || len(args) > 3 {
+		return "", false
 	}
+	minStr, maxStr := evalRandomBound(args[0]), evalRandomBound(args[1])
+	stepStr := ""
+	if len(args) == 3 {
+		stepStr = evalRandomBound(args[2])
+	}
+
 	minV, minU, ok1 := parseRandomNumber(minStr)
 	maxV, maxU, ok2 := parseRandomNumber(maxStr)
 	if !ok1 || !ok2 {
@@ -121,56 +225,45 @@ func resolveOneRandom(body string) (string, bool) {
 	if minU != maxU {
 		return "", false
 	}
-	if math.IsNaN(minV) || math.IsNaN(maxV) {
-		return "NaN", true
-	}
-	if math.IsInf(minV, 1) {
-		return "1e9", true
-	}
-	if math.IsInf(minV, -1) {
-		return "NaN", true
-	}
-	if math.IsInf(maxV, 0) || math.IsInf(maxV-minV, 0) {
-		return "NaN", true
-	}
-	if maxV < minV {
-		maxV = minV
-	}
-	var stepV float64
-	hasStep := false
+
+	var step *float64
 	if stepStr != "" {
-		var su string
-		var ok bool
-		stepV, su, ok = parseRandomNumber(stepStr)
+		sv, _, ok := parseRandomNumber(stepStr)
 		if !ok {
 			return "", false
 		}
-		_ = su
-		if math.IsNaN(stepV) {
+		if math.IsInf(sv, 0) && sv < 0 {
+			// Negative infinite steps are ignored.
+			step = nil
+		} else {
+			step = &sv
+		}
+	}
+
+	base := 0.0
+	if key.fixed != nil {
+		base = *key.fixed
+	} else {
+		base = randomHash(cacheKeyString(key, cs, prop, *randomIndex))
+	}
+	*randomIndex = *randomIndex + 1
+	v := computeCSSRandomValue(base, minV, maxV, step)
+	if math.IsNaN(v) {
+		return "NaN", true
+	}
+	if math.IsInf(v, 0) {
+		if v > 0 {
+			v = 1e9
+		} else {
 			return "NaN", true
 		}
-		if math.IsInf(stepV, 0) {
-			return fmt.Sprintf("%g%s", minV, minU), true
-		}
-		hasStep = true
-	}
-	t := randomHash(id + ":" + minStr + ":" + maxStr + ":" + stepStr)
-	v := minV + t*(maxV-minV)
-	if hasStep && stepV > 0 {
-		n := int((maxV - minV) / stepV)
-		stepIndex := int(math.Floor(t * float64(n+1)))
-		if stepIndex > n {
-			stepIndex = n
-		}
-		v = minV + float64(stepIndex)*stepV
 	}
 	return fmt.Sprintf("%g%s", v, minU), true
 }
 
-// ResolveRandom replaces random() functions with deterministic concrete values.
-// fixed() forms are preserved because their computed serialization is still
-// the random() notation.
-func ResolveRandom(v string) string {
+// ResolveRandom replaces random() functions with deterministic cached values.
+func ResolveRandom(cs *Map, prop, v string) string {
+	index := 0
 	for {
 		low := strings.ToLower(v)
 		idx := strings.Index(low, "random(")
@@ -197,20 +290,123 @@ func ResolveRandom(v string) string {
 		if end < 0 {
 			return v
 		}
-		repl, ok := resolveOneRandom(v[idx+len("random(") : end])
+		repl, ok := resolveOneRandom(v[idx+len("random("):end], &index, prop, cs)
 		if !ok {
 			return v
 		}
-		if strings.HasPrefix(strings.ToLower(repl), "random(") {
-			// Preserve fixed forms, but continue after this occurrence.
-			next := strings.Index(strings.ToLower(v[end+1:]), "random(")
-			if next < 0 {
-				return v
-			}
-			prefix := v[:end+1+next]
-			suffix := v[end+1+next:]
-			return prefix + ResolveRandom(suffix)
-		}
 		v = v[:idx] + repl + v[end+1:]
 	}
+}
+
+// ValidRandomPropertyValue validates random() function syntax and whether its
+// result type is allowed for the given property.
+func ValidRandomPropertyValue(prop, value string) bool {
+	low := strings.ToLower(value)
+	for {
+		idx := strings.Index(low, "random(")
+		if idx < 0 {
+			return true
+		}
+		depth := 0
+		end := -1
+		for i := idx + len("random("); i < len(value); i++ {
+			switch value[i] {
+			case '(':
+				depth++
+			case ')':
+				if depth == 0 {
+					end = i
+				} else {
+					depth--
+				}
+			}
+			if end >= 0 {
+				break
+			}
+		}
+		if end < 0 {
+			return false
+		}
+		if !validOneRandom(value[idx+len("random("):end], prop) {
+			return false
+		}
+		value = value[end+1:]
+		low = strings.ToLower(value)
+	}
+}
+
+func validOneRandom(body, prop string) bool {
+	args := splitRandomArgs(body)
+	if len(args) < 2 {
+		return false
+	}
+	for _, a := range args {
+		if strings.TrimSpace(a) == "" {
+			return false
+		}
+	}
+	if fields := strings.Fields(strings.TrimSpace(args[0])); len(fields) > 0 && strings.EqualFold(fields[0], "fixed") {
+		if len(fields) != 2 {
+			return false
+		}
+		raw := strings.TrimSpace(args[0][len("fixed "):])
+		if strings.Contains(strings.ToLower(raw), "random(") {
+			args = args[1:]
+		} else {
+			f, err := strconv.ParseFloat(raw, 64)
+			if err != nil || f < 0 || f > 1 {
+				return false
+			}
+			args = args[1:]
+		}
+	} else {
+		first := evalRandomBound(args[0])
+		if _, _, numeric := numberUnit(first); !numeric {
+			if _, ok := parseRandomKey(args[0]); !ok {
+				return false
+			}
+			args = args[1:]
+		}
+	}
+	if len(args) < 2 || len(args) > 3 {
+		return false
+	}
+	minV, minU, ok1 := parseRandomNumber(evalRandomBound(args[0]))
+	maxV, maxU, ok2 := parseRandomNumber(evalRandomBound(args[1]))
+	if !ok1 || !ok2 {
+		return false
+	}
+	if math.IsNaN(minV) || math.IsNaN(maxV) {
+		return true
+	}
+	if maxU == "" && minU != "" {
+		maxU = minU
+	}
+	if minU == "" && maxU != "" {
+		minU = maxU
+	}
+	if minU != maxU {
+		return false
+	}
+	if len(args) == 3 {
+		sv, su, ok := parseRandomNumber(evalRandomBound(args[2]))
+		if !ok {
+			return false
+		}
+		if su != "" && su != minU {
+			return false
+		}
+		_ = sv
+	}
+	cat := ifUnitCategory(minU)
+	if cat == "%" {
+		cat = "percentage"
+	}
+	if cat == "length" && !MathTypeAllowedForProperty(prop, body, "length") {
+		return false
+	}
+	if cat != "" && !MathTypeAllowedForProperty(prop, body, cat) {
+		return false
+	}
+	return true
 }
