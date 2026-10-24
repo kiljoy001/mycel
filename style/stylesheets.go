@@ -4790,6 +4790,9 @@ func NormalizeSelectorText(v string) (string, bool) {
 	}
 	v = NormalizeSelectorWhitespace(v)
 	v = regexp.MustCompile(`\[\|([^\]]+)\]`).ReplaceAllString(v, "[$1]")
+	v = canonicalizeSelectorPseudoArgs(v)
+	v = regexp.MustCompile(`(^|[ >+~])\*([.#:\[])`).ReplaceAllString(v, "$1$2")
+	v = normalizeHexEscapes(v)
 	if strings.ContainsAny(v, "{}") {
 		return "", false
 	}
@@ -4866,4 +4869,83 @@ func NormalizeSelectorWhitespace(v string) string {
 		b.WriteByte(c)
 	}
 	return strings.TrimSpace(b.String())
+}
+
+func canonicalizeSelectorPseudoArgs(v string) string {
+	names := []string{"nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type", "lang", "not", "is", "where"}
+	for _, name := range names {
+		re := regexp.MustCompile(`(?i):` + regexp.QuoteMeta(name) + `\(([^()]*)\)`)
+		v = re.ReplaceAllStringFunc(v, func(m string) string {
+			sub := re.FindStringSubmatch(m)
+			arg := strings.TrimSpace(sub[1])
+			if name != "lang" && name != "not" && name != "is" && name != "where" {
+				arg = canonicalAnB(arg)
+			}
+			return ":" + name + "(" + arg + ")"
+		})
+	}
+	return v
+}
+
+func canonicalAnB(arg string) string {
+	s := strings.ToLower(strings.Join(strings.Fields(arg), ""))
+	switch s {
+	case "even":
+		return "2n"
+	case "odd":
+		return "2n+1"
+	}
+	for strings.HasSuffix(s, "+0") || strings.HasSuffix(s, "-0") {
+		s = s[:len(s)-2]
+	}
+	s = strings.TrimPrefix(s, "+")
+	if strings.HasPrefix(s, "1n") {
+		s = "n" + s[2:]
+	}
+	if strings.HasPrefix(s, "0n+") {
+		s = s[3:]
+	}
+	if strings.HasPrefix(s, "-1n") {
+		s = "-n" + s[3:]
+	}
+	if s == "n-0" || s == "n+0" {
+		s = "n"
+	}
+	return s
+}
+
+// NormalizeSelectorSerialization canonicalizes selector text without rejecting
+// selectors that the lightweight matcher cannot compile.
+func NormalizeSelectorSerialization(v string) string {
+	v = NormalizeSelectorWhitespace(v)
+	v = regexp.MustCompile(`\[\|([^\]]+)\]`).ReplaceAllString(v, "[$1]")
+	v = canonicalizeSelectorPseudoArgs(v)
+	v = regexp.MustCompile(`(^|[ >+~])\*([.#:\[])`).ReplaceAllString(v, "$1$2")
+	v = normalizeHexEscapes(v)
+	return v
+}
+
+func normalizeHexEscapes(v string) string {
+	var b strings.Builder
+	for i := 0; i < len(v); {
+		if v[i] != '\\' {
+			b.WriteByte(v[i])
+			i++
+			continue
+		}
+		b.WriteByte('\\')
+		i++
+		start := i
+		for i < len(v) && i-start < 6 && ((v[i] >= '0' && v[i] <= '9') || (v[i] >= 'a' && v[i] <= 'f') || (v[i] >= 'A' && v[i] <= 'F')) {
+			i++
+		}
+		b.WriteString(v[start:i])
+		if i > start && i < len(v) {
+			c := v[i]
+			if c == '-' || c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' {
+				b.WriteByte(' ')
+			}
+		}
+	}
+	return b.String()
 }

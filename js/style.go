@@ -136,6 +136,27 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 		if _, ok := propVal.(*goja.Symbol); ok {
 			return obj.GetSymbol(propVal.(*goja.Symbol))
 		}
+		if isDigits(prop) {
+			idx, _ := strconv.Atoi(prop)
+			if dm := js.styleDeclMap(obj); dm != nil {
+				keys := make([]string, 0, len(dm))
+				for k := range dm {
+					keys = append(keys, k)
+				}
+				sortStrings(keys)
+				if idx >= 0 && idx < len(keys) {
+					return vm.ToValue(keys[idx])
+				}
+				return goja.Undefined()
+			}
+			if n := js.unwrapNode(obj); n != nil {
+				decls := parseInlineStyle(n.Attr("style"))
+				if idx >= 0 && idx < len(decls) {
+					return vm.ToValue(decls[idx].prop)
+				}
+				return goja.Undefined()
+			}
+		}
 		if v := obj.Get("__noComputedStyle"); v != nil && !goja.IsUndefined(v) && v.ToBoolean() {
 			if prop == "length" {
 				return vm.ToValue(0)
@@ -576,7 +597,7 @@ func serializeParsedRule(r cssmodel.Rule) string {
 		for _, s := range r.Selectors {
 			sel := strings.TrimSpace(s.Val)
 			if sel != "" {
-				sels = append(sels, cssmodel.NormalizeSelectorWhitespace(sel))
+				sels = append(sels, normalizeSelectorForCSSOM(sel))
 			}
 		}
 		decls := serializeParsedDeclarations(r.Declarations)
@@ -774,7 +795,7 @@ func (js *JS) wrapCSSRuleFromText(ruleText string, parentSheet *goja.Object, rul
 		sels := make([]string, 0, len(r.Selectors))
 		for _, s := range r.Selectors {
 			if t := strings.TrimSpace(s.Val); t != "" {
-				sels = append(sels, cssmodel.NormalizeSelectorWhitespace(t))
+				sels = append(sels, normalizeSelectorForCSSOM(t))
 			}
 		}
 		defineRO(obj, "type", vm.ToValue(1))
@@ -1676,6 +1697,24 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 			}
 			return vm.ToValue(0)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	if symVal := vm.Get("Symbol").ToObject(vm).Get("iterator"); symVal != nil {
+		if sym, ok := symVal.(*goja.Symbol); ok {
+			cssStyleDeclProto.SetSymbol(sym, vm.ToValue(func(call goja.FunctionCall) goja.Value {
+				this := call.This.ToObject(vm)
+				n := int(this.Get("length").ToInteger())
+				arr := vm.NewArray()
+				for i := 0; i < n; i++ {
+					_ = arr.Set(strconv.Itoa(i), this.Get(strconv.Itoa(i)))
+				}
+				if vals, ok := goja.AssertFunction(arr.ToObject(vm).Get("values")); ok {
+					if v, err := vals(arr); err == nil {
+						return v
+					}
+				}
+				return vm.ToValue(arr)
+			}))
+		}
+	}
 	cssStyleDeclProto.Set("getPropertyPriority", func(call goja.FunctionCall) goja.Value {
 		prop := strings.ToLower(strings.TrimSpace(call.Argument(0).String()))
 		if dm := js.styleDeclMap(call.This); dm != nil {
@@ -2493,4 +2532,20 @@ func nodeHasConnectedRoot(n *nodes.Node) bool {
 		cur = cur.ParentNode()
 	}
 	return false
+}
+
+func normalizeSelectorForCSSOM(sel string) string {
+	return cssmodel.NormalizeSelectorSerialization(sel)
+}
+
+func isDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
