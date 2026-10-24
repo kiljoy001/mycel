@@ -1,6 +1,9 @@
 package style
 
-import "strings"
+import (
+	"strconv"
+	"strings"
+)
 
 func mathLengthUnit(u string) bool {
 	switch strings.ToLower(u) {
@@ -66,6 +69,21 @@ func MathValueTypeForArg(arg string) string {
 func MathValueType(value string) string {
 	v := strings.TrimSpace(value)
 	low := strings.ToLower(v)
+	if strings.Contains(low, "progress(") {
+		masked := maskProgressMathFunctions(v)
+		if strings.Contains(strings.ToLower(masked), "progress(") {
+			return ""
+		}
+		if t := MathValueType(masked); t != "" {
+			return t
+		}
+		if t := MathValueTypeForArg(masked); t != "" {
+			return t
+		}
+		if _, err := strconv.ParseFloat(strings.TrimSpace(masked), 64); err == nil {
+			return "number"
+		}
+	}
 	if strings.Contains(low, "sibling-index(") || strings.Contains(low, "sibling-count(") {
 		return ""
 	}

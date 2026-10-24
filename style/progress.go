@@ -8,6 +8,12 @@ import (
 
 func parseProgressComponent(cs *Map, s string) (float64, bool) {
 	v := strings.TrimSpace(s)
+	if strings.Contains(strings.ToLower(v), "progress(") {
+		v = SimplifyProgress(cs, v, true)
+		if strings.Contains(strings.ToLower(v), "progress(") {
+			return 0, false
+		}
+	}
 	for strings.HasPrefix(v, "(") && strings.HasSuffix(v, ")") {
 		v = strings.TrimSpace(v[1 : len(v)-1])
 	}
@@ -16,7 +22,20 @@ func parseProgressComponent(cs *Map, s string) (float64, bool) {
 			return f, true
 		}
 	}
-	if f, unit, err := ParseLength(cs, v); err == nil && unit != "" {
+	if f, unit, err := ParseLength(cs, v); err == nil && unit != "" && unit != "deg" && unit != "rad" && unit != "grad" && unit != "turn" && unit != "ms" && unit != "s" {
+		return f, true
+	}
+	if f, unit, ok := numberUnit(v); ok {
+		switch unit {
+		case "rad":
+			f = f * 180 / math.Pi
+		case "grad":
+			f = f * 0.9
+		case "turn":
+			f = f * 360
+		case "ms":
+			f = f / 1000
+		}
 		return f, true
 	}
 	if f, err := strconv.ParseFloat(v, 64); err == nil {
@@ -33,8 +52,11 @@ func progressRatio(cs *Map, body string) (float64, bool) {
 	v, ok1 := parseProgressComponent(cs, args[0])
 	from, ok2 := parseProgressComponent(cs, args[1])
 	to, ok3 := parseProgressComponent(cs, args[2])
-	if !ok1 || !ok2 || !ok3 || to == from {
+	if !ok1 || !ok2 || !ok3 {
 		return 0, false
+	}
+	if to == from {
+		return 0, true
 	}
 	r := (v - from) / (to - from)
 	if r < 0 {
@@ -106,8 +128,43 @@ func SimplifyProgress(cs *Map, value string, computed bool) string {
 	return value
 }
 
+func maskProgressMathFunctions(v string) string {
+	for _, fn := range []string{"progress", "sign"} {
+		for {
+			low := strings.ToLower(v)
+			idx := strings.Index(low, fn+"(")
+			if idx < 0 {
+				break
+			}
+			depth := 0
+			end := -1
+			for i := idx + len(fn) + 1; i < len(v); i++ {
+				switch v[i] {
+				case '(':
+					depth++
+				case ')':
+					if depth == 0 {
+						end = i
+					} else {
+						depth--
+					}
+				}
+				if end >= 0 {
+					break
+				}
+			}
+			if end < 0 {
+				break
+			}
+			v = v[:idx] + "1" + v[end+1:]
+		}
+	}
+	return v
+}
+
 func progressCategory(v string) (string, bool) {
 	s := strings.TrimSpace(v)
+	s = maskProgressMathFunctions(s)
 	if s == "" {
 		return "", false
 	}

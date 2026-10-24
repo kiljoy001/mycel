@@ -3119,7 +3119,7 @@ func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 		return calc(cs, l)
 	}
 
-	for _, suffix := range []string{"cqmin", "cqmax", "cqw", "cqh", "cqi", "cqb", "dvi", "dvb", "svi", "svb", "lvi", "lvb", "vi", "vb", "rem", "rlh", "lh", "cap", "ic", "ch", "em", "ex", "svw", "svh", "svmin", "svmax", "lvw", "lvh", "lvmin", "lvmax", "dvw", "dvh", "dvmin", "dvmax", "vw", "vh", "vmin", "vmax", "cm", "mm", "q", "in", "pt", "pc", "px", "%"} {
+	for _, suffix := range []string{"cqmin", "cqmax", "cqw", "cqh", "cqi", "cqb", "dvi", "dvb", "svi", "svb", "lvi", "lvb", "vi", "vb", "rem", "rlh", "lh", "cap", "ic", "rch", "ch", "rex", "em", "ex", "svw", "svh", "svmin", "svmax", "lvw", "lvh", "lvmin", "lvmax", "dvw", "dvh", "dvmin", "dvmax", "vw", "vh", "vmin", "vmax", "cm", "mm", "q", "in", "pt", "pc", "px", "%"} {
 		if strings.HasSuffix(l, suffix) {
 			if s = strings.TrimSuffix(l, suffix); s != "" {
 				f, err = strconv.ParseFloat(s, 64)
@@ -3165,7 +3165,7 @@ func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 		} else {
 			f *= FontBaseSize
 		}
-	case "ch":
+	case "ch", "rch":
 		if cs == nil {
 			f *= FontBaseSize * 0.5
 		} else {
@@ -3204,7 +3204,7 @@ func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 		} else {
 			f *= float64(vh) / 100.0
 		}
-	case "em", "ex":
+	case "em", "ex", "rex":
 		// TODO: distinguish between em and ex
 		if cs == nil {
 			f *= FontBaseSize
