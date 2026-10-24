@@ -450,6 +450,7 @@ func serializeInlineStyle(decls []cssDecl) string {
 	if len(decls) == 0 {
 		return ""
 	}
+	decls = combineOverflowDecls(decls)
 	var sb strings.Builder
 	for _, d := range decls {
 		v := strings.TrimSpace(d.val)
@@ -1001,4 +1002,37 @@ func (js *JS) removeInlineStyleProperty(n *nodes.Node, prop string) string {
 	}
 	js.refreshDocumentStyles()
 	return old
+}
+
+func combineOverflowDecls(decls []cssDecl) []cssDecl {
+	xi, yi := -1, -1
+	for i, d := range decls {
+		switch d.prop {
+		case "overflow-x":
+			xi = i
+		case "overflow-y":
+			yi = i
+		}
+	}
+	if xi < 0 || yi < 0 {
+		return decls
+	}
+	x := strings.TrimSpace(decls[xi].val)
+	y := strings.TrimSpace(decls[yi].val)
+	val := x
+	if x != y {
+		val = x + " " + y
+	}
+	out := make([]cssDecl, 0, len(decls)-1)
+	for i, d := range decls {
+		if i == yi {
+			continue
+		}
+		if i == xi {
+			out = append(out, cssDecl{prop: "overflow", val: val})
+			continue
+		}
+		out = append(out, d)
+	}
+	return out
 }

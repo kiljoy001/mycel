@@ -309,6 +309,10 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 
 	handler.Set("set", func(call goja.FunctionCall) goja.Value {
 		prop := call.Argument(1).String()
+		if prop == "cssText" {
+			obj.Set("cssText", call.Argument(2))
+			return vm.ToValue(true)
+		}
 		if strings.HasPrefix(prop, "__") {
 			obj.Set(prop, call.Argument(2))
 			return vm.ToValue(true)
@@ -417,6 +421,22 @@ func parseDeclarationMap(cssText string) map[string]string {
 func serializeDeclarationMap(decls map[string]string) string {
 	if len(decls) == 0 {
 		return ""
+	}
+	if x, okx := decls["overflow-x"]; okx {
+		if y, oky := decls["overflow-y"]; oky {
+			v := strings.TrimSpace(x)
+			if strings.TrimSpace(y) != v {
+				v += " " + strings.TrimSpace(y)
+			}
+			copyDecls := make(map[string]string, len(decls)-1)
+			for k, val := range decls {
+				copyDecls[k] = val
+			}
+			delete(copyDecls, "overflow-x")
+			delete(copyDecls, "overflow-y")
+			copyDecls["overflow"] = v
+			decls = copyDecls
+		}
 	}
 	keys := make([]string, 0, len(decls))
 	for k := range decls {
@@ -1509,6 +1529,22 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 				}
 				return vm.ToValue("")
 			}
+			if prop == "overflow" && n != nil {
+				x := strings.TrimSpace(n.Map.RawCss("overflow-x"))
+				y := strings.TrimSpace(n.Map.RawCss("overflow-y"))
+				if x != "" || y != "" {
+					if x == "" {
+						x = "visible"
+					}
+					if y == "" {
+						y = x
+					}
+					if x == y {
+						return vm.ToValue(x)
+					}
+					return vm.ToValue(x + " " + y)
+				}
+			}
 			val := inheritedSystemColor(n, prop)
 			if val == "" {
 				if d, ok := n.Map.Declarations[prop]; ok && cssmodel.IsSystemColor(strings.TrimSpace(d.Val)) {
@@ -1635,6 +1671,9 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 			if dm := js.styleDeclMap(call.This); dm != nil {
 				return vm.ToValue(len(dm))
 			}
+			if n := js.unwrapNode(call.This); n != nil {
+				return vm.ToValue(len(n.Map.Declarations))
+			}
 			return vm.ToValue(0)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	cssStyleDeclProto.Set("getPropertyPriority", func(call goja.FunctionCall) goja.Value {
@@ -1684,6 +1723,9 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
 			if n != nil {
+				if v := call.This.ToObject(vm).Get("__computed"); v != nil && !goja.IsUndefined(v) && v.ToBoolean() {
+					return vm.ToValue("")
+				}
 				return vm.ToValue(serializeInlineStyle(parseInlineStyle(n.Attr("style"))))
 			}
 			if dm := js.styleDeclMap(call.This); dm != nil {
