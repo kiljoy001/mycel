@@ -591,6 +591,18 @@ func interpolateKeyframes(prop, base string, n *nodes.Node, kfs []animKeyframe, 
 }
 
 func (js *JS) finishAnimatedValue(n *nodes.Node, prop, v string) string {
+	if strings.HasPrefix(prop, "--") {
+		return strings.TrimPrefix(v, "\x00")
+	}
+	if n != nil {
+		v = style.ResolveTreeCounting(n.Map, v)
+		if strings.Contains(strings.ToLower(v), "calc(") {
+			v = simplifyAnimatedCalc(v)
+		}
+		if prop == "font-palette" {
+			v = style.CanonicalizePaletteMix(v)
+		}
+	}
 	if prop == "text-indent" && strings.Contains(v, "%") {
 		return v
 	}
@@ -1622,4 +1634,43 @@ func interpolateContainIntrinsic(n *nodes.Node, prop, from, to string, p float64
 		res = "auto " + res
 	}
 	return res, true
+}
+
+var (
+	reCalcProduct    = regexp.MustCompile(`calc\(\s*(-?[0-9]+(?:\.[0-9]+)?)([a-zA-Z%]*)\s*\*\s*(-?[0-9]+(?:\.[0-9]+)?)\s*\)`)
+	reCalcProductRev = regexp.MustCompile(`calc\(\s*(-?[0-9]+(?:\.[0-9]+)?)\s*\*\s*(-?[0-9]+(?:\.[0-9]+)?)([a-zA-Z%]*)\s*\)`)
+	reSingleCalcUnit = regexp.MustCompile(`calc\(\s*(-?[0-9]+(?:\.[0-9]+)?)([a-zA-Z%]*)\s*\)`)
+)
+
+func simplifyAnimatedCalc(v string) string {
+	for {
+		next := reCalcProduct.ReplaceAllStringFunc(v, func(m string) string {
+			s := reCalcProduct.FindStringSubmatch(m)
+			a, _ := strconv.ParseFloat(s[1], 64)
+			b, _ := strconv.ParseFloat(s[3], 64)
+			return formatAnimatedProduct(a*b) + s[2]
+		})
+		if next == v {
+			break
+		}
+		v = next
+	}
+	for {
+		next := reCalcProductRev.ReplaceAllStringFunc(v, func(m string) string {
+			s := reCalcProductRev.FindStringSubmatch(m)
+			a, _ := strconv.ParseFloat(s[1], 64)
+			b, _ := strconv.ParseFloat(s[2], 64)
+			return formatAnimatedProduct(a*b) + s[3]
+		})
+		if next == v {
+			break
+		}
+		v = next
+	}
+	return reSingleCalcUnit.ReplaceAllString(v, "$1$2")
+}
+
+func formatAnimatedProduct(v float64) string {
+	rounded := math.Round(v*1e9) / 1e9
+	return strconv.FormatFloat(rounded, 'g', -1, 64)
 }

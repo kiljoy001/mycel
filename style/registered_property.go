@@ -2,6 +2,7 @@ package style
 
 import (
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -304,7 +305,8 @@ func (cs Map) ResolveCustomPropertyValue(name, value string) string {
 	if !hasReg {
 		reg, hasReg = JSRegisteredProperty(name)
 	}
-	if ContainsMathFunction(v) {
+	if ContainsMathFunction(v) || strings.Contains(strings.ToLower(v), "calc(") {
+		v = distributeScaledMathTerms(v)
 		simpProp := name
 		if hasReg {
 			switch strings.ToLower(strings.TrimSpace(reg.Syntax)) {
@@ -325,6 +327,12 @@ func (cs Map) ResolveCustomPropertyValue(name, value string) string {
 			if len(strings.Fields(inner)) == 1 {
 				v = inner
 			}
+		}
+	}
+	if hasReg {
+		syntax := strings.ToLower(strings.TrimSpace(reg.Syntax))
+		if (syntax == "<length-percentage>" || len(registeredSyntaxAlternatives(syntax)) > 1) && strings.Contains(v, "%") && mathHasLengthUnit(v) {
+			v = CanonicalizeRelativeCalcs(&cs, v)
 		}
 	}
 	if reg, ok := cs.Registered[name]; ok {
@@ -351,4 +359,31 @@ func (cs Map) IsRegisteredCustomProperty(name string) bool {
 	}
 	_, ok := JSRegisteredProperty(name)
 	return ok
+}
+
+var reScaledMathTerm = regexp.MustCompile(`(-?[0-9]+(?:\.[0-9]+)?)\s*\*\s*(-?[0-9]+(?:\.[0-9]+)?)([a-zA-Z%]+)`)
+var reRedundantMathParen = regexp.MustCompile(`([ (])\((-?[0-9]+(?:\.[0-9]+)?[a-zA-Z%]+)\)`)
+
+func distributeScaledMathTerms(v string) string {
+	for {
+		next := reScaledMathTerm.ReplaceAllStringFunc(v, func(m string) string {
+			sub := reScaledMathTerm.FindStringSubmatch(m)
+			a, e1 := strconv.ParseFloat(sub[1], 64)
+			b, e2 := strconv.ParseFloat(sub[2], 64)
+			if e1 != nil || e2 != nil {
+				return m
+			}
+			return strconv.FormatFloat(a*b, 'g', -1, 64) + sub[3]
+		})
+		if next == v {
+			for {
+				next := reRedundantMathParen.ReplaceAllString(v, "$1$2")
+				if next == v {
+					return v
+				}
+				v = next
+			}
+		}
+		v = next
+	}
 }

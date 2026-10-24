@@ -4385,7 +4385,19 @@ func CanonicalizePaletteMix(v string) string {
 		parts[i] = strings.TrimSpace(parts[i])
 	}
 	if len(parts) >= 3 {
-		parts[len(parts)-1] = reTrailingPct.ReplaceAllString(parts[len(parts)-1], "")
+		sum := 0.0
+		hasPct := false
+		for _, p := range parts[1:] {
+			if m := reTrailingPct.FindString(p); m != "" {
+				if f, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(m, "%")), 64); err == nil {
+					sum += f
+					hasPct = true
+				}
+			}
+		}
+		if hasPct && math.Abs(sum-100) < 1e-9 {
+			parts[len(parts)-1] = reTrailingPct.ReplaceAllString(parts[len(parts)-1], "")
+		}
 	}
 	return "palette-mix(" + strings.Join(parts, ", ") + ")"
 }
