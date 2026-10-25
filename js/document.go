@@ -3,6 +3,7 @@ package js
 import (
 	"math"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -442,7 +443,24 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 	docProto.DefineAccessorProperty("styleSheets",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
-			return js.documentStyleSheets(n)
+			list := js.documentStyleSheets(n)
+			fresh := func() *goja.Object { return js.documentStyleSheets(n) }
+			list.DefineAccessorProperty("length", vm.ToValue(func(call goja.FunctionCall) goja.Value {
+				return fresh().Get("length")
+			}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+			list.Set("item", func(call goja.FunctionCall) goja.Value {
+				f := fresh()
+				idx := int(call.Argument(0).ToInteger())
+				if idx < 0 {
+					return goja.Null()
+				}
+				v := f.Get(strconv.Itoa(idx))
+				if v == nil || goja.IsUndefined(v) {
+					return goja.Null()
+				}
+				return v
+			})
+			return list
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	docProto.DefineAccessorProperty("adoptedStyleSheets",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -452,6 +470,9 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			}
 			arr := vm.NewArray()
 			this.Set("__adoptedStyleSheets", arr)
+			if n := js.unwrapNode(call.This); n != nil {
+				js.bindAdoptedStyleSheetArray(this, n, arr)
+			}
 			return arr
 		}),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -460,6 +481,13 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			js.setAdoptedStyleSheets(this, n, call.Argument(0))
 			return goja.Undefined()
 		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	docProto.Set("caretPositionFromPoint", func(call goja.FunctionCall) goja.Value {
+		return js.documentCaretPosition(call, false)
+	})
+	docProto.Set("caretRangeFromPoint", func(call goja.FunctionCall) goja.Value {
+		return js.documentCaretPosition(call, true)
+	})
 
 	docProto.Set("getElementById", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
@@ -737,7 +765,9 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		if n.ParentNode() != nil {
 			n.ParentNode().RemoveChild(n)
 		}
+		oldDoc := n.OwnerDocument()
 		n.SetOwner(js.unwrapNode(call.This))
+		js.handleSubtreeAdoption(n, oldDoc)
 		return nVal
 	})
 
@@ -1156,6 +1186,42 @@ func (js *JS) initRangePrototype(createProto func(string, *goja.Object) *goja.Ob
 		this.Set("__endContainer", nodeVal)
 		this.Set("__endOffset", offset)
 	}
+
+	rangeProto.Set("getBoundingClientRect", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		container := js.unwrapNode(this.Get("__startContainer"))
+		offset := int(this.Get("__startOffset").ToInteger())
+		return js.rangeBoundingRect(container, offset)
+	})
+
+	rangeProto.Set("toString", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		startC := js.unwrapNode(this.Get("__startContainer"))
+		endC := js.unwrapNode(this.Get("__endContainer"))
+		startOff := int(this.Get("__startOffset").ToInteger())
+		endOff := int(this.Get("__endOffset").ToInteger())
+		if startC == nil || endC == nil {
+			return vm.ToValue("")
+		}
+		if startC == endC {
+			text := startC.Data()
+			if startC.Type() == html.ElementNode {
+				text = startC.TextContent()
+			}
+			r := []rune(text)
+			if startOff < 0 {
+				startOff = 0
+			}
+			if endOff > len(r) {
+				endOff = len(r)
+			}
+			if startOff > endOff || startOff >= len(r) {
+				return vm.ToValue("")
+			}
+			return vm.ToValue(string(r[startOff:endOff]))
+		}
+		return vm.ToValue(startC.TextContent() + endC.TextContent())
+	})
 
 	rangeProto.Set("detach", func(call goja.FunctionCall) goja.Value {
 		this := call.This.ToObject(vm)
@@ -1991,6 +2057,11 @@ func (js *JS) initShadowRootPrototype(createProto func(string, *goja.Object) *go
 			}
 			return vm.ToValue(n.ShadowSlotAssignment)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	proto.DefineAccessorProperty("styleSheets",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			return js.shadowRootStyleSheets(n)
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	proto.DefineAccessorProperty("adoptedStyleSheets",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			this := call.This.ToObject(vm)
@@ -1999,6 +2070,9 @@ func (js *JS) initShadowRootPrototype(createProto func(string, *goja.Object) *go
 			}
 			arr := vm.NewArray()
 			this.Set("__adoptedStyleSheets", arr)
+			if n := js.unwrapNode(call.This); n != nil {
+				js.bindAdoptedStyleSheetArray(this, n, arr)
+			}
 			return arr
 		}),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {

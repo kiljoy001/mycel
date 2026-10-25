@@ -521,12 +521,6 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		}
 		return nil
 	}
-	if head := ensureHead(doc); head != nil {
-		styleNode := &html.Node{Type: html.ElementNode, Data: "style", Attr: []html.Attribute{{Key: "data-mycel-wpt-injected", Val: "1"}}}
-		styleNode.AppendChild(&html.Node{Type: html.TextNode, Data: "html { font-size: 16px; }"})
-		head.AppendChild(styleNode)
-	}
-
 	nt := nodes.NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
 	nodeByHTML := make(map[*html.Node]*nodes.Node)
 	nt.Traverse(func(_ int, n *nodes.Node) {
@@ -725,6 +719,26 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		function assert_equals(a, b, msg) {
 			if (a !== b) throw new Error("Assertion failed: " + (msg || "") + "\n  actual: " + a + "\n  expected: " + b);
 		}
+		function assert_object_equals(a, b, msg) {
+			function eq(x, y) {
+				if (x === y) return true;
+				if (x === null || y === null || typeof x !== "object" || typeof y !== "object") return false;
+				if (Array.isArray(x) !== Array.isArray(y)) return false;
+				if (Array.isArray(x)) {
+					if (x.length !== y.length) return false;
+					for (var i = 0; i < x.length; i++) if (!eq(x[i], y[i])) return false;
+					return true;
+				}
+				var kx = Object.keys(x).sort(), ky = Object.keys(y).sort();
+				if (kx.length !== ky.length) return false;
+				for (var i = 0; i < kx.length; i++) { if (kx[i] !== ky[i] || !eq(x[kx[i]], y[ky[i]])) return false; }
+				return true;
+			}
+			if (!eq(a, b)) throw new Error("Assertion failed: " + (msg || "") + "\n  actual: " + JSON.stringify(a) + "\n  expected: " + JSON.stringify(b));
+		}
+		function assert_inherits(obj, name, msg) {
+			if (!(name in obj)) throw new Error("Assertion failed: object does not inherit " + name + (msg ? " " + msg : ""));
+		}
 		function assert_not_equals(a, b, msg) {
 			if (a === b) throw new Error("Assertion failed: " + (msg || "") + "\n  actual: " + a + "\n  should not be: " + b);
 		}
@@ -735,7 +749,8 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 			}
 			throw new Error("Expected " + errType.name + " but no error was thrown");
 		}
-		function assert_throws_dom(code, fn) {
+		function assert_throws_dom(code, ctorOrFn, maybeFn) {
+			var fn = (typeof maybeFn === "function") ? maybeFn : ctorOrFn;
 			// Map legacy constant names to DOM4 names
 			var legacyToDom4 = {
 				"INDEX_SIZE_ERR": "IndexSizeError",
@@ -861,6 +876,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		}
 		function step_func(fn) { return fn; }
 		function step_timeout(fn, timeout) { setTimeout(fn, timeout); }
+		function assert_implements_optional() {}
 		function setup(func_or_props) {
 			if (typeof func_or_props === 'function') {
 				func_or_props();

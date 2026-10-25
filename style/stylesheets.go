@@ -70,6 +70,8 @@ var MediaValues = map[string]string{
 }
 
 const AddOnCSS = `
+html { font-size: 16px; }
+
 /* https://developer.mozilla.org/en-US/docs/Web/HTML/Inline_elements */
 a, abbr, acronym, audio, b, bdi, bdo, big, br, button, canvas, cite, code, data, datalist, del, dfn, em, embed, i, iframe, img, input, ins, kbd, label, map, mark, meter, object, output, picture, progress, q, ruby, s, samp, select, slot, small, span, strong, sub, sup, svg, textarea, time, u, tt, var, video, wbr {
   display: inline;
@@ -888,13 +890,16 @@ func isBorderStyle(s string) bool {
 }
 
 func smaller(d, dd Declaration) bool {
-	if dd.Important {
-		return true
-	} else if d.Important {
-		return false
-	} else {
+	if d.Important && dd.Important {
 		return d.Specificity.Less(dd.Specificity)
 	}
+	if dd.Important {
+		return true
+	}
+	if d.Important {
+		return false
+	}
+	return d.Specificity.Less(dd.Specificity)
 }
 
 var reNegativeZeroValue = regexp.MustCompile(`^-0(?:\.0*)?(?:[a-zA-Z%]+)?$`)
@@ -913,12 +918,17 @@ func compile(v string) (cs cascadia.SelectorGroup, err error) {
 	}
 	v = strings.ReplaceAll(v, "[*|", "[")
 	v = regexp.MustCompile(`\[\|([^\]]+)\]`).ReplaceAllString(v, "[$1]")
+	// The lightweight matcher has no namespace resolution; namespace prefixes
+	// on type/universal selectors do not affect which HTML elements match.
+	v = regexp.MustCompile(`(?:\*|[A-Za-z_][A-Za-z0-9_-]*)\|([*A-Za-z_.:#\[])`).ReplaceAllString(v, "$1")
 	return cascadia.ParseGroup(v)
 }
 
 func FetchNodeRules(doc *html.Node, cssText string) (m map[*html.Node][]Rule, rVars map[string]string, err error) {
 	m = make(map[*html.Node][]Rule)
 	rVars = make(map[string]string)
+	hasDefaultNS := hasDefaultNamespaceRule(cssText)
+	cssText = stripNamespaceRules(cssText)
 	s, err := Parse(cssText, false)
 	if err != nil {
 		return nil, nil, fmt.Errorf("parse: %w", err)
@@ -959,12 +969,20 @@ func FetchNodeRules(doc *html.Node, cssText string) (m map[*html.Node][]Rule, rV
 			}
 
 			isPseudo := ""
-			if j := strings.LastIndex(selVal, "::"); j >= 0 && strings.Contains(selVal[j:], "(") {
+			if j := strings.LastIndex(selVal, "::"); j >= 0 {
 				if key, ok := NormalizePseudoElement(selVal[j:]); ok {
-					isPseudo = key
-					selVal = strings.TrimSpace(selVal[:j])
-					if selVal == "" {
-						selVal = "*"
+					baseName := key
+					if i := strings.IndexByte(baseName, '('); i >= 0 {
+						baseName = baseName[:i]
+					}
+					switch baseName {
+					case "before", "after", "first-line", "first-letter":
+					default:
+						isPseudo = key
+						selVal = strings.TrimSpace(selVal[:j])
+						if selVal == "" {
+							selVal = "*"
+						}
 					}
 				}
 			}
@@ -985,6 +1003,9 @@ func FetchNodeRules(doc *html.Node, cssText string) (m map[*html.Node][]Rule, rV
 				selVal = "*" // e.g. ::before -> *::before -> *
 			}
 
+			if hasDefaultNS && !selectorHasExplicitNamespace(selVal) {
+				selVal = ":not(svg):not(svg *)" + selVal
+			}
 			csg, err := compile(selVal)
 			if err != nil {
 				log.Printf("cssSel compile %v: %v", selVal, err)
@@ -4802,22 +4823,8 @@ func NormalizeSelectorText(v string) (string, bool) {
 		}
 		return v, true
 	}
-	// Remove universal namespace prefixes outside attribute selectors.
-	var b strings.Builder
-	depth := 0
-	for i := 0; i < len(v); i++ {
-		if v[i] == '[' {
-			depth++
-		} else if v[i] == ']' && depth > 0 {
-			depth--
-		}
-		if depth == 0 && i+1 < len(v) && v[i] == '*' && v[i+1] == '|' {
-			i++
-			continue
-		}
-		b.WriteByte(v[i])
-	}
-	v = b.String()
+	// Preserve explicit namespace prefixes; they are part of the serialized
+	// selector even though the lightweight matcher does not resolve them.
 	if strings.HasPrefix(v, "*:") {
 		v = v[1:]
 	}
@@ -4834,6 +4841,7 @@ func NormalizeSelectorText(v string) (string, bool) {
 	}
 	validation := v
 	validation = strings.ReplaceAll(validation, "[*|", "[")
+	validation = regexp.MustCompile(`(?:\*|[A-Za-z_][A-Za-z0-9_-]*)\|([*A-Za-z_.:#\[])`).ReplaceAllString(validation, "$1")
 	pseudoElems := []string{"::after", "::before", "::first-letter", "::first-line", "::marker", "::placeholder", "::selection"}
 	for _, pe := range pseudoElems {
 		validation = strings.ReplaceAll(validation, pe, "")
@@ -4986,7 +4994,7 @@ func normalizeHexEscapes(v string) string {
 	return b.String()
 }
 
-var rePseudoElement = regexp.MustCompile(`(?s)^([a-zA-Z-]+)(?:\((.*)$|$)`)
+var rePseudoElement = regexp.MustCompile(`(?s)^((?:[a-zA-Z-]|\\[0-9a-fA-F]{1,6}|\\.)+)(?:\((.*)$|$)`)
 
 // NormalizePseudoElement validates a CSSOM pseudo-element argument and returns
 // the key used for storing/retrieving its declarations.
@@ -5000,7 +5008,7 @@ func NormalizePseudoElement(v string) (string, bool) {
 	if m == nil {
 		return "", false
 	}
-	name := strings.ToLower(m[1])
+	name := strings.ToLower(unescapeCSSIdent(m[1]))
 	arg := ""
 	if strings.Contains(rest, "(") {
 		arg = m[2]
@@ -5061,6 +5069,8 @@ func validPseudoArgument(arg string) bool {
 	return true
 }
 
+func UnescapeCSSIdentifier(v string) string { return unescapeCSSIdent(v) }
+
 func unescapeCSSIdent(v string) string {
 	var b strings.Builder
 	for i := 0; i < len(v); i++ {
@@ -5079,10 +5089,77 @@ func unescapeCSSIdent(v string) string {
 			} else {
 				b.WriteByte(v[i-1])
 			}
+			if i < len(v) && v[i] == ' ' {
+				i++
+			}
 			i--
 			continue
 		}
 		b.WriteByte(v[i])
 	}
 	return b.String()
+}
+
+func stripNamespaceRules(cssText string) string {
+	low := strings.ToLower(cssText)
+	if !strings.Contains(low, "@namespace") {
+		return cssText
+	}
+	var b strings.Builder
+	for i := 0; i < len(cssText); {
+		j := strings.Index(low[i:], "@namespace")
+		if j < 0 {
+			b.WriteString(cssText[i:])
+			break
+		}
+		j += i
+		b.WriteString(cssText[i:j])
+		end := j
+		quote := byte(0)
+		for ; end < len(cssText); end++ {
+			c := cssText[end]
+			if quote != 0 {
+				if c == quote {
+					quote = 0
+				}
+				continue
+			}
+			if c == '\'' || c == '"' {
+				quote = c
+			} else if c == ';' {
+				end++
+				break
+			}
+		}
+		i = end
+	}
+	return b.String()
+}
+
+func hasDefaultNamespaceRule(cssText string) bool {
+	low := strings.ToLower(cssText)
+	for off := 0; ; {
+		i := strings.Index(low[off:], "@namespace")
+		if i < 0 {
+			return false
+		}
+		i += off
+		end := i + len("@namespace")
+		for end < len(cssText) && cssText[end] != ';' && cssText[end] != '{' {
+			end++
+		}
+		rest := strings.TrimSpace(cssText[i+len("@namespace") : end])
+		if strings.HasPrefix(strings.ToLower(rest), "url(") || strings.HasPrefix(rest, "\"") || strings.HasPrefix(rest, "'") {
+			return true
+		}
+		off = end + 1
+		if off >= len(cssText) {
+			return false
+		}
+	}
+}
+
+func selectorHasExplicitNamespace(sel string) bool {
+	re := regexp.MustCompile(`(?:^|[ >+~,])(?:\*|[A-Za-z_][A-Za-z0-9_-]*)\|`)
+	return re.MatchString(sel)
 }

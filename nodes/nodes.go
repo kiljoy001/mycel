@@ -440,6 +440,9 @@ func (n *Node) SetOwner(doc *Node) {
 	for _, c := range n.Children {
 		c.SetOwner(doc)
 	}
+	if n.ShadowRootNode != nil {
+		n.ShadowRootNode.SetOwner(doc)
+	}
 }
 
 func (n *Node) Rect() image.Rectangle {

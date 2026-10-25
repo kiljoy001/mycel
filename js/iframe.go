@@ -18,13 +18,34 @@ func (js *JS) populateIFrameWindow(win *goja.Object, frame *nodes.Node, frameURL
 	}
 	vm := js.Runtime
 	winWidth, winHeight := 300.0, 150.0
-	if v := frame.Css("width"); v != "" {
-		if f, _, err := style.ParseLength(&frame.Map, v); err == nil && f > 0 {
+	vw := frame.Css("width")
+	if vw == "" {
+		vw = frameInlineSize(frame, "width")
+	}
+	if vw != "" {
+		v := vw
+		if strings.HasSuffix(strings.TrimSpace(v), "%") {
+			if pct, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(v), "%"), 64); err == nil {
+				if pw, _ := js.documentViewportSize(frame.OwnerDocument()); pw > 0 {
+					winWidth = pct * pw / 100
+				}
+			}
+		} else if f, _, err := style.ParseLength(&frame.Map, v); err == nil && f > 0 {
+			winWidth = f
+		}
+	}
+	if winWidth == 300 {
+		if f, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(frame.Attr("width"), "px")), 64); err == nil && f > 0 {
 			winWidth = f
 		}
 	}
 	if v := frame.Css("height"); v != "" {
 		if f, _, err := style.ParseLength(&frame.Map, v); err == nil && f > 0 {
+			winHeight = f
+		}
+	}
+	if winHeight == 150 {
+		if f, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(frame.Attr("height"), "px")), 64); err == nil && f > 0 {
 			winHeight = f
 		}
 	}
@@ -55,6 +76,8 @@ func (js *JS) populateIFrameWindow(win *goja.Object, frame *nodes.Node, frameURL
 	}
 
 	nt := nodes.NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
+	nt.Map.ViewportWidth = int(winWidth)
+	nt.Map.ViewportHeight = int(winHeight)
 	frameStyle := strings.ToLower(frame.Attr("style"))
 	nt.NonRendered = frame.HasAttr("hidden") || strings.Contains(frameStyle, "display: none") || strings.Contains(frameStyle, "display:none")
 	nt.SetOwner(nt)
@@ -71,6 +94,17 @@ func (js *JS) populateIFrameWindow(win *goja.Object, frame *nodes.Node, frameURL
 	_ = docObj.Set("URL", docURL)
 	_ = docObj.Set("documentURI", docURL)
 	win.Set("document", docObj)
+	win.Set("eval", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) > 0 {
+			js.runScriptInWindow(win, docObj, call.Argument(0).String())
+		}
+		return goja.Undefined()
+	})
+	for _, name := range []string{"CSSStyleSheet", "CSSStyleRule", "CSSRule", "CSSPageRule", "CSSImportRule", "CSSMediaRule", "CSSKeyframesRule", "CSSKeyframeRule", "CSSNamespaceRule", "CSSFontFaceRule", "CSSContainerRule"} {
+		if v := vm.Get(name); v != nil && !goja.IsUndefined(v) {
+			win.Set(name, v)
+		}
+	}
 
 	for _, script := range collectIFrameScripts(nt) {
 		code := script.ContentString(true)
@@ -135,16 +169,37 @@ func (js *JS) runScriptInWindow(win, doc *goja.Object, code string) {
 	}
 }
 
-func iframeViewportSize(frame *nodes.Node) (int, int) {
+func (js *JS) iframeViewportSize(frame *nodes.Node) (int, int) {
 	w, h := 300, 150
 	if frame != nil {
-		if v := frame.Css("width"); v != "" {
-			if f, _, err := style.ParseLength(&frame.Map, v); err == nil && f > 0 {
+		vw := frame.Css("width")
+		if vw == "" {
+			vw = frameInlineSize(frame, "width")
+		}
+		if vw != "" {
+			v := vw
+			if strings.HasSuffix(strings.TrimSpace(v), "%") {
+				if pct, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(v), "%"), 64); err == nil {
+					if pw, _ := js.documentViewportSize(frame.OwnerDocument()); pw > 0 {
+						w = int(pct * pw / 100)
+					}
+				}
+			} else if f, _, err := style.ParseLength(&frame.Map, v); err == nil && f > 0 {
+				w = int(f)
+			}
+		}
+		if w == 300 {
+			if f, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(frame.Attr("width"), "px")), 64); err == nil && f > 0 {
 				w = int(f)
 			}
 		}
 		if v := frame.Css("height"); v != "" {
 			if f, _, err := style.ParseLength(&frame.Map, v); err == nil && f > 0 {
+				h = int(f)
+			}
+		}
+		if h == 150 {
+			if f, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(frame.Attr("height"), "px")), 64); err == nil && f > 0 {
 				h = int(f)
 			}
 		}
@@ -165,8 +220,12 @@ func (js *JS) bindIFrameComputedStyle(win *goja.Object, frame *nodes.Node) {
 		docVal := win.Get("document")
 		doc := js.unwrapNode(docVal)
 		if doc != nil {
+			if frame != nil {
+				fs := strings.ToLower(frame.Attr("style"))
+				doc.NonRendered = frame.HasAttr("hidden") || strings.Contains(fs, "display: none") || strings.Contains(fs, "display:none")
+			}
 			js.refreshDocumentStyles()
-			w, h := iframeViewportSize(frame)
+			w, h := js.iframeViewportSize(frame)
 			oldW, oldH := style.WindowWidth, style.WindowHeight
 			oldMW, oldMH := style.MediaValues["width"], style.MediaValues["height"]
 			style.WindowWidth, style.WindowHeight = w, h
@@ -230,4 +289,16 @@ func findIframeHTMLNode(doc *nodes.Node) *nodes.Node {
 		}
 	}
 	return nil
+}
+
+func frameInlineSize(frame *nodes.Node, prop string) string {
+	if frame == nil {
+		return ""
+	}
+	for _, d := range parseInlineStyle(frame.Attr("style")) {
+		if d.prop == prop {
+			return strings.TrimSpace(d.val)
+		}
+	}
+	return ""
 }

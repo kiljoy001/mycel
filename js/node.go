@@ -1003,7 +1003,9 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		js.checkPreInsertionValidity(n, other, nil, false, false)
 
 		js.applyDeclarativeShadowRoots(other)
+		oldDoc := other.OwnerDocument()
 		n.AppendChild(other)
+		js.handleSubtreeAdoption(other, oldDoc)
 		js.maybeExecuteInsertedNode(other)
 		js.applyDeclarativeShadowRoots(other)
 		js.notifyCustomLifecycle(other, true)
@@ -1055,7 +1057,9 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		js.checkPreInsertionValidity(n, newNode, refNode, false, false)
 
 		js.applyDeclarativeShadowRoots(newNode)
+		oldDoc := newNode.OwnerDocument()
 		n.InsertBefore(newNode, refNode)
+		js.handleSubtreeAdoption(newNode, oldDoc)
 		js.maybeExecuteInsertedNode(newNode)
 		js.applyDeclarativeShadowRoots(newNode)
 		js.notifyCustomLifecycle(newNode, true)
@@ -2167,4 +2171,45 @@ func (js *JS) getSelection(call goja.FunctionCall) goja.Value {
 	obj.Set("__ranges", vm.ToValue([]goja.Value{}))
 	js.selection = obj
 	return obj
+}
+
+func (js *JS) handleSubtreeAdoption(root *nodes.Node, oldDoc *nodes.Node) {
+	if root == nil || root.Type() == html.DocumentNode {
+		return
+	}
+	newDoc := root.OwnerDocument()
+	if oldDoc == nil || newDoc == nil || oldDoc == newDoc || oldDoc.IsSecondary || newDoc.IsSecondary {
+		return
+	}
+	var walk func(n *nodes.Node)
+	walk = func(n *nodes.Node) {
+		if n == nil {
+			return
+		}
+		if n.IsShadowRoot() {
+			n.AdoptedStyleTexts = nil
+			if obj := js.nodeCache[n]; obj != nil {
+				obj.Set("__adoptedStyleSheets", js.Runtime.NewArray())
+			}
+			var clear func(*nodes.Node)
+			clear = func(c *nodes.Node) {
+				if c == nil {
+					return
+				}
+				c.Map = style.Map{}
+				for _, cc := range c.Children {
+					clear(cc)
+				}
+			}
+			clear(n)
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+		if n.ShadowRootNode != nil {
+			walk(n.ShadowRootNode)
+		}
+	}
+	walk(root)
+	js.refreshDocumentStyles()
 }

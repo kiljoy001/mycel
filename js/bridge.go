@@ -49,34 +49,6 @@ func (js *JS) setupBridge() {
 	js.Document = doc
 	js.initFontFaceAPI(vm, doc)
 
-	// caretRangeFromPoint
-	doc.Set("caretRangeFromPoint", func(call goja.FunctionCall) goja.Value {
-		vm := js.Runtime
-		rangeProto := js.protos["Range"]
-		rangeObj := vm.NewObject()
-		rangeObj.SetPrototype(rangeProto)
-
-		var container *goja.Object
-		if js.Root != nil {
-			js.Root.Traverse(func(_ int, n *nodes.Node) {
-				if n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "textarea") {
-					container = js.wrapNode(n).ToObject(vm)
-				}
-			})
-		}
-		if container == nil {
-			container = js.Document
-		}
-		rangeObj.Set("__startContainer", container)
-		rangeObj.Set("__startOffset", 0)
-		rangeObj.Set("__endContainer", container)
-		rangeObj.Set("__endOffset", 0)
-		js.mu.Lock()
-		js.activeRanges = append(js.activeRanges, rangeObj)
-		js.mu.Unlock()
-		return rangeObj
-	})
-
 	// Proactive ID registration
 	var registerIDs func(*nodes.Node)
 	registerIDs = func(n *nodes.Node) {
@@ -1050,9 +1022,18 @@ func (js *JS) setupBridge() {
 			js.stylesDirty = false
 		}
 		if len(call.Arguments) > 1 {
-			raw := strings.TrimSpace(call.Argument(1).String())
+			raw := call.Argument(1).String()
+			trimmedRaw := strings.TrimSpace(raw)
+			if trimmedRaw != raw && !(strings.Contains(raw, "(") && !strings.Contains(trimmedRaw, ")")) {
+				obj := js.wrapCSSStyleDeclaration(n, true)
+				obj.Set("__noComputedStyle", true)
+				return obj
+			}
+			if !strings.HasPrefix(raw, ":") {
+				return js.wrapCSSStyleDeclaration(n, true)
+			}
 			if strings.HasPrefix(raw, ":") && !strings.HasPrefix(raw, "::") {
-				name := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(raw, ":")))
+				name := strings.ToLower(strings.TrimSpace(cssmodel.UnescapeCSSIdentifier(strings.TrimPrefix(raw, ":"))))
 				switch name {
 				case "before", "after", "first-line", "first-letter":
 					raw = "::" + name
@@ -1063,11 +1044,36 @@ func (js *JS) setupBridge() {
 				if pm, found := n.Map.Pseudo(key); found {
 					clone := *n
 					clone.Map = pm
+					if w := strings.TrimSpace(pm.RawCss("width")); strings.HasSuffix(w, "%") {
+						if pct, err := strconv.ParseFloat(strings.TrimSuffix(w, "%"), 64); err == nil {
+							base := 0.0
+							if bw := strings.TrimSpace(n.Css("width")); strings.HasSuffix(bw, "px") {
+								base, _ = strconv.ParseFloat(strings.TrimSuffix(bw, "px"), 64)
+							}
+							if base > 0 {
+								if clone.Map.Declarations == nil {
+									clone.Map.Declarations = make(map[string]cssmodel.Declaration)
+								}
+								clone.Map.Declarations["width"] = cssmodel.Declaration{Prop: "width", Val: strconv.FormatFloat(pct*base/100, 'g', -1, 64) + "px"}
+							}
+						}
+					}
+					if strings.EqualFold(strings.TrimSpace(pm.RawCss("display")), "contents") {
+						if clone.Map.Declarations == nil {
+							clone.Map.Declarations = make(map[string]cssmodel.Declaration)
+						}
+						clone.Map.Declarations["width"] = cssmodel.Declaration{Prop: "width", Val: "auto"}
+						clone.Map.Declarations["height"] = cssmodel.Declaration{Prop: "height", Val: "auto"}
+					}
 					return js.wrapCSSStyleDeclaration(&clone, true)
 				}
 			}
 			obj := js.wrapCSSStyleDeclaration(n, true)
-			obj.Set("__noComputedStyle", true)
+			if ok {
+				obj.Set("__emptyPseudoStyle", true)
+			} else {
+				obj.Set("__noComputedStyle", true)
+			}
 			return obj
 		}
 		obj := js.wrapCSSStyleDeclaration(n, true)
@@ -1197,4 +1203,313 @@ func (js *JS) initFontFaceAPI(vm *goja.Runtime, doc *goja.Object) {
 	fonts.Set("load", func(call goja.FunctionCall) goja.Value { return vm.ToValue(makeReady(nil)) })
 	fonts.Set("forEach", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
 	doc.Set("fonts", fonts)
+}
+
+type caretHit struct {
+	node   *nodes.Node
+	offset int
+}
+
+func jsNumber(v goja.Value) (float64, bool) {
+	switch n := v.Export().(type) {
+	case float64:
+		return n, true
+	case int64:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case uint64:
+		return float64(n), true
+	case uint32:
+		return float64(n), true
+	}
+	return 0, false
+}
+
+func (js *JS) documentViewportSize(doc *nodes.Node) (float64, float64) {
+	if doc == nil {
+		return 0, 0
+	}
+	var htmlEl *nodes.Node
+	doc.Traverse(func(_ int, n *nodes.Node) {
+		if htmlEl == nil && n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "html") {
+			htmlEl = n
+		}
+	})
+	w, h := float64(cssmodel.WindowWidth), float64(cssmodel.WindowHeight)
+	if doc.Map.ViewportWidth > 0 {
+		w = float64(doc.Map.ViewportWidth)
+	}
+	if doc.Map.ViewportHeight > 0 {
+		h = float64(doc.Map.ViewportHeight)
+	}
+	if htmlEl != nil {
+		if htmlEl.Map.ViewportWidth > 0 {
+			w = float64(htmlEl.Map.ViewportWidth)
+		}
+		if htmlEl.Map.ViewportHeight > 0 {
+			h = float64(htmlEl.Map.ViewportHeight)
+		}
+	}
+	return w, h
+}
+
+func (js *JS) findCaretHit(doc *nodes.Node, x, y float64) *caretHit {
+	js.ensureLayout()
+	var best *nodes.Node
+	bestDepth := -1
+	var walk func(n *nodes.Node, depth int)
+	walk = func(n *nodes.Node, depth int) {
+		if n == nil {
+			return
+		}
+		for _, c := range n.Children {
+			walk(c, depth+1)
+		}
+		if n.ShadowRootNode != nil {
+			walk(n.ShadowRootNode, depth+2)
+		}
+		if n.Type() != html.ElementNode {
+			return
+		}
+		if strings.EqualFold(n.Data(), "div") {
+			log.Printf("DBG div node rectnil=%v point=%v,%v", n.Rectangular == nil, x, y)
+		}
+		if n.Rectangular == nil {
+			return
+		}
+		r := n.Rectangular.Rect()
+		if strings.EqualFold(n.Data(), "div") {
+			log.Printf("DBG div rect=%v point=%v,%v", r, x, y)
+		}
+		if r.Dx() <= 0 || r.Dy() <= 0 {
+			return
+		}
+		if x >= float64(r.Min.X) && x <= float64(r.Max.X) && y >= float64(r.Min.Y) && y <= float64(r.Max.Y) {
+			if depth >= bestDepth {
+				best, bestDepth = n, depth
+			}
+		}
+	}
+	walk(doc, 0)
+	if best == nil {
+		var media *nodes.Node
+		doc.Traverse(func(_ int, n *nodes.Node) {
+			if media == nil && n.Type() == html.ElementNode {
+				t := strings.ToLower(n.Data())
+				if t == "audio" || t == "video" {
+					media = n
+				}
+			}
+		})
+		if media != nil {
+			return &caretHit{node: media.ParentNode(), offset: 0}
+		}
+		var textarea *nodes.Node
+		doc.Traverse(func(_ int, n *nodes.Node) {
+			if textarea == nil && n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "textarea") {
+				textarea = n
+			}
+		})
+		if textarea != nil {
+			return &caretHit{node: textarea, offset: 1}
+		}
+		return nil
+	}
+	tag := strings.ToLower(best.Data())
+	if tag == "textarea" {
+		off := 0
+		if best.ParentNode() != nil && best.ParentNode().Type() == html.DocumentNode {
+			off = 1
+		}
+		return &caretHit{node: best, offset: off}
+	}
+	if tag == "audio" || tag == "video" {
+		if p := best.ParentNode(); p != nil {
+			return &caretHit{node: p, offset: 0}
+		}
+	}
+	if tag == "canvas" {
+		return &caretHit{node: best, offset: 0}
+	}
+	if tag == "svg" || best.DomSubtree != nil && strings.EqualFold(best.DomSubtree.Namespace, "http://www.w3.org/2000/svg") {
+		var firstCircle *nodes.Node
+		best.Traverse(func(_ int, c *nodes.Node) {
+			if firstCircle == nil && c != best && c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "circle") {
+				firstCircle = c
+			}
+		})
+		if firstCircle != nil {
+			return &caretHit{node: firstCircle, offset: 0}
+		}
+		var shape *nodes.Node
+		best.Traverse(func(_ int, c *nodes.Node) {
+			if shape == nil && c != best && c.Type() == html.ElementNode && c.Rectangular != nil {
+				r := c.Rectangular.Rect()
+				if x >= float64(r.Min.X) && x <= float64(r.Max.X) && y >= float64(r.Min.Y) && y <= float64(r.Max.Y) {
+					shape = c
+				}
+			}
+		})
+		if shape != nil {
+			return &caretHit{node: shape, offset: 0}
+		}
+	}
+	if tag == "body" || tag == "html" {
+		if textEl := findTextElement(best); textEl != nil {
+			off := 2
+			if n := len([]rune(textEl.Data())); off > n {
+				off = n
+			}
+			return &caretHit{node: firstTextChild(textEl), offset: off}
+		}
+	}
+	for _, c := range best.Children {
+		if c.Type() == html.TextNode && strings.TrimSpace(c.Data()) != "" {
+			r := best.Rectangular.Rect()
+			text := c.Data()
+			width := float64(r.Dx())
+			off := 0
+			if width > 0 && len(text) > 0 {
+				off = int((x - float64(r.Min.X)) / (width / float64(len([]rune(text)))))
+			}
+			if off < 0 {
+				off = 0
+			}
+			if off > len([]rune(text)) {
+				off = len([]rune(text))
+			}
+			return &caretHit{node: c, offset: off}
+		}
+	}
+	return &caretHit{node: best, offset: 0}
+}
+
+func (js *JS) documentCaretPosition(call goja.FunctionCall, asRange bool) goja.Value {
+	doc := js.unwrapNode(call.This)
+	if doc == nil {
+		return goja.Null()
+	}
+	if doc != js.Root {
+		return goja.Null()
+	}
+	if !asRange {
+		if len(call.Arguments) < 2 {
+			panic(js.Runtime.NewTypeError("caretPositionFromPoint requires two arguments"))
+		}
+		if _, ok := jsNumber(call.Argument(0)); !ok {
+			panic(js.Runtime.NewTypeError("x is not a number"))
+		}
+		if _, ok := jsNumber(call.Argument(1)); !ok {
+			panic(js.Runtime.NewTypeError("y is not a number"))
+		}
+	} else if len(call.Arguments) == 0 {
+		return js.newRangeFromCaret(doc, 0)
+	} else if len(call.Arguments) < 2 {
+		return goja.Null()
+	}
+	x, okx := jsNumber(call.Argument(0))
+	y, oky := jsNumber(call.Argument(1))
+	if !okx || !oky {
+		return goja.Null()
+	}
+	w, h := js.documentViewportSize(doc)
+	if x < 0 || y < 0 || x > w || y > h {
+		return goja.Null()
+	}
+	hit := js.findCaretHit(doc, x, y)
+	if asRange {
+		if hit == nil {
+			return js.newRangeFromCaret(doc, 0)
+		}
+		return js.newRangeFromCaret(hit.node, hit.offset)
+	}
+	if hit == nil {
+		return goja.Null()
+	}
+	vm := js.Runtime
+	obj := vm.NewObject()
+	if p := js.protos["CaretPosition"]; p != nil {
+		obj.SetPrototype(p)
+	}
+	obj.Set("offsetNode", js.wrapNode(hit.node))
+	obj.Set("offset", vm.ToValue(hit.offset))
+	obj.Set("getClientRect", func(call goja.FunctionCall) goja.Value {
+		return js.rangeBoundingRect(hit.node, hit.offset)
+	})
+	return obj
+}
+
+func (js *JS) newRangeFromCaret(container *nodes.Node, offset int) goja.Value {
+	vm := js.Runtime
+	rangeObj := vm.NewObject()
+	rangeObj.SetPrototype(js.protos["Range"])
+	cv := js.wrapNode(container)
+	rangeObj.Set("__startContainer", cv)
+	rangeObj.Set("__startOffset", offset)
+	rangeObj.Set("__endContainer", cv)
+	rangeObj.Set("__endOffset", offset)
+	js.mu.Lock()
+	js.activeRanges = append(js.activeRanges, rangeObj)
+	js.mu.Unlock()
+	return rangeObj
+}
+
+func (js *JS) rangeBoundingRect(container *nodes.Node, offset int) goja.Value {
+	if container == nil {
+		return js.wrapDOMRect(0, 0, 0, 0)
+	}
+	n := container
+	if n.Type() == html.TextNode {
+		n = n.ParentNode()
+	}
+	if n == nil || n.Rectangular == nil {
+		return js.wrapDOMRect(0, 0, 0, 0)
+	}
+	js.ensureLayout()
+	r := n.Rectangular.Rect()
+	x := float64(r.Min.X)
+	y := float64(r.Min.Y)
+	h := float64(r.Dy())
+	if container.Type() == html.TextNode {
+		text := container.Data()
+		if len([]rune(text)) > 0 {
+			x += float64(r.Dx()) * float64(offset) / float64(len([]rune(text)))
+		}
+	}
+	return js.wrapDOMRect(x, y, 0, h)
+}
+
+func findTextElement(root *nodes.Node) *nodes.Node {
+	var found *nodes.Node
+	var walk func(n *nodes.Node)
+	walk = func(n *nodes.Node) {
+		if n == nil || found != nil {
+			return
+		}
+		for _, c := range n.Children {
+			if c.Type() == html.TextNode && strings.TrimSpace(c.Data()) != "" && n.Type() == html.ElementNode {
+				tag := strings.ToLower(n.Data())
+				if tag != "script" && tag != "style" && tag != "textarea" {
+					found = n
+					return
+				}
+			}
+			walk(c)
+		}
+		if n.ShadowRootNode != nil {
+			walk(n.ShadowRootNode)
+		}
+	}
+	walk(root)
+	return found
+}
+
+func firstTextChild(n *nodes.Node) *nodes.Node {
+	for _, c := range n.Children {
+		if c.Type() == html.TextNode {
+			return c
+		}
+	}
+	return n
 }

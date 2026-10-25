@@ -2155,9 +2155,62 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			defineStringAttr("type", "type")
 		}
 
+		if e == "HTMLLinkElement" {
+			proto.DefineAccessorProperty("disabled",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					return vm.ToValue(n != nil && n.HasAttr("disabled"))
+				}),
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n == nil {
+						return goja.Undefined()
+					}
+					disabled := call.Argument(0).ToBoolean()
+					if disabled {
+						n.SetAttr("disabled", "disabled")
+						if cached := call.This.ToObject(vm).Get("__sheet"); cached != nil && !goja.IsUndefined(cached) && !goja.IsNull(cached) {
+							sheet := cached.ToObject(vm)
+							sheet.Set("__ownerNode", goja.Null())
+							sheet.Set("__disabled", false)
+						}
+						call.This.ToObject(vm).Set("__sheet", goja.Undefined())
+					} else {
+						n.RemoveAttribute("disabled")
+						call.This.ToObject(vm).Set("__sheet", goja.Undefined())
+					}
+					js.refreshDocumentStyles()
+					return goja.Undefined()
+				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+		}
+
 		if e == "HTMLStyleElement" {
 			defineStringAttr("media", "media")
 			defineStringAttr("type", "type")
+			proto.DefineAccessorProperty("disabled",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n == nil {
+						return vm.ToValue(false)
+					}
+					sv := js.styleSheetForNode(n)
+					if sv == nil || goja.IsNull(sv) || goja.IsUndefined(sv) {
+						return vm.ToValue(false)
+					}
+					return sv.ToObject(vm).Get("disabled")
+				}),
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n == nil {
+						return goja.Undefined()
+					}
+					sv := js.styleSheetForNode(n)
+					if sv == nil || goja.IsNull(sv) || goja.IsUndefined(sv) {
+						return goja.Undefined()
+					}
+					sv.ToObject(vm).Set("disabled", call.Argument(0).ToBoolean())
+					return goja.Undefined()
+				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 		}
 
 		if e == "HTMLBaseElement" {
@@ -2383,11 +2436,14 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 							Type: html.NodeType(11),
 							Data: "#document-fragment",
 						},
-						Wrappable: true,
-						Owner:     n.OwnerDocument(),
+						Wrappable:   true,
+						IsSecondary: true,
 					}
+					fragNode.SetOwner(fragNode)
 					for _, c := range n.Children {
-						fragNode.AppendChild(c.Clone(true))
+						clone := c.Clone(true)
+						clone.SetOwner(fragNode)
+						fragNode.AppendChild(clone)
 					}
 					js.applyDeclarativeShadowRoots(fragNode)
 					frag := js.wrapNode(fragNode)
