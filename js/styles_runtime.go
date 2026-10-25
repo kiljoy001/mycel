@@ -721,6 +721,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		} else {
 			n.SetAttr("style", s)
 		}
+		js.setInlinePropertyBaseURL(n, prop)
 		js.refreshDocumentStyles()
 		return
 	}
@@ -836,7 +837,9 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	} else {
 		val = canon
 	}
-	if resolved, ok := js.resolveAttrFunction(n, prop, val); ok {
+	if prop == "content" && strings.Contains(strings.ToLower(val), "attr(") {
+		// attr() in content is serialized as authored.
+	} else if resolved, ok := js.resolveAttrFunction(n, prop, val); ok {
 		val = resolved
 	} else {
 		return
@@ -887,7 +890,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	if val != "" && style.IsIntegerProperty(prop) && style.HasNonIntegerBareNumber(val) {
 		return
 	}
-	if prop == "display" && val != "" {
+	if prop == "display" && val != "" && !isCSSWideKeywordValue(val) {
 		canon, ok := style.CanonicalDisplay(val)
 		if !ok {
 			return
@@ -895,7 +898,9 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		val = canon
 	}
 	if val != "" && style.IsColorProperty(prop) && !style.ValidColor(val) && !relativeColor && !randomValue {
-		return
+		if !(prop == "outline-color" && strings.EqualFold(val, "invert")) {
+			return
+		}
 	}
 	if val != "" && prop == "opacity" && !style.ValidOpacity(val) {
 		return
@@ -1133,6 +1138,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	if oldAttr != "" {
 		oldAttr = serializeInlineStyle(parseInlineStyle(oldAttr))
 	}
+	js.setInlinePropertyBaseURL(n, prop)
 	if s == "" {
 		if n.Attr("style") == "" {
 			n.RemoveAttribute("style")
@@ -1936,6 +1942,14 @@ func isAllAffectedProperty(prop string) bool {
 }
 
 func inlineSpecifiedValue(decls []cssDecl, prop string) (string, bool) {
+	v, ok := inlineSpecifiedValueRaw(decls, prop)
+	if !ok {
+		return v, ok
+	}
+	return canonicalizeInlineSerializedValue(prop, v), true
+}
+
+func inlineSpecifiedValueRaw(decls []cssDecl, prop string) (string, bool) {
 	prop = strings.ToLower(strings.TrimSpace(prop))
 	if strings.HasPrefix(prop, "margin") || strings.HasPrefix(prop, "padding") {
 		hasShorthand := false
@@ -2102,7 +2116,8 @@ func isKnownInlinePropertyName(prop string) bool {
 		"transform", "transition", "animation", "background", "border", "margin", "padding",
 		"font", "direction", "order", "gap", "inset", "flex", "grid", "resize", "cursor",
 		"filter", "clip", "mask", "isolation", "zoom", "appearance", "outline", "quotes",
-		"offset", "perspective", "rotate", "scale", "translate", "writing-mode":
+		"offset", "perspective", "rotate", "scale", "translate", "writing-mode",
+		"widows", "orphans":
 		return true
 	}
 	return false
@@ -2242,4 +2257,53 @@ func inlineContainsProperty(decls []cssDecl, prop string) bool {
 		}
 	}
 	return false
+}
+
+var (
+	reLeadingDecimal = regexp.MustCompile(`(^|[^\w.])(-?)\.(\d+)`)
+	reNegZeroUnit    = regexp.MustCompile(`(^|[^\w.])-0(px|em|rem|ex|ch|vw|vh|vmin|vmax|cm|mm|in|pt|pc|q|%)(\b|$)`)
+	reUnquotedURL    = regexp.MustCompile(`(?i)url\(\s*([^"')][^)]*?)\s*\)`)
+	reSingleQuoted   = regexp.MustCompile(`'([^']*)'`)
+	reCounterDecimal = regexp.MustCompile(`(?i)(counter\([^,]+),\s*decimal\s*\)`)
+	reAttrFunction   = regexp.MustCompile(`(?i)attr\(([^)]*)\)`)
+)
+
+func canonicalizeInlineSerializedValue(prop, val string) string {
+	v := strings.TrimSpace(val)
+	if v == "" {
+		return v
+	}
+	v = reLeadingDecimal.ReplaceAllString(v, "${1}${2}0.${3}")
+	v = reNegZeroUnit.ReplaceAllString(v, "$1 0$2$3")
+	v = strings.TrimSpace(strings.ReplaceAll(v, "  ", " "))
+	if v == "-0" {
+		v = "0"
+	}
+	v = reUnquotedURL.ReplaceAllString(v, `url("$1")`)
+	if strings.HasPrefix(v, "'") && strings.HasSuffix(v, "'") && len(v) >= 2 {
+		v = `"` + v[1:len(v)-1] + `"`
+	} else {
+		v = reSingleQuoted.ReplaceAllString(v, `"$1"`)
+	}
+	v = reCounterDecimal.ReplaceAllString(v, "$1)")
+	v = reAttrFunction.ReplaceAllStringFunc(v, func(m string) string {
+		sub := reAttrFunction.FindStringSubmatch(m)
+		if len(sub) < 2 {
+			return m
+		}
+		inner := strings.TrimSpace(sub[1])
+		hadBar := strings.HasPrefix(inner, "|")
+		if hadBar {
+			inner = strings.TrimSpace(strings.TrimPrefix(inner, "|"))
+		}
+		inner = strings.Join(strings.Fields(inner), " ")
+		inner = strings.ReplaceAll(inner, " ,", ",")
+		inner = strings.ReplaceAll(inner, ",", ", ")
+		inner = strings.Join(strings.Fields(inner), " ")
+		if hadBar && strings.HasSuffix(inner, `, ""`) {
+			inner = strings.TrimSuffix(inner, `, ""`)
+		}
+		return "attr(" + inner + ")"
+	})
+	return v
 }

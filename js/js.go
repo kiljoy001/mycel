@@ -75,6 +75,8 @@ type JS struct {
 	pendingAttrOld            map[*nodes.Node]map[string]string
 	preferredStyleTitle       map[*nodes.Node]string
 	adoptedSheetNodes         map[*nodes.Node]bool
+	inlinePropertyBaseURL     map[*nodes.Node]map[string]string
+	adoptedSheetArrays        map[*nodes.Node]*goja.Object
 	nonceValues               map[*nodes.Node]string
 	collectionCache           map[string]goja.Value
 	ariaSingle                map[*nodes.Node]map[string]*nodes.Node
@@ -973,4 +975,55 @@ func (js *JS) noteStyleInsertionBeforeInsert(n *nodes.Node) {
 	if !found {
 		js.preferredStyleTitle[doc] = title
 	}
+}
+
+func (js *JS) setInlinePropertyBaseURL(n *nodes.Node, prop string) {
+	if n == nil {
+		return
+	}
+	base := js.documentBaseURL(js.documentForStyles())
+	if base == nil {
+		return
+	}
+	js.mu.Lock()
+	if js.inlinePropertyBaseURL == nil {
+		js.inlinePropertyBaseURL = make(map[*nodes.Node]map[string]string)
+	}
+	m := js.inlinePropertyBaseURL[n]
+	if m == nil {
+		m = make(map[string]string)
+		js.inlinePropertyBaseURL[n] = m
+	}
+	m[prop] = base.String()
+	js.mu.Unlock()
+}
+
+func (js *JS) inlinePropertyBaseURLFor(n *nodes.Node, prop string) string {
+	if n == nil {
+		return ""
+	}
+	js.mu.Lock()
+	base := ""
+	if m := js.inlinePropertyBaseURL[n]; m != nil {
+		base = m[prop]
+	}
+	js.mu.Unlock()
+	if base != "" {
+		return base
+	}
+	if b := js.documentBaseURL(js.documentForStyles()); b != nil {
+		base = b.String()
+		js.mu.Lock()
+		if js.inlinePropertyBaseURL == nil {
+			js.inlinePropertyBaseURL = make(map[*nodes.Node]map[string]string)
+		}
+		m := js.inlinePropertyBaseURL[n]
+		if m == nil {
+			m = make(map[string]string)
+			js.inlinePropertyBaseURL[n] = m
+		}
+		m[prop] = base
+		js.mu.Unlock()
+	}
+	return base
 }

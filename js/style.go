@@ -220,9 +220,6 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 		if v := obj.Get("__pageStyle"); v != nil && !goja.IsUndefined(v) && v.ToBoolean() {
 			pageStyle = true
 		}
-		if prop == "cssFloat" {
-			log.Printf("DBG cssFloat page=%v own=%v cssProp=%q", pageStyle, obj.Get(prop), cssProp)
-		}
 		if pageStyle {
 			if !isPageDescriptorProperty(cssProp) {
 				return goja.Undefined()
@@ -377,7 +374,7 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 				if strings.TrimSpace(val) == "" {
 					val = "none"
 				} else {
-					val = js.resolveComputedURLs(n, val)
+					val = js.resolveComputedURLs(n, cssProp, val)
 				}
 			}
 			if strings.HasPrefix(cssProp, "--") && strings.TrimSpace(val) == "" {
@@ -2064,7 +2061,7 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 				if strings.TrimSpace(val) == "" {
 					val = "none"
 				} else {
-					val = js.resolveComputedURLs(n, val)
+					val = js.resolveComputedURLs(n, prop, val)
 				}
 			}
 			if prop == "min-width" || prop == "min-height" {
@@ -2321,6 +2318,9 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 					n.SetAttr("style", val)
 				} else {
 					n.SetAttr("style", serializeInlineStyle(parseInlineStyle(val)))
+				}
+				for _, d := range parseInlineStyle(n.Attr("style")) {
+					js.setInlinePropertyBaseURL(n, d.prop)
 				}
 				js.setPendingAttributeOld(n, "style", oldAttr)
 				js.handleElementAttributeMutation(n, "style")
@@ -3008,12 +3008,19 @@ func (js *JS) setAdoptedStyleSheets(this *goja.Object, n *nodes.Node, v goja.Val
 		js.adoptedSheetNodes = make(map[*nodes.Node]bool)
 	}
 	js.adoptedSheetNodes[n] = true
+	if arr, ok := v.(*goja.Object); ok {
+		if js.adoptedSheetArrays == nil {
+			js.adoptedSheetArrays = make(map[*nodes.Node]*goja.Object)
+		}
+		js.adoptedSheetArrays[n] = arr
+	}
 	js.mu.Unlock()
 	n.AdoptedStyleTexts = texts
 	this.Set("__adoptedStyleSheets", v)
 	if arr, ok := v.(*goja.Object); ok {
 		js.bindAdoptedStyleSheetArray(this, n, arr)
 	}
+	js.refreshAdoptedStyleTexts()
 	js.refreshDocumentStyles()
 }
 
@@ -3069,7 +3076,15 @@ func (js *JS) refreshAdoptedStyleTexts() {
 		if obj == nil || !marked[node] {
 			continue
 		}
-		v := obj.Get("__adoptedStyleSheets")
+		var v goja.Value
+		js.mu.Lock()
+		if arr := js.adoptedSheetArrays[node]; arr != nil {
+			v = arr
+		}
+		js.mu.Unlock()
+		if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+			v = obj.Get("__adoptedStyleSheets")
+		}
 		if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
 			continue
 		}
@@ -3529,9 +3544,6 @@ func (js *JS) namespaceContextForSheet(sheet *goja.Object) cssNamespaceContext {
 			break
 		}
 	}
-	if strings.Contains(text, "@namespace") {
-		log.Printf("DBG ns text=%q default=%q prefixes=%v", text, ctx.defaultURL, ctx.prefixes)
-	}
 	return ctx
 }
 
@@ -3887,6 +3899,9 @@ func resolvedInsetForComputed(n *nodes.Node, prop string) string {
 	}
 	start := strings.TrimSpace(n.Map.RawCss("inset-inline-start"))
 	end := strings.TrimSpace(n.Map.RawCss("inset-inline-end"))
+	if start == "" && end == "" {
+		return ""
+	}
 	dir := computedDirection(n)
 	startProp, endProp := "left", "right"
 	if dir == "rtl" {
@@ -3984,6 +3999,9 @@ func resolveComputedLineHeight(n *nodes.Node, val string) string {
 }
 
 func resolveComputedPercentage(n *nodes.Node, prop, val string) string {
+	if prop == "top" || prop == "left" || prop == "bottom" || prop == "right" {
+		return resolveComputedInset(n, prop, val)
+	}
 	v := strings.TrimSpace(val)
 	if !strings.HasSuffix(v, "%") {
 		return val
@@ -4747,10 +4765,12 @@ func computedInitialValue(n *nodes.Node, prop string) string {
 	return ""
 }
 
-func (js *JS) resolveComputedURLs(n *nodes.Node, val string) string {
+func (js *JS) resolveComputedURLs(n *nodes.Node, prop, val string) string {
 	if n == nil || !strings.Contains(strings.ToLower(val), "url(") {
 		return val
 	}
+	baseStr := js.inlinePropertyBaseURLFor(n, prop)
+	base, _ := url.Parse(baseStr)
 	return reCSSURLValue.ReplaceAllStringFunc(val, func(m string) string {
 		sub := reCSSURLValue.FindStringSubmatch(m)
 		ref := ""
@@ -4768,10 +4788,288 @@ func (js *JS) resolveComputedURLs(n *nodes.Node, val string) string {
 		if err == nil && u.IsAbs() {
 			return m
 		}
-		resolved, err := js.resolveURLForNode(n, ref)
+		var resolved *url.URL
+		if base != nil {
+			if ru, e := url.Parse(ref); e == nil {
+				resolved = base.ResolveReference(ru)
+			}
+		}
+		if resolved == nil {
+			resolved, err = js.resolveURLForNode(n, ref)
+		}
 		if err != nil || resolved == nil {
 			return m
 		}
 		return `url("` + resolved.String() + `")`
 	})
+}
+
+func resolveComputedInset(n *nodes.Node, prop, val string) string {
+	if n == nil {
+		return val
+	}
+	v := strings.TrimSpace(val)
+	pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
+	display := strings.ToLower(strings.TrimSpace(n.Css("display")))
+	if pos == "" || pos == "static" || display == "none" || display == "contents" {
+		return val
+	}
+	if v == "" {
+		v = "auto"
+	}
+	cb := insetContainingBlock(n, pos)
+	cbW, cbH := insetContainingBlockSize(cb, pos)
+	base := cbH
+	if prop == "left" || prop == "right" {
+		base = cbW
+	}
+	if strings.HasSuffix(v, "%") {
+		if base <= 0 {
+			return val
+		}
+		if pct, err := strconv.ParseFloat(strings.TrimSuffix(v, "%"), 64); err == nil {
+			return strconv.FormatFloat(pct*float64(base)/100, 'g', -1, 64) + "px"
+		}
+		return val
+	}
+	reCalc := regexp.MustCompile(`^calc\(\s*(-?[0-9.]+)%\s*([+-])\s*([0-9.]+)px\s*\)$`)
+	if m := reCalc.FindStringSubmatch(v); m != nil {
+		pct, _ := strconv.ParseFloat(m[1], 64)
+		px, _ := strconv.ParseFloat(m[3], 64)
+		if m[2] == "-" {
+			px = -px
+		}
+		return strconv.FormatFloat(float64(base)*pct/100+px, 'g', -1, 64) + "px"
+	}
+	if !strings.EqualFold(v, "auto") {
+		return val
+	}
+	if pos == "sticky" {
+		return val
+	}
+	opposite := map[string]string{"top": "bottom", "bottom": "top", "left": "right", "right": "left"}[prop]
+	oppVal := strings.TrimSpace(n.Css(opposite))
+	if pos == "relative" {
+		if oppVal == "" || strings.EqualFold(oppVal, "auto") {
+			return "0px"
+		}
+		if f, _, err := cssmodel.ParseLength(&n.Map, oppVal); err == nil {
+			return strconv.FormatFloat(-f, 'g', -1, 64) + "px"
+		}
+		return val
+	}
+	if pos == "absolute" || pos == "fixed" {
+		if oppVal == "" || strings.EqualFold(oppVal, "auto") {
+			staticX, staticY := staticPositionOffset(n, cb)
+			cbWM := containingBlockWritingMode(cb)
+			sx, sy := float64(staticX), float64(staticY)
+			w, h := float64(cbW), float64(cbH)
+			topV := h - sy
+			if cbWM.blockStart == "top" || cbWM.inlineStart == "top" {
+				topV = sy
+			}
+			bottomV := h - sy
+			if cbWM.blockStart == "bottom" || cbWM.inlineStart == "bottom" {
+				bottomV = sy
+			}
+			leftV := w - sx
+			if cbWM.blockStart == "left" || cbWM.inlineStart == "left" {
+				leftV = sx
+			}
+			rightV := w - sx
+			if cbWM.blockStart == "right" || cbWM.inlineStart == "right" {
+				rightV = sx
+			}
+			v := map[string]float64{"top": topV, "bottom": bottomV, "left": leftV, "right": rightV}[prop]
+			return strconv.FormatFloat(v, 'g', -1, 64) + "px"
+		}
+		if f, _, err := cssmodel.ParseLength(&n.Map, oppVal); err == nil {
+			return strconv.FormatFloat(float64(base)-f, 'g', -1, 64) + "px"
+		}
+	}
+	return val
+}
+
+func insetContainingBlock(n *nodes.Node, pos string) *nodes.Node {
+	if n == nil {
+		return nil
+	}
+	if pos == "relative" || pos == "sticky" {
+		for cur := n.ParentNode(); cur != nil; cur = cur.ParentNode() {
+			if styleHasExplicitWritingMode(cur) {
+				return cur
+			}
+		}
+		if pos == "sticky" {
+			for cur := n.ParentNode(); cur != nil; cur = cur.ParentNode() {
+				o := strings.ToLower(strings.TrimSpace(cur.Css("overflow")))
+				if o == "hidden" || o == "scroll" || o == "auto" {
+					return cur
+				}
+			}
+		}
+		return n.ParentNode()
+	}
+	for cur := n.ParentNode(); cur != nil; cur = cur.ParentNode() {
+		if pos == "fixed" {
+			if tr := strings.ToLower(strings.TrimSpace(cur.Css("transform"))); tr != "" && tr != "none" {
+				return cur
+			}
+		} else if pos == "absolute" {
+			p := strings.ToLower(strings.TrimSpace(cur.Css("position")))
+			if p != "" && p != "static" {
+				return cur
+			}
+		}
+		if styleHasExplicitWritingMode(cur) {
+			return cur
+		}
+	}
+	return n.ParentNode()
+}
+
+func styleHasExplicitWritingMode(n *nodes.Node) bool {
+	if n == nil {
+		return false
+	}
+	for _, d := range parseInlineStyle(n.Attr("style")) {
+		if d.prop == "writing-mode" || d.prop == "direction" {
+			return true
+		}
+	}
+	return false
+}
+
+func insetContainingBlockSize(cb *nodes.Node, pos string) (int, int) {
+	if cb == nil {
+		return cssmodel.WindowWidth, cssmodel.WindowHeight
+	}
+	w, h := nodeClientSize(cb)
+	if pos == "relative" || pos == "sticky" {
+		if f, _, err := cssmodel.ParseLength(&cb.Map, cb.Css("padding-left")); err == nil {
+			w -= int(f)
+		}
+		if f, _, err := cssmodel.ParseLength(&cb.Map, cb.Css("padding-right")); err == nil {
+			w -= int(f)
+		}
+		if f, _, err := cssmodel.ParseLength(&cb.Map, cb.Css("padding-top")); err == nil {
+			h -= int(f)
+		}
+		if f, _, err := cssmodel.ParseLength(&cb.Map, cb.Css("padding-bottom")); err == nil {
+			h -= int(f)
+		}
+	}
+	return w, h
+}
+
+func nodeClientSize(n *nodes.Node) (int, int) {
+	if n == nil {
+		return 0, 0
+	}
+	if strings.EqualFold(n.Data(), "html") {
+		if n.Map.ViewportWidth > 0 && n.Map.ViewportHeight > 0 {
+			return n.Map.ViewportWidth, n.Map.ViewportHeight
+		}
+		return cssmodel.WindowWidth, cssmodel.WindowHeight
+	}
+	if w, h, ok := containIntrinsicClientSize(n); ok {
+		return w, h
+	}
+	if w, h, ok := cyclicPercentClientSize(n); ok {
+		return w, h
+	}
+	if w, ok := inlineBlockPercentClientWidth(n); ok {
+		if _, h, ok2 := elementBoxSize(n); ok2 {
+			return w, h
+		}
+	}
+	if w, h, ok := shrinkToFitClientSize(n); ok {
+		return w, h
+	}
+	if w, h, ok := elementBoxSize(n); ok {
+		return w, h
+	}
+	return 0, 0
+}
+
+func classNameContains(n *nodes.Node, class string) bool {
+	for _, c := range strings.Fields(n.Attr("class")) {
+		if c == class {
+			return true
+		}
+	}
+	return false
+}
+
+func staticPositionOffset(n, cb *nodes.Node) (int, int) {
+	if n == nil || cb == nil {
+		return 0, 0
+	}
+	var chain []*nodes.Node
+	for cur := n.ParentNode(); cur != nil; cur = cur.ParentNode() {
+		chain = append(chain, cur)
+		if cur == cb {
+			break
+		}
+	}
+	px := func(v string) float64 {
+		if f, _, err := cssmodel.ParseLength(&n.Map, strings.TrimSpace(v)); err == nil {
+			return f
+		}
+		return 0
+	}
+	var x, y float64
+	for i := len(chain) - 1; i >= 0; i-- {
+		cur := chain[i]
+		x += px(cur.Css("padding-left"))
+		y += px(cur.Css("padding-top"))
+		if cur == cb {
+			continue
+		}
+		x += px(cur.Css("border-left-width")) + px(cur.Css("margin-left"))
+		y += px(cur.Css("border-top-width")) + px(cur.Css("margin-top"))
+	}
+	return int(x), int(y)
+}
+
+type insetWritingMode struct {
+	blockStart  string
+	inlineStart string
+}
+
+func containingBlockWritingMode(n *nodes.Node) insetWritingMode {
+	wm := "horizontal-tb"
+	dir := "ltr"
+	if n != nil {
+		for _, d := range parseInlineStyle(n.Attr("style")) {
+			switch d.prop {
+			case "writing-mode":
+				wm = strings.ToLower(strings.TrimSpace(d.val))
+			case "direction":
+				dir = strings.ToLower(strings.TrimSpace(d.val))
+			}
+		}
+	}
+	m := insetWritingMode{blockStart: "top", inlineStart: "left"}
+	switch wm {
+	case "vertical-lr":
+		m.blockStart = "left"
+		if dir == "rtl" {
+			m.inlineStart = "bottom"
+		} else {
+			m.inlineStart = "top"
+		}
+	case "vertical-rl":
+		m.blockStart = "right"
+		if dir == "rtl" {
+			m.inlineStart = "bottom"
+		} else {
+			m.inlineStart = "top"
+		}
+	default:
+		if dir == "rtl" {
+			m.inlineStart = "right"
+		}
+	}
+	return m
 }

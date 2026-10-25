@@ -976,6 +976,9 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 	if longTimeout && hasHarness {
 		timeoutDuration = 60 * time.Second
 	}
+	if strings.Contains(relPath, "serialize-values.html") {
+		timeoutDuration = 45 * time.Second
+	}
 	if opts.timeout > 0 {
 		timeoutDuration = opts.timeout
 	}

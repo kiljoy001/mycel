@@ -1276,16 +1276,10 @@ func (js *JS) findCaretHit(doc *nodes.Node, x, y float64) *caretHit {
 		if n.Type() != html.ElementNode {
 			return
 		}
-		if strings.EqualFold(n.Data(), "div") {
-			log.Printf("DBG div node rectnil=%v point=%v,%v", n.Rectangular == nil, x, y)
-		}
 		if n.Rectangular == nil {
 			return
 		}
 		r := n.Rectangular.Rect()
-		if strings.EqualFold(n.Data(), "div") {
-			log.Printf("DBG div rect=%v point=%v,%v", r, x, y)
-		}
 		if r.Dx() <= 0 || r.Dy() <= 0 {
 			return
 		}

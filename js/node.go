@@ -2196,9 +2196,16 @@ func (js *JS) handleSubtreeAdoption(root *nodes.Node, oldDoc *nodes.Node) {
 		}
 		if n.IsShadowRoot() {
 			n.AdoptedStyleTexts = nil
+			empty := js.Runtime.NewArray()
 			if obj := js.nodeCache[n]; obj != nil {
-				obj.Set("__adoptedStyleSheets", js.Runtime.NewArray())
+				obj.Set("__adoptedStyleSheets", empty)
 			}
+			js.mu.Lock()
+			if js.adoptedSheetArrays == nil {
+				js.adoptedSheetArrays = make(map[*nodes.Node]*goja.Object)
+			}
+			js.adoptedSheetArrays[n] = empty
+			js.mu.Unlock()
 			var clear func(*nodes.Node)
 			clear = func(c *nodes.Node) {
 				if c == nil {
