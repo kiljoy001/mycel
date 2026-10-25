@@ -219,6 +219,9 @@ func (js *JS) applyComputedStyles(n *nodes.Node, parent style.Map, nodeMap map[*
 	if len(nodeStyle.AfterDeclarations) > 0 {
 		cs.AfterDeclarations = nodeStyle.AfterDeclarations
 	}
+	if len(nodeStyle.PseudoDeclarations) > 0 {
+		cs.PseudoDeclarations = nodeStyle.PseudoDeclarations
+	}
 	if n.Type() == html.TextNode {
 		cs.Declarations["display"] = style.Declaration{
 			Prop: "display",

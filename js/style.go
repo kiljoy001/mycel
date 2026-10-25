@@ -689,7 +689,7 @@ func splitTopLevelRules(cssText string) []string {
 
 func (js *JS) parseRuleTexts(cssText string) []string {
 	lowCSS := strings.ToLower(cssText)
-	if strings.Contains(lowCSS, "@font-palette-values") || strings.Contains(lowCSS, "@counter-style") || strings.Contains(lowCSS, "@font-feature-values") || strings.Contains(lowCSS, "@container") {
+	if strings.Contains(lowCSS, "@font-palette-values") || strings.Contains(lowCSS, "@counter-style") || strings.Contains(lowCSS, "@font-feature-values") || strings.Contains(lowCSS, "@container") || strings.Contains(lowCSS, "@import") {
 		return splitTopLevelRules(cssText)
 	}
 	parsed, err := cssmodel.Parse(cssText, false)
@@ -735,6 +735,9 @@ func (js *JS) syncSheetFromOwner(this *goja.Object) {
 		return
 	}
 	text := js.styleSheetSourceText(n)
+	if n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "style") {
+		text = n.ContentString(true)
+	}
 	this.Set("__cssText", text)
 	this.Set("__rules", js.parseRuleTexts(text))
 }
@@ -895,14 +898,61 @@ func (js *JS) wrapCSSRuleFromText(ruleText string, parentSheet *goja.Object, rul
 	}
 
 	prelude = strings.ToLower(strings.TrimSpace(r.Prelude))
+	if strings.HasPrefix(prelude, "@import") {
+		obj := vm.NewObject()
+		obj.SetPrototype(js.protos["CSSImportRule"])
+		defineRO(obj, "type", vm.ToValue(3))
+		defineRO(obj, "parentRule", goja.Null())
+		defineRO(obj, "parentStyleSheet", pt)
+		href, conditions, supportsText := parseImportRule(trimmed)
+		defineRO(obj, "href", vm.ToValue(href))
+		media := js.wrapMediaList(strings.TrimSpace(conditions), nil)
+		obj.Set("__mediaList", media)
+		obj.DefineAccessorProperty("media",
+			vm.ToValue(func(call goja.FunctionCall) goja.Value { return media }),
+			vm.ToValue(func(call goja.FunctionCall) goja.Value {
+				media.Set("mediaText", call.Argument(0))
+				return goja.Undefined()
+			}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+		defineRO(obj, "supportsText", vm.ToValue(supportsText))
+		sheetObj := js.wrapCSSStyleSheet(nil)
+		defineRO(obj, "styleSheet", sheetObj)
+		obj.Set("cssText", serializeImportRule(href, conditions, supportsText))
+		return obj
+	}
 	if strings.HasPrefix(prelude, "@page") || strings.HasPrefix(prelude, "@font-face") {
 		obj := vm.NewObject()
-		obj.SetPrototype(js.protos["CSSRule"])
-		defineRO(obj, "type", vm.ToValue(5))
+		isPage := strings.HasPrefix(prelude, "@page")
+		if isPage {
+			obj.SetPrototype(js.protos["CSSPageRule"])
+		} else {
+			obj.SetPrototype(js.protos["CSSFontFaceRule"])
+		}
+		pageType := 5
+		if isPage {
+			pageType = 6
+		}
+		defineRO(obj, "type", vm.ToValue(pageType))
 		defineRO(obj, "parentRule", goja.Null())
 		defineRO(obj, "parentStyleSheet", pt)
 		obj.Set("cssText", serializeParsedRule(r))
-		obj.Set("style", js.wrapStandaloneCSSStyleDeclaration(filterSiblingDeclarations(r.Declarations)))
+		styleObj := js.wrapStandaloneCSSStyleDeclaration(filterSiblingDeclarations(r.Declarations))
+		obj.Set("__styleObj", styleObj)
+		obj.DefineAccessorProperty("style",
+			vm.ToValue(func(call goja.FunctionCall) goja.Value {
+				this := call.This.ToObject(vm)
+				if v := this.Get("__styleObj"); v != nil && !goja.IsUndefined(v) {
+					return v
+				}
+				return styleObj
+			}),
+			vm.ToValue(func(call goja.FunctionCall) goja.Value {
+				this := call.This.ToObject(vm)
+				if v := this.Get("__styleObj"); v != nil && !goja.IsUndefined(v) {
+					v.ToObject(vm).Set("cssText", call.Argument(0))
+				}
+				return goja.Undefined()
+			}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 		return obj
 	}
 	if strings.HasPrefix(prelude, "@font-palette-values") || strings.HasPrefix(prelude, "@counter-style") {
@@ -1290,6 +1340,9 @@ func (js *JS) styleSheetForNode(n *nodes.Node) goja.Value {
 	}
 
 	text := js.styleSheetSourceText(n)
+	if tag == "style" {
+		text = n.ContentString(true)
+	}
 	sheet.Set("__cssText", text)
 	sheet.Set("__rules", js.parseRuleTexts(text))
 	return sheet
@@ -1342,6 +1395,9 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 
 	cssStyleDeclProto := createProto("CSSStyleDeclaration", nil)
 	cssRuleProto := createProto("CSSRule", nil)
+	for name, val := range map[string]int{"STYLE_RULE": 1, "CHARSET_RULE": 2, "IMPORT_RULE": 3, "MEDIA_RULE": 4, "FONT_FACE_RULE": 5, "PAGE_RULE": 6, "KEYFRAMES_RULE": 7, "KEYFRAME_RULE": 8, "NAMESPACE_RULE": 10, "COUNTER_STYLE_RULE": 11, "SUPPORTS_RULE": 12, "FONT_FEATURE_VALUES_RULE": 14} {
+		cssRuleProto.DefineDataProperty(name, vm.ToValue(val), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	}
 	cssConditionRuleProto := createProto("CSSConditionRule", cssRuleProto)
 	cssGroupingRuleProto := createProto("CSSGroupingRule", cssRuleProto)
 	_ = createProto("CSSStyleRule", cssRuleProto)
@@ -2030,7 +2086,14 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 			})
 			this.Set("__mediaList", list)
 			return list
-		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			this := call.This.ToObject(vm)
+			this.Set("__mediaText", call.Argument(0).String())
+			this.Set("__mediaList", goja.Undefined())
+			js.refreshDocumentStyles()
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	// Replace the generic constructor with one that understands constructor options.
 	sheetCtor := vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -2572,4 +2635,60 @@ func isDigits(s string) bool {
 		}
 	}
 	return true
+}
+
+func parseImportRule(rule string) (href, conditions, supportsText string) {
+	s := strings.TrimSpace(rule)
+	s = strings.TrimPrefix(s, "@import")
+	s = strings.TrimSpace(strings.TrimSuffix(s, ";"))
+	low := strings.ToLower(s)
+	if strings.HasPrefix(low, "url(") {
+		end := strings.IndexByte(s, ')')
+		if end > 0 {
+			raw := strings.TrimSpace(s[4:end])
+			raw = strings.Trim(raw, `"'`)
+			href = raw
+			s = strings.TrimSpace(s[end+1:])
+		}
+	} else if s != "" && (s[0] == '"' || s[0] == '\'') {
+		q := s[0]
+		if end := strings.IndexByte(s[1:], q); end >= 0 {
+			href = s[1 : 1+end]
+			s = strings.TrimSpace(s[2+end:])
+		}
+	}
+	if i := strings.Index(strings.ToLower(s), "supports("); i >= 0 {
+		if end := importParenEnd(s, i+len("supports")-1); end > i {
+			supportsText = s[i+len("supports(") : end]
+			s = strings.TrimSpace(s[:i] + s[end+1:])
+		}
+	}
+	return href, strings.TrimSpace(s), supportsText
+}
+
+func serializeImportRule(href, conditions, supportsText string) string {
+	text := "@import url(" + strconv.Quote(href) + ")"
+	if conditions != "" {
+		text += " " + conditions
+	}
+	if supportsText != "" {
+		text += " supports(" + supportsText + ")"
+	}
+	return text + ";"
+}
+
+func importParenEnd(s string, open int) int {
+	depth := 0
+	for i := open; i < len(s); i++ {
+		switch s[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
 }

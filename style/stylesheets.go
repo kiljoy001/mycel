@@ -163,6 +163,21 @@ func MergeNodeMaps(m, addOn map[*html.Node]Map) {
 		} else {
 			res.AfterDeclarations = initial.AfterDeclarations
 		}
+		if len(mp.PseudoDeclarations) > 0 || len(initial.PseudoDeclarations) > 0 {
+			merged := make(map[string]map[string]Declaration)
+			for k, v := range initial.PseudoDeclarations {
+				merged[k] = v
+			}
+			for k, v := range mp.PseudoDeclarations {
+				if merged[k] == nil {
+					merged[k] = make(map[string]Declaration)
+				}
+				for p, d := range v {
+					merged[k][p] = d
+				}
+			}
+			res.PseudoDeclarations = merged
+		}
 		m[n] = res
 	}
 }
@@ -250,6 +265,7 @@ func FetchNodeMap(doc *html.Node, cssText string) (m map[*html.Node]Map, err err
 		hds := make(map[string]Declaration)
 		bds := make(map[string]Declaration)
 		ads := make(map[string]Declaration)
+		pds := make(map[string]map[string]Declaration)
 		for _, r := range rs {
 			for _, d := range r.Declarations {
 				if r.PseudoElement == "first-line" || r.PseudoElement == "first-letter" {
@@ -270,6 +286,11 @@ func FetchNodeMap(doc *html.Node, cssText string) (m map[*html.Node]Map, err err
 						targetDs = bds
 					} else if r.PseudoElement == "after" {
 						targetDs = ads
+					} else if r.PseudoElement != "" {
+						if pds[r.PseudoElement] == nil {
+							pds[r.PseudoElement] = make(map[string]Declaration)
+						}
+						targetDs = pds[r.PseudoElement]
 					}
 
 					if exist, ok := targetDs[ed.Prop]; ok && smaller(ed, exist) {
@@ -284,6 +305,7 @@ func FetchNodeMap(doc *html.Node, cssText string) (m map[*html.Node]Map, err err
 			HoverDeclarations:  hds,
 			BeforeDeclarations: bds,
 			AfterDeclarations:  ads,
+			PseudoDeclarations: pds,
 			Registered:         reg,
 		}
 	}
@@ -937,7 +959,16 @@ func FetchNodeRules(doc *html.Node, cssText string) (m map[*html.Node][]Rule, rV
 			}
 
 			isPseudo := ""
-			if reFirstLine.MatchString(selVal) {
+			if j := strings.LastIndex(selVal, "::"); j >= 0 && strings.Contains(selVal[j:], "(") {
+				if key, ok := NormalizePseudoElement(selVal[j:]); ok {
+					isPseudo = key
+					selVal = strings.TrimSpace(selVal[:j])
+					if selVal == "" {
+						selVal = "*"
+					}
+				}
+			}
+			if isPseudo == "" && reFirstLine.MatchString(selVal) {
 				isPseudo = "first-line"
 				selVal = reFirstLine.ReplaceAllString(selVal, "")
 			} else if reFirstLetter.MatchString(selVal) {
@@ -1043,6 +1074,7 @@ type Map struct {
 	HoverDeclarations  map[string]Declaration
 	BeforeDeclarations map[string]Declaration
 	AfterDeclarations  map[string]Declaration
+	PseudoDeclarations map[string]map[string]Declaration
 	Registered         map[string]RegisteredProperty
 	ViewportWidth      int
 	ViewportHeight     int
@@ -1090,6 +1122,10 @@ func (cs Map) Pseudo(name string) (res Map, ok bool) {
 		source = cs.BeforeDeclarations
 	case "after":
 		source = cs.AfterDeclarations
+	default:
+		if cs.PseudoDeclarations != nil {
+			source = cs.PseudoDeclarations[name]
+		}
 	}
 	if len(source) == 0 {
 		return res, false
@@ -4946,6 +4982,107 @@ func normalizeHexEscapes(v string) string {
 				b.WriteByte(' ')
 			}
 		}
+	}
+	return b.String()
+}
+
+var rePseudoElement = regexp.MustCompile(`(?s)^([a-zA-Z-]+)(?:\((.*)$|$)`)
+
+// NormalizePseudoElement validates a CSSOM pseudo-element argument and returns
+// the key used for storing/retrieving its declarations.
+func NormalizePseudoElement(v string) (string, bool) {
+	v = strings.TrimSpace(v)
+	if !strings.HasPrefix(v, "::") {
+		return "", false
+	}
+	rest := v[2:]
+	m := rePseudoElement.FindStringSubmatch(rest)
+	if m == nil {
+		return "", false
+	}
+	name := strings.ToLower(m[1])
+	arg := ""
+	if strings.Contains(rest, "(") {
+		arg = m[2]
+		if strings.HasSuffix(arg, ")") {
+			arg = strings.TrimSuffix(arg, ")")
+		}
+		if strings.Contains(arg, ")") {
+			return "", false
+		}
+		arg = strings.TrimSpace(arg)
+		if arg == "" {
+			return "", false
+		}
+		if !validPseudoArgument(arg) {
+			return "", false
+		}
+		arg = unescapeCSSIdent(arg)
+	} else if pseudoRequiresArgument(name) {
+		return "", false
+	}
+	switch name {
+	case "before", "after", "first-line", "first-letter", "marker", "selection", "placeholder":
+		if arg != "" {
+			return "", false
+		}
+		return name, true
+	case "highlight", "view-transition-group", "view-transition-image-pair", "view-transition-old", "view-transition-new":
+		if arg == "" {
+			return "", false
+		}
+		return name + "(" + arg + ")", true
+	}
+	if arg != "" {
+		return name + "(" + arg + ")", true
+	}
+	return name, true
+}
+
+func pseudoRequiresArgument(name string) bool {
+	switch name {
+	case "highlight", "view-transition-group", "view-transition-image-pair", "view-transition-old", "view-transition-new":
+		return true
+	}
+	return false
+}
+
+func validPseudoArgument(arg string) bool {
+	arg = strings.TrimSpace(arg)
+	if arg == "" {
+		return false
+	}
+	for i, r := range arg {
+		if r == '-' || r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || (i > 0 && r >= '0' && r <= '9') || r == '\\' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func unescapeCSSIdent(v string) string {
+	var b strings.Builder
+	for i := 0; i < len(v); i++ {
+		if v[i] != '\\' || i+1 >= len(v) {
+			b.WriteByte(v[i])
+			continue
+		}
+		i++
+		start := i
+		for i < len(v) && i-start < 6 && ((v[i] >= '0' && v[i] <= '9') || (v[i] >= 'a' && v[i] <= 'f') || (v[i] >= 'A' && v[i] <= 'F')) {
+			i++
+		}
+		if i > start {
+			if code, err := strconv.ParseInt(v[start:i], 16, 32); err == nil && code > 0 {
+				b.WriteRune(rune(code))
+			} else {
+				b.WriteByte(v[i-1])
+			}
+			i--
+			continue
+		}
+		b.WriteByte(v[i])
 	}
 	return b.String()
 }

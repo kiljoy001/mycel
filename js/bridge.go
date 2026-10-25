@@ -11,6 +11,7 @@ import (
 	"github.com/psilva261/mycel"
 	log "github.com/psilva261/mycel/logger"
 	"github.com/psilva261/mycel/nodes"
+	cssmodel "github.com/psilva261/mycel/style"
 	"golang.org/x/net/html"
 )
 
@@ -1049,16 +1050,25 @@ func (js *JS) setupBridge() {
 			js.stylesDirty = false
 		}
 		if len(call.Arguments) > 1 {
-			pseudo := strings.ToLower(strings.TrimSpace(call.Argument(1).String()))
-			pseudo = strings.TrimPrefix(pseudo, ":")
-			pseudo = strings.TrimPrefix(pseudo, ":")
-			if pseudo == "before" || pseudo == "after" {
-				if pm, ok := n.Map.Pseudo(pseudo); ok {
+			raw := strings.TrimSpace(call.Argument(1).String())
+			if strings.HasPrefix(raw, ":") && !strings.HasPrefix(raw, "::") {
+				name := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(raw, ":")))
+				switch name {
+				case "before", "after", "first-line", "first-letter":
+					raw = "::" + name
+				}
+			}
+			key, ok := cssmodel.NormalizePseudoElement(raw)
+			if ok {
+				if pm, found := n.Map.Pseudo(key); found {
 					clone := *n
 					clone.Map = pm
 					return js.wrapCSSStyleDeclaration(&clone, true)
 				}
 			}
+			obj := js.wrapCSSStyleDeclaration(n, true)
+			obj.Set("__noComputedStyle", true)
+			return obj
 		}
 		obj := js.wrapCSSStyleDeclaration(n, true)
 		if !js.hasComputedStyle(n) {
