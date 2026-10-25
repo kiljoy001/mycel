@@ -100,6 +100,11 @@ func (js *JS) collectDocumentStyles(doc *nodes.Node) []string {
 	csss = append(csss, style.AddOnCSS)
 
 	preferredTitle := ""
+	js.mu.Lock()
+	if js.preferredStyleTitle != nil {
+		preferredTitle = js.preferredStyleTitle[doc]
+	}
+	js.mu.Unlock()
 	doc.Traverse(func(_ int, n *nodes.Node) {
 		if preferredTitle != "" || n.Type() != html.ElementNode {
 			return
@@ -293,7 +298,7 @@ func (js *JS) handleElementAttributeMutation(n *nodes.Node, attr string) {
 		js.refreshDocumentStyles()
 	}
 
-	if tag == "iframe" && (attr == "width" || attr == "height") {
+	if tag == "iframe" && (attr == "width" || attr == "height" || attr == "style") {
 		if ow := js.nodeCache[n]; ow != nil {
 			if cv := ow.Get("__contentWindow"); cv != nil && !goja.IsUndefined(cv) && !goja.IsNull(cv) {
 				if dv := cv.ToObject(js.Runtime).Get("document"); dv != nil && !goja.IsUndefined(dv) {
@@ -301,6 +306,12 @@ func (js *JS) handleElementAttributeMutation(n *nodes.Node, attr string) {
 						if attr == "width" {
 							if f, err := strconv.Atoi(strings.TrimSpace(n.Attr("width"))); err == nil && f > 0 {
 								doc.Map.ViewportWidth = f
+							}
+						} else if attr == "style" {
+							if v := frameInlineSize(n, "width"); v != "" {
+								if f, _, err := style.ParseLength(&n.Map, v); err == nil && f > 0 {
+									doc.Map.ViewportWidth = int(f)
+								}
 							}
 						} else if f, err := strconv.Atoi(strings.TrimSpace(n.Attr("height"))); err == nil && f > 0 {
 							doc.Map.ViewportHeight = f
@@ -641,6 +652,9 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		return
 	}
 	if val == "" {
+		if !inlineHasDeclaration(parseInlineStyle(n.Attr("style")), prop) {
+			return
+		}
 		hadStyleAttr := n.HasAttr("style")
 		oldVal := animationStyleValue(n, prop)
 		if oldVal == "" {
@@ -1115,6 +1129,10 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	} else {
 		s = serializeInlineStyle(decls)
 	}
+	oldAttr := n.Attr("style")
+	if oldAttr != "" {
+		oldAttr = serializeInlineStyle(parseInlineStyle(oldAttr))
+	}
 	if s == "" {
 		if n.Attr("style") == "" {
 			n.RemoveAttribute("style")
@@ -1122,6 +1140,8 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	} else {
 		n.SetAttr("style", s)
 	}
+	js.setPendingAttributeOld(n, "style", oldAttr)
+	js.handleElementAttributeMutation(n, "style")
 	if val != "" {
 		trFrom, trTo := oldVal, val
 		if prop == "text-indent" {
@@ -1148,9 +1168,17 @@ func (js *JS) removeInlineStyleProperty(n *nodes.Node, prop string) string {
 	decls := parseInlineStyle(styleAttr)
 	var nextDecls []cssDecl
 	old := ""
+	found := false
+	removeShorthandSide := func(p string) bool {
+		if prop != "margin" && prop != "padding" {
+			return false
+		}
+		return strings.HasPrefix(p, prop+"-")
+	}
 	for _, d := range decls {
 		if d.prop == prop {
 			old = d.val
+			found = true
 		}
 		if prop == "all" {
 			if d.prop != "all" && !isAllAffectedProperty(d.prop) {
@@ -1158,16 +1186,25 @@ func (js *JS) removeInlineStyleProperty(n *nodes.Node, prop string) string {
 			}
 			continue
 		}
-		if d.prop != prop {
+		if d.prop != prop && !removeShorthandSide(d.prop) {
 			nextDecls = append(nextDecls, d)
+		} else if d.prop != "all" {
+			if removeShorthandSide(d.prop) {
+				found = true
+			}
 		}
 	}
-	s := serializeInlineStyle(nextDecls)
-	if s == "" {
-		n.RemoveAttribute("style")
-	} else {
-		n.SetAttr("style", s)
+	if !found && prop != "all" {
+		return ""
 	}
+	s := serializeInlineStyle(nextDecls)
+	oldAttr := n.Attr("style")
+	if oldAttr != "" {
+		oldAttr = serializeInlineStyle(parseInlineStyle(oldAttr))
+	}
+	n.SetAttr("style", s)
+	js.setPendingAttributeOld(n, "style", oldAttr)
+	js.handleElementAttributeMutation(n, "style")
 	js.refreshDocumentStyles()
 	return old
 }
@@ -2177,4 +2214,32 @@ func priorityRank(p string) int {
 		return 1
 	}
 	return 0
+}
+
+func inlineHasDeclaration(decls []cssDecl, prop string) bool {
+	prop = strings.ToLower(strings.TrimSpace(prop))
+	for _, d := range decls {
+		if d.prop == prop {
+			return true
+		}
+	}
+	if prop == "margin" || prop == "padding" {
+		for _, side := range []string{"top", "right", "bottom", "left"} {
+			for _, d := range decls {
+				if d.prop == prop+"-"+side {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func inlineContainsProperty(decls []cssDecl, prop string) bool {
+	for _, d := range decls {
+		if d.prop == prop {
+			return true
+		}
+	}
+	return false
 }

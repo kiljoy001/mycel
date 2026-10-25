@@ -373,8 +373,12 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 				}
 				val = serializeLegacyComputedColor(val)
 			}
-			if cssProp == "background-image" && strings.TrimSpace(val) == "" {
-				val = "none"
+			if cssProp == "background-image" {
+				if strings.TrimSpace(val) == "" {
+					val = "none"
+				} else {
+					val = js.resolveComputedURLs(n, val)
+				}
 			}
 			if strings.HasPrefix(cssProp, "--") && strings.TrimSpace(val) == "" {
 				reg, ok := n.Map.Registered[cssProp]
@@ -968,6 +972,7 @@ func (js *JS) wrapCSSRuleFromText(ruleText string, parentSheet *goja.Object, rul
 		defineRO(obj, "type", vm.ToValue(0))
 		defineRO(obj, "parentRule", goja.Null())
 		defineRO(obj, "parentStyleSheet", pt)
+		obj.Set("style", js.wrapStandaloneCSSStyleDeclaration(nil))
 		obj.Set("cssText", "")
 		return obj
 	}
@@ -996,6 +1001,7 @@ func (js *JS) wrapCSSRuleFromText(ruleText string, parentSheet *goja.Object, rul
 		defineRO(obj, "type", vm.ToValue(0))
 		defineRO(obj, "parentRule", goja.Null())
 		defineRO(obj, "parentStyleSheet", pt)
+		obj.Set("style", js.wrapStandaloneCSSStyleDeclaration(nil))
 		obj.Set("cssText", trimmed)
 		return obj
 	}
@@ -1304,6 +1310,7 @@ func (js *JS) wrapCSSRuleFromText(ruleText string, parentSheet *goja.Object, rul
 	defineRO(obj, "type", vm.ToValue(0))
 	defineRO(obj, "parentRule", goja.Null())
 	defineRO(obj, "parentStyleSheet", pt)
+	obj.Set("style", js.wrapStandaloneCSSStyleDeclaration(nil))
 	obj.Set("__ruleText", trimmed)
 	obj.Set("cssText", serializeParsedRule(r))
 	return obj
@@ -2053,8 +2060,12 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 					val = strconv.FormatFloat(math.Floor(f+0.5), 'f', 0, 64)
 				}
 			}
-			if prop == "background-image" && strings.TrimSpace(val) == "" {
-				val = "none"
+			if prop == "background-image" {
+				if strings.TrimSpace(val) == "" {
+					val = "none"
+				} else {
+					val = js.resolveComputedURLs(n, val)
+				}
 			}
 			if prop == "min-width" || prop == "min-height" {
 				val = resolvedMinSize(n, prop, val)
@@ -2303,11 +2314,16 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 			}
 			n := js.unwrapNode(call.This)
 			if n != nil {
+				oldAttr := n.Attr("style")
 				if strings.TrimSpace(val) == "" {
 					n.RemoveAttribute("style")
-				} else {
+				} else if inlineContainsProperty(parseInlineStyle(val), "all") {
 					n.SetAttr("style", val)
+				} else {
+					n.SetAttr("style", serializeInlineStyle(parseInlineStyle(val)))
 				}
+				js.setPendingAttributeOld(n, "style", oldAttr)
+				js.handleElementAttributeMutation(n, "style")
 				js.refreshDocumentStyles()
 				return goja.Undefined()
 			}
@@ -2987,6 +3003,12 @@ func (js *JS) setAdoptedStyleSheets(this *goja.Object, n *nodes.Node, v goja.Val
 			}
 		}
 	}
+	js.mu.Lock()
+	if js.adoptedSheetNodes == nil {
+		js.adoptedSheetNodes = make(map[*nodes.Node]bool)
+	}
+	js.adoptedSheetNodes[n] = true
+	js.mu.Unlock()
 	n.AdoptedStyleTexts = texts
 	this.Set("__adoptedStyleSheets", v)
 	if arr, ok := v.(*goja.Object); ok {
@@ -3035,8 +3057,16 @@ func (js *JS) bindAdoptedStyleSheetArray(owner *goja.Object, n *nodes.Node, arr 
 
 func (js *JS) refreshAdoptedStyleTexts() {
 	vm := js.Runtime
+	js.mu.Lock()
+	marked := make(map[*nodes.Node]bool, len(js.adoptedSheetNodes))
+	for n, ok := range js.adoptedSheetNodes {
+		if ok {
+			marked[n] = true
+		}
+	}
+	js.mu.Unlock()
 	for node, obj := range js.nodeCache {
-		if obj == nil {
+		if obj == nil || !marked[node] {
 			continue
 		}
 		v := obj.Get("__adoptedStyleSheets")
@@ -3983,6 +4013,10 @@ func resolveComputedPercentage(n *nodes.Node, prop, val string) string {
 	default:
 		return val
 	}
+	display := strings.ToLower(strings.TrimSpace(n.Css("display")))
+	if display == "none" || display == "contents" || (display == "inline" && !isReplacedElementTag(n.Data())) {
+		return val
+	}
 	pct, err := strconv.ParseFloat(strings.TrimSuffix(v, "%"), 64)
 	if err != nil {
 		return val
@@ -4711,4 +4745,33 @@ func computedInitialValue(n *nodes.Node, prop string) string {
 		return "block"
 	}
 	return ""
+}
+
+func (js *JS) resolveComputedURLs(n *nodes.Node, val string) string {
+	if n == nil || !strings.Contains(strings.ToLower(val), "url(") {
+		return val
+	}
+	return reCSSURLValue.ReplaceAllStringFunc(val, func(m string) string {
+		sub := reCSSURLValue.FindStringSubmatch(m)
+		ref := ""
+		for i := 1; i < len(sub); i++ {
+			if sub[i] != "" {
+				ref = sub[i]
+				break
+			}
+		}
+		ref = strings.TrimSpace(ref)
+		if ref == "" || strings.HasPrefix(ref, "#") || strings.HasPrefix(strings.ToLower(ref), "data:") {
+			return m
+		}
+		u, err := url.Parse(ref)
+		if err == nil && u.IsAbs() {
+			return m
+		}
+		resolved, err := js.resolveURLForNode(n, ref)
+		if err != nil || resolved == nil {
+			return m
+		}
+		return `url("` + resolved.String() + `")`
+	})
 }

@@ -3,8 +3,11 @@ package js
 import (
 	"fmt"
 	"net/url"
+	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/net/html"
 
 	"github.com/dop251/goja"
 	"github.com/psilva261/mycel"
@@ -69,6 +72,9 @@ type JS struct {
 	initialNodes              map[*nodes.Node]bool
 	shadowRoots               []*nodes.Node
 	linkEventState            map[*nodes.Node]string
+	pendingAttrOld            map[*nodes.Node]map[string]string
+	preferredStyleTitle       map[*nodes.Node]string
+	adoptedSheetNodes         map[*nodes.Node]bool
 	nonceValues               map[*nodes.Node]string
 	collectionCache           map[string]goja.Value
 	ariaSingle                map[*nodes.Node]map[string]*nodes.Node
@@ -895,11 +901,76 @@ func (js *JS) queueAttributeMutation(obs *goja.Object, n *nodes.Node, attr strin
 	record.Set("target", js.wrapNode(n))
 	record.Set("attributeName", attr)
 	record.Set("attributeNamespace", goja.Null())
-	record.Set("oldValue", goja.Null())
+	oldValue := goja.Null()
+	js.mu.Lock()
+	if js.pendingAttrOld != nil {
+		if m := js.pendingAttrOld[n]; m != nil {
+			if v, ok := m[attr]; ok {
+				oldValue = js.Runtime.ToValue(v)
+				delete(m, attr)
+				if len(m) == 0 {
+					delete(js.pendingAttrOld, n)
+				}
+			}
+		}
+	}
+	js.mu.Unlock()
+	record.Set("oldValue", oldValue)
 
 	js.mu.Lock()
 	js.mutationQueues[obs] = append(js.mutationQueues[obs], record)
 	js.mu.Unlock()
 
 	js.triggerMutationMicrotask()
+}
+
+func (js *JS) setPendingAttributeOld(n *nodes.Node, attr, old string) {
+	if n == nil {
+		return
+	}
+	js.mu.Lock()
+	if js.pendingAttrOld == nil {
+		js.pendingAttrOld = make(map[*nodes.Node]map[string]string)
+	}
+	m := js.pendingAttrOld[n]
+	if m == nil {
+		m = make(map[string]string)
+		js.pendingAttrOld[n] = m
+	}
+	m[attr] = old
+	js.mu.Unlock()
+}
+
+func (js *JS) noteStyleInsertionBeforeInsert(n *nodes.Node) {
+	if n == nil || n.Type() != html.ElementNode || !strings.EqualFold(n.Data(), "style") {
+		return
+	}
+	title := strings.TrimSpace(n.Attr("title"))
+	if title == "" {
+		return
+	}
+	doc := n.OwnerDocument()
+	if doc == nil {
+		return
+	}
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	if js.preferredStyleTitle == nil {
+		js.preferredStyleTitle = make(map[*nodes.Node]string)
+	}
+	if _, ok := js.preferredStyleTitle[doc]; ok {
+		return
+	}
+	found := false
+	doc.Traverse(func(_ int, cur *nodes.Node) {
+		if found || cur.Type() != html.ElementNode {
+			return
+		}
+		if strings.EqualFold(cur.Data(), "style") && strings.TrimSpace(cur.Attr("title")) != "" {
+			found = true
+		}
+	})
+	if !found {
+		js.preferredStyleTitle[doc] = title
+	}
 }

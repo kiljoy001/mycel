@@ -1015,6 +1015,9 @@ func (js *JS) setupBridge() {
 		if n == nil {
 			return goja.Null()
 		}
+		if doc := n.OwnerDocument(); doc != nil && doc != js.Root {
+			js.refreshSubdocumentStyles(doc)
+		}
 		// Style computation is lazy in browsers. Refresh after DOM mutations
 		// and for newly inserted nodes that do not have a computed map yet.
 		if js.stylesDirty || n.Map.Declarations == nil {
@@ -1202,6 +1205,7 @@ func (js *JS) initFontFaceAPI(vm *goja.Runtime, doc *goja.Object) {
 	fonts.Set("clear", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
 	fonts.Set("load", func(call goja.FunctionCall) goja.Value { return vm.ToValue(makeReady(nil)) })
 	fonts.Set("forEach", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
+	fonts.Set("size", func(call goja.FunctionCall) goja.Value { return vm.ToValue(0) })
 	doc.Set("fonts", fonts)
 }
 
@@ -1512,4 +1516,26 @@ func firstTextChild(n *nodes.Node) *nodes.Node {
 		}
 	}
 	return n
+}
+
+func (js *JS) registerDocumentIDs() {
+	if js.Root == nil {
+		return
+	}
+	var walk func(*nodes.Node)
+	walk = func(n *nodes.Node) {
+		if n == nil {
+			return
+		}
+		if id := n.Attr("id"); id != "" && n.Type() == html.ElementNode {
+			js.wrapNode(n)
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+		if n.ShadowRootNode != nil {
+			walk(n.ShadowRootNode)
+		}
+	}
+	walk(js.Root)
 }

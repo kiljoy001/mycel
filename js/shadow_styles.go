@@ -3,8 +3,6 @@ package js
 import (
 	"strings"
 
-	log "github.com/psilva261/mycel/logger"
-
 	"github.com/psilva261/mycel/nodes"
 	"github.com/psilva261/mycel/style"
 	"golang.org/x/net/html"
@@ -37,9 +35,6 @@ func (js *JS) applyShadowTreeRules(doc, sr *nodes.Node) {
 				case strings.Contains(strings.ToLower(s), "::slotted("):
 					inner := slottedSelector(s)
 					for _, c := range host.Children {
-						if c.Attr("id") == "target" {
-							log.Printf("DBG target type=%v eq1=%v match=%v", c.Type(), c.Type() == html.ElementNode, simpleSelectorMatches(c, inner))
-						}
 						if c.Type() == html.ElementNode && simpleSelectorMatches(c, inner) {
 							applyShadowDecls(c, r.Declarations, false)
 						}
@@ -56,9 +51,6 @@ func (js *JS) applyShadowTreeRules(doc, sr *nodes.Node) {
 		for _, r := range parsed.Rules {
 			for _, sel := range r.Selectors {
 				base, part, ok := partSelector(sel.Val)
-				if strings.Contains(sel.Val, "::part") {
-					log.Printf("DBG part sel=%q base=%q part=%q hostmatch=%v", sel.Val, base, part, simpleSelectorMatches(host, base))
-				}
 				if !ok || !simpleSelectorMatches(host, base) {
 					continue
 				}

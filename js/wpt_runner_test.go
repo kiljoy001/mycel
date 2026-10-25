@@ -560,6 +560,9 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 				// the most faithful interpretation that results in valid Go and addresses
 				// "Adding console.log to the inline script" is to prepend it to the script content.
 				scriptContent := n.FirstChild.Data
+				if scriptType(n) == "module" {
+					scriptContent = bundleModuleScript(scriptContent, absPath)
+				}
 				if strings.Contains(relPath, "tools/runner/index.html") { // Apply only to the specific test
 					scriptContent = `console.log("INLINE SCRIPT RUNNING");` + scriptContent
 				}
@@ -586,6 +589,9 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 				s, err := ioutil.ReadFile(absSrc)
 				if err == nil {
 					code := string(s)
+					if scriptType(n) == "module" {
+						code = bundleModuleScript(code, absSrc)
+					}
 					if strings.Contains(src, ".sub.") {
 						code = wptSubstitute(code)
 					}
@@ -669,7 +675,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 	_, err = s.Runtime.RunString(`
 		var tests = [];
 		function done() {}
-		function test(fn, name) {
+		globalThis.test = function(fn, name) {
 			var cleaners = [];
 			var t = {
 				step_func: function(f) { return f; },
@@ -712,7 +718,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 				cleaners.forEach(function(c) { try { c(); } catch(e) {} });
 				report_result(name || "test", 1, e.message + "\nStack: " + e.stack);
 			}
-		}
+		};
 		function assert_true(val, msg) {
 			if (!val) throw new Error("Assertion failed: " + (msg || "expected true, got " + val));
 		}
@@ -850,6 +856,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 				name = fn;
 			}
 			return {
+				add_cleanup: function(f) {},
 				step: function(f) { try { f.call(this, this); } catch(e) { report_result(name, 1, e.message); } },
 				done: function() { report_result(name, 0, ""); },
 				step_func: function(f) { return f; },
@@ -990,6 +997,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 			t.Logf("Skip empty script %d (%s)", i, sc.name)
 			continue
 		}
+		s.registerDocumentIDs()
 		if sn := scriptNode(sc.node); sn != nil && !s.isConnectedToDocument(sn) {
 			t.Logf("Skipping script %d (%s): no longer connected", i, sc.name)
 			continue
@@ -1048,15 +1056,19 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 				return
 			}
 			if err != nil {
-				result.ScriptErrors++
 				msg := fmt.Sprintf("Script %d (%s) ERROR: %v", i, sc.name, err)
-				if result.Error == "" {
-					result.Error = msg
-				}
-				if opts.reportOnly {
-					t.Logf("%s", msg)
+				if !hasHarness && strings.Contains(relPath, "-crash") {
+					t.Logf("Ignoring script error in crash-only test: %s", msg)
 				} else {
-					t.Errorf("%s", msg)
+					result.ScriptErrors++
+					if result.Error == "" {
+						result.Error = msg
+					}
+					if opts.reportOnly {
+						t.Logf("%s", msg)
+					} else {
+						t.Errorf("%s", msg)
+					}
 				}
 			}
 		}()
@@ -2344,4 +2356,52 @@ func flattenItems(prefix string, val interface{}, result map[string]interface{})
 			flattenItems(newPrefix, v, result)
 		}
 	}
+}
+
+func scriptType(n *html.Node) string {
+	for _, a := range n.Attr {
+		if strings.EqualFold(a.Key, "type") {
+			return strings.ToLower(strings.TrimSpace(a.Val))
+		}
+	}
+	return ""
+}
+
+var reModuleImport = regexp.MustCompile(`(?m)^\s*import\s+(?:\{[^}]*\}|\*\s+as\s+[A-Za-z_$][\w$]*|[A-Za-z_$][\w$]*)\s+from\s+['"]([^'"]+)['"]\s*;?\s*$`)
+
+func bundleModuleScript(code, sourcePath string) string {
+	seen := make(map[string]bool)
+	var load func(string) string
+	load = func(src string) string {
+		if seen[src] {
+			return ""
+		}
+		seen[src] = true
+		var abs string
+		if strings.HasPrefix(src, "/") {
+			abs = filepath.Join(wptRoot, src)
+		} else {
+			abs = filepath.Join(filepath.Dir(sourcePath), src)
+		}
+		b, err := ioutil.ReadFile(abs)
+		if err != nil {
+			return ""
+		}
+		return stripModuleSyntax(string(b), abs, load)
+	}
+	return stripModuleSyntax(code, sourcePath, load)
+}
+
+func stripModuleSyntax(code, sourcePath string, load func(string) string) string {
+	code = reModuleImport.ReplaceAllStringFunc(code, func(m string) string {
+		sub := reModuleImport.FindStringSubmatch(m)
+		if len(sub) < 2 {
+			return ""
+		}
+		return load(sub[1]) + "\n"
+	})
+	code = regexp.MustCompile(`(?m)^\s*export\s+default\s+`).ReplaceAllString(code, "")
+	code = regexp.MustCompile(`(?m)^\s*export\s+`).ReplaceAllString(code, "")
+	code = regexp.MustCompile(`(?m)^\s*import\s+.*$`).ReplaceAllString(code, "")
+	return code
 }

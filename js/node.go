@@ -272,7 +272,10 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 
 	if id := n.Attr("id"); id != "" {
 		if doc := n.OwnerDocument(); doc != nil && !doc.IsSecondary {
-			js.Runtime.GlobalObject().Set(id, obj)
+			global := js.Runtime.GlobalObject()
+			if existing := global.Get(id); existing == nil || goja.IsUndefined(existing) {
+				global.Set(id, obj)
+			}
 		}
 	}
 
@@ -1003,6 +1006,7 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		js.checkPreInsertionValidity(n, other, nil, false, false)
 
 		js.applyDeclarativeShadowRoots(other)
+		js.noteStyleInsertionBeforeInsert(other)
 		oldDoc := other.OwnerDocument()
 		n.AppendChild(other)
 		js.handleSubtreeAdoption(other, oldDoc)
@@ -1057,6 +1061,7 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		js.checkPreInsertionValidity(n, newNode, refNode, false, false)
 
 		js.applyDeclarativeShadowRoots(newNode)
+		js.noteStyleInsertionBeforeInsert(newNode)
 		oldDoc := newNode.OwnerDocument()
 		n.InsertBefore(newNode, refNode)
 		js.handleSubtreeAdoption(newNode, oldDoc)
@@ -2178,7 +2183,10 @@ func (js *JS) handleSubtreeAdoption(root *nodes.Node, oldDoc *nodes.Node) {
 		return
 	}
 	newDoc := root.OwnerDocument()
-	if oldDoc == nil || newDoc == nil || oldDoc == newDoc || oldDoc.IsSecondary || newDoc.IsSecondary {
+	if oldDoc == nil || newDoc == nil || oldDoc == newDoc || newDoc.IsSecondary {
+		return
+	}
+	if newDoc == js.Root && oldDoc.IsSecondary {
 		return
 	}
 	var walk func(n *nodes.Node)

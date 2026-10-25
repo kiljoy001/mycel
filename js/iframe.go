@@ -302,3 +302,43 @@ func frameInlineSize(frame *nodes.Node, prop string) string {
 	}
 	return ""
 }
+
+func (js *JS) refreshSubdocumentStyles(doc *nodes.Node) {
+	if doc == nil {
+		return
+	}
+	w, h := doc.Map.ViewportWidth, doc.Map.ViewportHeight
+	if w <= 0 {
+		w = style.WindowWidth
+	}
+	if h <= 0 {
+		h = style.WindowHeight
+	}
+	oldW, oldH := style.WindowWidth, style.WindowHeight
+	oldMW, oldMH := style.MediaValues["width"], style.MediaValues["height"]
+	style.WindowWidth, style.WindowHeight = w, h
+	style.MediaValues["width"] = strconv.Itoa(w) + "px"
+	style.MediaValues["height"] = strconv.Itoa(h) + "px"
+	defer func() {
+		style.WindowWidth, style.WindowHeight = oldW, oldH
+		style.MediaValues["width"], style.MediaValues["height"] = oldMW, oldMH
+	}()
+	csss := js.collectDocumentStyles(doc)
+	nodeMap := make(map[*html.Node]style.Map)
+	for _, cssText := range csss {
+		nm, err := style.FetchNodeMap(doc.DomSubtree, cssText)
+		if err != nil {
+			continue
+		}
+		style.MergeNodeMaps(nodeMap, nm)
+	}
+	registry := map[string]style.RegisteredProperty(nil)
+	for _, mp := range nodeMap {
+		if len(mp.Registered) > 0 {
+			registry = mp.Registered
+			break
+		}
+	}
+	inherited := style.Map{Registered: registry, ViewportWidth: w, ViewportHeight: h}
+	js.applyComputedStyles(doc, inherited, nodeMap)
+}
