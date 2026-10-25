@@ -77,6 +77,7 @@ type JS struct {
 	adoptedSheetNodes         map[*nodes.Node]bool
 	inlinePropertyBaseURL     map[*nodes.Node]map[string]string
 	adoptedSheetArrays        map[*nodes.Node]*goja.Object
+	loadedStyleLinks          map[*nodes.Node]bool
 	nonceValues               map[*nodes.Node]string
 	collectionCache           map[string]goja.Value
 	ariaSingle                map[*nodes.Node]map[string]*nodes.Node

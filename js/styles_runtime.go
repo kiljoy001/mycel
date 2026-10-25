@@ -175,14 +175,18 @@ func (js *JS) collectDocumentStyles(doc *nodes.Node) []string {
 				return
 			}
 			if ct.IsCSS() {
-				csss = append(csss, string(buf))
+				if js.isInitialNode(n) || js.loadedStyleLink(n) {
+					csss = append(csss, string(buf))
+				}
 				js.dispatchLinkEvent(n, "load")
 				return
 			}
 			lp := strings.ToLower(u.Path)
 			trimmed := strings.TrimSpace(string(buf))
 			if ct.IsEmpty() && (strings.HasSuffix(lp, ".css") || strings.HasPrefix(trimmed, "/*")) {
-				csss = append(csss, string(buf))
+				if js.isInitialNode(n) || js.loadedStyleLink(n) {
+					csss = append(csss, string(buf))
+				}
 				js.dispatchLinkEvent(n, "load")
 				return
 			}
@@ -382,7 +386,18 @@ func (js *JS) dispatchLinkEvent(n *nodes.Node, eventType string) {
 	if target == nil || goja.IsNull(target) || goja.IsUndefined(target) {
 		return
 	}
-	fire := func() { js.TriggerEvent(target.ToObject(js.Runtime), eventType) }
+	fire := func() {
+		if eventType == "load" {
+			js.mu.Lock()
+			if js.loadedStyleLinks == nil {
+				js.loadedStyleLinks = make(map[*nodes.Node]bool)
+			}
+			js.loadedStyleLinks[n] = true
+			js.mu.Unlock()
+			js.markDirty()
+		}
+		js.TriggerEvent(target.ToObject(js.Runtime), eventType)
+	}
 	if timerVal := js.Runtime.Get("setTimeout"); timerVal != nil && !goja.IsUndefined(timerVal) {
 		if timer, ok := goja.AssertFunction(timerVal); ok {
 			if _, err := timer(goja.Undefined(), js.Runtime.ToValue(fire), js.Runtime.ToValue(0)); err == nil {
@@ -2306,4 +2321,10 @@ func canonicalizeInlineSerializedValue(prop, val string) string {
 		return "attr(" + inner + ")"
 	})
 	return v
+}
+
+func (js *JS) loadedStyleLink(n *nodes.Node) bool {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	return js.loadedStyleLinks[n]
 }

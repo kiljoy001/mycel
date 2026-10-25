@@ -1009,6 +1009,9 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		js.noteStyleInsertionBeforeInsert(other)
 		oldDoc := other.OwnerDocument()
 		n.AppendChild(other)
+		if other.Type() == html.ElementNode && strings.EqualFold(other.Data(), "link") {
+			js.refreshDocumentStyles()
+		}
 		js.handleSubtreeAdoption(other, oldDoc)
 		js.maybeExecuteInsertedNode(other)
 		js.applyDeclarativeShadowRoots(other)
@@ -1064,6 +1067,9 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		js.noteStyleInsertionBeforeInsert(newNode)
 		oldDoc := newNode.OwnerDocument()
 		n.InsertBefore(newNode, refNode)
+		if newNode.Type() == html.ElementNode && strings.EqualFold(newNode.Data(), "link") {
+			js.refreshDocumentStyles()
+		}
 		js.handleSubtreeAdoption(newNode, oldDoc)
 		js.maybeExecuteInsertedNode(newNode)
 		js.applyDeclarativeShadowRoots(newNode)
