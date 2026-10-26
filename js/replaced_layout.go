@@ -686,7 +686,46 @@ func containingBlockContentSize(parent *nodes.Node, vertical bool) (float64, boo
 	if parent == nil {
 		return 0, false
 	}
+	if hasIntrinsicSizingKeyword(parent) {
+		bw, bh, ok := intrinsicBorderBoxSize(parent)
+		if ok {
+			if vertical {
+				f := float64(bh) - float64(parent.Map.VerticalPadding()+parent.Map.VerticalBorder())
+				if f < 0 {
+					f = 0
+				}
+				return f, true
+			}
+			f := float64(bw) - float64(parent.Map.HorizontalPadding()+parent.Map.HorizontalBorder())
+			if f < 0 {
+				f = 0
+			}
+			return f, true
+		}
+	}
 	prop := "width"
+	if vertical {
+		prop = "height"
+	}
+	rawParentSize := normalizeSizingValue(rawPropertyValue(parent, prop))
+	pos := strings.ToLower(strings.TrimSpace(parent.Css("position")))
+	if (rawParentSize == "" || rawParentSize == "auto" || rawParentSize == "initial") &&
+		(pos == "absolute" || pos == "fixed") {
+		if bw, bh, ok := elementBoxSizeInternal(parent, false); ok {
+			if vertical {
+				f := float64(bh) - float64(parent.Map.VerticalPadding()+parent.Map.VerticalBorder())
+				if f < 0 {
+					f = 0
+				}
+				return f, true
+			}
+			f := float64(bw) - float64(parent.Map.HorizontalPadding()+parent.Map.HorizontalBorder())
+			if f < 0 {
+				f = 0
+			}
+			return f, true
+		}
+	}
 	if vertical {
 		prop = "height"
 	}
@@ -800,9 +839,15 @@ func absoluteFillSize(n *nodes.Node) (int, int, bool) {
 	if parent == nil {
 		return 0, 0, false
 	}
-	wRaw := strings.TrimSpace(n.Css("width"))
-	hRaw := strings.TrimSpace(n.Css("height"))
-	if !(wRaw == "" || strings.EqualFold(wRaw, "auto")) || !(hRaw == "" || strings.EqualFold(hRaw, "auto")) {
+	wRaw := normalizeSizingValue(n.Css("width"))
+	hRaw := normalizeSizingValue(n.Css("height"))
+	if strings.EqualFold(normalizeSizingValue(rawPropertyValue(n, "width")), "initial") {
+		wRaw = "auto"
+	}
+	if strings.EqualFold(normalizeSizingValue(rawPropertyValue(n, "height")), "initial") {
+		hRaw = "auto"
+	}
+	if !(wRaw == "" || wRaw == "auto" || wRaw == "initial") || !(hRaw == "" || hRaw == "auto" || hRaw == "initial") {
 		return 0, 0, false
 	}
 	left, right := strings.TrimSpace(insetValue(n, "left")), strings.TrimSpace(insetValue(n, "right"))
@@ -945,7 +990,7 @@ func flexLineStretchSize(n *nodes.Node, vertical bool) (float64, bool) {
 		if c == nil || c.Type() != html.ElementNode || c == n {
 			continue
 		}
-		w, h, ok := elementBoxSize(c)
+		w, h, ok := elementBoxSizeInternal(c, false)
 		if !ok {
 			continue
 		}
@@ -1222,7 +1267,26 @@ func intrinsicChildSize(n *nodes.Node) (float64, float64, bool) {
 	var cw, lineW, ch float64
 	found := false
 	for _, c := range n.Children {
-		if c == nil || c.Type() != html.ElementNode {
+		if c == nil {
+			continue
+		}
+		if c.Type() == html.TextNode {
+			if strings.TrimSpace(c.Text) == "" {
+				continue
+			}
+			minC, maxC, th := intrinsicTextSizes(c, c.Text)
+			_ = minC
+			lineW += maxC
+			if lineW > cw {
+				cw = lineW
+			}
+			if th > ch {
+				ch = th
+			}
+			found = true
+			continue
+		}
+		if c.Type() != html.ElementNode {
 			continue
 		}
 		var w, h float64
@@ -1251,10 +1315,16 @@ func intrinsicChildSize(n *nodes.Node) (float64, float64, bool) {
 			}
 		}
 		if !ok || (w == 0 && h == 0) {
-			var wok, hok bool
-			w, wok = declaredBoxSize(c, false)
-			h, hok = declaredBoxSize(c, true)
-			ok = wok || hok
+			if hasIntrinsicSizingKeyword(c) {
+				_, maxC, ch, _, cok := intrinsicBoxContribution(c)
+				w, h, ok = maxC, ch, cok
+			}
+			if !ok {
+				var wok, hok bool
+				w, wok = declaredBoxSize(c, false)
+				h, hok = declaredBoxSize(c, true)
+				ok = wok || hok
+			}
 		}
 		if !ok {
 			w, h, ok = intrinsicChildSize(c)
@@ -1263,12 +1333,13 @@ func intrinsicChildSize(n *nodes.Node) (float64, float64, bool) {
 			ok = true
 		}
 		if strings.EqualFold(strings.TrimSpace(c.Css("width")), "stretch") {
-			if iw, _, iok := intrinsicChildSize(c); iok {
+			if _, iw, _, _, iok := intrinsicBoxContribution(c); iok {
 				w = iw
 			}
 		}
 		if strings.EqualFold(strings.TrimSpace(c.Css("height")), "stretch") {
-			if _, ih, iok := intrinsicChildSize(c); iok {
+			_, _, ih, _, iok := intrinsicBoxContribution(c)
+			if iok {
 				h = ih
 			}
 		}
@@ -1299,6 +1370,10 @@ func intrinsicChildSize(n *nodes.Node) (float64, float64, bool) {
 }
 
 func elementBoxSize(n *nodes.Node) (int, int, bool) {
+	return elementBoxSizeInternal(n, true)
+}
+
+func elementBoxSizeInternal(n *nodes.Node, allowFlexStretch bool) (int, int, bool) {
 	if n == nil {
 		return 0, 0, false
 	}
@@ -1316,6 +1391,12 @@ func elementBoxSize(n *nodes.Node) (int, int, bool) {
 			return int(math.Round(cw + float64(n.Map.HorizontalPadding()+n.Map.HorizontalBorder()))),
 				int(math.Round(ch + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder()))), true
 		}
+	}
+	if w, h, ok := replacedKeywordBoxSize(n); ok {
+		return int(math.Round(w)), int(math.Round(h)), true
+	}
+	if w, h, ok := intrinsicBorderBoxSize(n); ok {
+		return w, h, true
 	}
 	if blockW, okW := blockStretchSize(n, false); okW {
 		blockH, okH := blockStretchSize(n, true)
@@ -1345,13 +1426,15 @@ func elementBoxSize(n *nodes.Node) (int, int, bool) {
 			return int(math.Round(w)), int(math.Round(h)), true
 		}
 	}
-	if fh, ok := flexLineStretchSize(n, true); ok {
-		w, _ := declaredBoxSize(n, false)
-		return int(math.Round(w)), int(math.Round(fh)), true
-	}
-	if fw, ok := flexLineStretchSize(n, false); ok {
-		h, _ := declaredBoxSize(n, true)
-		return int(math.Round(fw)), int(math.Round(h)), true
+	if allowFlexStretch {
+		if fh, ok := flexLineStretchSize(n, true); ok {
+			w, _ := declaredBoxSize(n, false)
+			return int(math.Round(w)), int(math.Round(fh)), true
+		}
+		if fw, ok := flexLineStretchSize(n, false); ok {
+			h, _ := declaredBoxSize(n, true)
+			return int(math.Round(fw)), int(math.Round(h)), true
+		}
 	}
 	blockLevel := display == "" || display == "block" || display == "flow-root" || display == "list-item"
 	tag := strings.ToLower(n.Data())
@@ -1614,8 +1697,10 @@ func insetShorthandSides(n *nodes.Node) map[string]string {
 
 func insetValue(n *nodes.Node, side string) string {
 	v := strings.TrimSpace(n.Css(side))
-	if v == "" {
-		v = insetShorthandSides(n)[side]
+	if strings.TrimSpace(rawPropertyValue(n, side)) == "" {
+		if sv := insetShorthandSides(n)[side]; sv != "" {
+			v = sv
+		}
 	}
 	return v
 }
