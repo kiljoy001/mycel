@@ -3867,8 +3867,18 @@ func (cs Map) cssInternal(propName string) string {
 		}
 	}
 	if strings.Contains(val, "calc-size(") {
-		if f, _, ok := ResolveCalcSize(&cs, propName, val); ok {
-			val = FormatCalcSizePx(f)
+		resolveCalcSize := propName != "flex-basis"
+		if resolveCalcSize && (propName == "width" || propName == "height") && cs.DomTree != nil {
+			if p, ok := cs.DomTree.Parent(); ok {
+				if strings.Contains(strings.ToLower(p.Style().Css("display")), "flex") {
+					resolveCalcSize = false
+				}
+			}
+		}
+		if resolveCalcSize {
+			if f, _, ok := ResolveCalcSize(&cs, propName, val); ok {
+				val = FormatCalcSizePx(f)
+			}
 		}
 	}
 	if val == "" && strings.HasPrefix(propName, "border-") && strings.HasSuffix(propName, "-color") {

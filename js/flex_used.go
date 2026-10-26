@@ -80,6 +80,10 @@ func flexBasisKeyword(n *nodes.Node, kw string, container float64) (float64, boo
 }
 
 func resolveFlexCalcSize(n *nodes.Node, value string) (float64, bool) {
+	return resolveFlexCalcSizeMode(n, value, false)
+}
+
+func resolveFlexCalcSizeMode(n *nodes.Node, value string, asWidth bool) (float64, bool) {
 	low := strings.ToLower(strings.TrimSpace(value))
 	if !strings.HasPrefix(low, "calc-size(") || !strings.HasSuffix(value, ")") {
 		return 0, false
@@ -93,7 +97,7 @@ func resolveFlexCalcSize(n *nodes.Node, value string) (float64, bool) {
 	container := flexContainerWidth(n)
 	var base float64
 	if strings.HasPrefix(strings.ToLower(basis), "calc-size(") {
-		f, ok := resolveFlexCalcSize(n, basis)
+		f, ok := resolveFlexCalcSizeMode(n, basis, asWidth)
 		if !ok {
 			return 0, false
 		}
@@ -103,11 +107,13 @@ func resolveFlexCalcSize(n *nodes.Node, value string) (float64, bool) {
 	} else if strings.EqualFold(basis, "auto") || strings.EqualFold(basis, "any") {
 		if strings.EqualFold(basis, "any") {
 			base = 0
+		} else if asWidth {
+			_, base = flexTextMetrics(n)
 		} else {
 			w := strings.TrimSpace(n.Css("width"))
 			if w != "" && !strings.EqualFold(w, "auto") {
 				if strings.Contains(strings.ToLower(w), "calc-size(") {
-					base, _ = resolveFlexCalcSize(n, w)
+					base, _ = resolveFlexCalcSizeMode(n, w, true)
 				} else if f, _, err := style.ParseLength(&n.Map, w); err == nil {
 					base = f
 				}
@@ -160,7 +166,7 @@ func flexItemUsedWidth(n *nodes.Node) (string, bool) {
 	if basis == "" || strings.EqualFold(basis, "auto") {
 		if width != "" && !strings.EqualFold(width, "auto") {
 			if strings.Contains(strings.ToLower(width), "calc-size(") {
-				if f, ok := resolveFlexCalcSize(n, width); ok {
+				if f, ok := resolveFlexCalcSizeMode(n, width, true); ok {
 					return style.FormatCalcSizePx(f), true
 				}
 				return "", false
@@ -222,6 +228,10 @@ func flexBasisKeywordHeight(n *nodes.Node, kw string, container float64) (float6
 }
 
 func resolveFlexCalcSizeHeight(n *nodes.Node, value string) (float64, bool) {
+	return resolveFlexCalcSizeHeightMode(n, value, false)
+}
+
+func resolveFlexCalcSizeHeightMode(n *nodes.Node, value string, asHeight bool) (float64, bool) {
 	low := strings.ToLower(strings.TrimSpace(value))
 	if !strings.HasPrefix(low, "calc-size(") || !strings.HasSuffix(value, ")") {
 		return 0, false
@@ -234,7 +244,7 @@ func resolveFlexCalcSizeHeight(n *nodes.Node, value string) (float64, bool) {
 	container := flexContainerHeight(n)
 	var base float64
 	if strings.HasPrefix(strings.ToLower(basis), "calc-size(") {
-		f, ok := resolveFlexCalcSizeHeight(n, basis)
+		f, ok := resolveFlexCalcSizeHeightMode(n, basis, asHeight)
 		if !ok {
 			return 0, false
 		}
@@ -244,15 +254,19 @@ func resolveFlexCalcSizeHeight(n *nodes.Node, value string) (float64, bool) {
 	} else if strings.EqualFold(basis, "any") {
 		base = 0
 	} else if strings.EqualFold(basis, "auto") {
-		h := strings.TrimSpace(n.Css("height"))
-		if h != "" && !strings.EqualFold(h, "auto") {
-			if strings.Contains(strings.ToLower(h), "calc-size(") {
-				base, _ = resolveFlexCalcSizeHeight(n, h)
-			} else if f, _, err := style.ParseLength(&n.Map, h); err == nil {
-				base = f
-			}
-		} else {
+		if asHeight {
 			base = flexTextHeight(n)
+		} else {
+			h := strings.TrimSpace(n.Css("height"))
+			if h != "" && !strings.EqualFold(h, "auto") {
+				if strings.Contains(strings.ToLower(h), "calc-size(") {
+					base, _ = resolveFlexCalcSizeHeightMode(n, h, true)
+				} else if f, _, err := style.ParseLength(&n.Map, h); err == nil {
+					base = f
+				}
+			} else {
+				base = flexTextHeight(n)
+			}
 		}
 	} else if strings.HasSuffix(basis, "%") {
 		if pct, err := strconv.ParseFloat(strings.TrimSuffix(basis, "%"), 64); err == nil {
@@ -300,7 +314,7 @@ func flexItemUsedHeight(n *nodes.Node) (string, bool) {
 	if basis == "" || strings.EqualFold(basis, "auto") {
 		if height != "" && !strings.EqualFold(height, "auto") {
 			if strings.Contains(strings.ToLower(height), "calc-size(") {
-				if f, ok := resolveFlexCalcSizeHeight(n, height); ok {
+				if f, ok := resolveFlexCalcSizeHeightMode(n, height, true); ok {
 					return style.FormatCalcSizePx(f), true
 				}
 				return "", false

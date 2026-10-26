@@ -114,6 +114,15 @@ func (cs Map) IntrinsicSize(prop, keyword string) (float64, bool) {
 		}
 		return 0, true
 	case "min-content", "max-content", "fit-content":
+		if cs.DomTree != nil {
+			if provider, ok := cs.DomTree.(interface {
+				IntrinsicSize(string, string) (float64, bool)
+			}); ok {
+				if f, ok := provider.IntrinsicSize(prop, kw); ok {
+					return f, true
+				}
+			}
+		}
 		if f, ok := cs.pseudoSize(prop); ok {
 			return f, true
 		}

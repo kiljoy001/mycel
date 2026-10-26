@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"strings"
+	"unicode/utf8"
 
 	log "github.com/psilva261/mycel/logger"
 	"github.com/psilva261/mycel/style"
@@ -492,6 +493,99 @@ func (n *Node) FindAll(tag string) (cs []*Node) {
 	}
 
 	return
+}
+
+// IntrinsicSize reports the intrinsic size contribution for an intrinsic
+// sizing keyword. It uses the element's text content and, for block children,
+// their specified content size.
+func (n *Node) IntrinsicSize(prop, keyword string) (float64, bool) {
+	if n == nil {
+		return 0, false
+	}
+	kw := strings.ToLower(strings.TrimSpace(keyword))
+	if kw != "min-content" && kw != "max-content" && kw != "fit-content" {
+		return 0, false
+	}
+	vertical := prop == "height" || prop == "min-height" || prop == "max-height" ||
+		prop == "block-size" || prop == "min-block-size" || prop == "max-block-size"
+	if prop == "flex-basis" {
+		if p, ok := n.Parent(); ok {
+			vertical = strings.Contains(strings.ToLower(p.Style().Css("flex-direction")), "column")
+		}
+	}
+	base := 0.0
+	pseudoProp := "width"
+	if vertical {
+		pseudoProp = "height"
+	}
+	for _, decls := range []map[string]style.Declaration{n.BeforeDeclarations, n.AfterDeclarations} {
+		if d, ok := decls[pseudoProp]; ok {
+			if f, _, err := style.ParseLength(&n.Map, d.Val); err == nil && f > 0 {
+				return f, true
+			}
+		}
+	}
+	if vertical {
+		if f, ok := n.ContentSize("height"); ok && f > 0 {
+			base = f
+		} else if strings.TrimSpace(n.TextContent()) != "" {
+			base = n.Map.FontSize()
+		}
+	} else {
+		text := strings.Join(strings.Fields(n.TextContent()), " ")
+		if text != "" {
+			ch := n.Map.FontSize()
+			if ch <= 0 {
+				ch = style.FontBaseSize
+			}
+			if !strings.Contains(strings.ToLower(n.Css("font-family")), "ahem") {
+				ch *= 0.5
+			}
+			maxW := float64(utf8.RuneCountInString(text)) * ch
+			minW := 0.0
+			for _, word := range strings.Fields(text) {
+				if w := float64(utf8.RuneCountInString(word)) * ch; w > minW {
+					minW = w
+				}
+			}
+			switch kw {
+			case "min-content":
+				base = minW
+			case "max-content":
+				base = maxW
+			case "fit-content":
+				avail := float64(style.WindowWidth)
+				if p, ok := n.Parent(); ok {
+					if w := p.Style().Width(); w > 0 {
+						avail = float64(w)
+					}
+				}
+				base = avail
+				if base < minW {
+					base = minW
+				}
+				if base > maxW {
+					base = maxW
+				}
+			}
+			return base, true
+		}
+		if f, ok := n.ContentSize("width"); ok {
+			base = f
+		}
+	}
+	if kw == "fit-content" && !vertical {
+		avail := float64(style.WindowWidth)
+		if p, ok := n.Parent(); ok {
+			if w := p.Style().Width(); w > 0 {
+				avail = float64(w)
+			}
+		}
+		if base > avail {
+			base = avail
+		}
+	}
+	return base, true
 }
 
 // ContentSize reports the intrinsic content size of an element's children.
