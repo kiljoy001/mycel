@@ -4008,10 +4008,13 @@ func resolveComputedPercentage(n *nodes.Node, prop, val string) string {
 	}
 	baseProp := ""
 	switch prop {
-	case "width", "min-width", "max-width":
+	case "width":
 		baseProp = "width"
-	case "height", "min-height", "max-height":
+	case "height":
 		baseProp = "height"
+	case "min-width", "max-width", "min-height", "max-height",
+		"min-inline-size", "max-inline-size", "min-block-size", "max-block-size":
+		return val
 	case "top", "bottom":
 		pct, err := strconv.ParseFloat(strings.TrimSuffix(v, "%"), 64)
 		if err != nil {

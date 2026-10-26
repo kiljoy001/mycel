@@ -646,8 +646,21 @@ func borderSideWidth(n *nodes.Node, side string) float64 {
 	if n == nil {
 		return 0
 	}
+	if bw := strings.ToLower(strings.TrimSpace(n.Css("border-" + side + "-width"))); bw != "" {
+		switch bw {
+		case "thin":
+			return 1
+		case "medium":
+			return 3
+		case "thick":
+			return 5
+		}
+	}
 	if f, _, err := style.ParseLength(&n.Map, n.Css("border-"+side+"-width")); err == nil && f > 0 {
 		return f
+	}
+	if bs := strings.ToLower(strings.TrimSpace(n.Css("border-" + side + "-style"))); bs != "" && bs != "none" && bs != "hidden" {
+		return 3
 	}
 	for _, prop := range []string{"border-" + side, "border"} {
 		fields := strings.Fields(strings.TrimSpace(n.Css(prop)))
@@ -961,7 +974,27 @@ func blockStretchMargins(n *nodes.Node, vertical bool) float64 {
 	return total
 }
 
+func flexItemAlignStretches(n *nodes.Node) bool {
+	if n == nil {
+		return false
+	}
+	self := strings.ToLower(strings.TrimSpace(n.Css("align-self")))
+	if self != "" && self != "auto" {
+		return self == "stretch"
+	}
+	p := n.ParentNode()
+	if p == nil {
+		return false
+	}
+	align := strings.ToLower(strings.TrimSpace(p.Css("align-items")))
+	return align == "" || align == "normal" || align == "stretch"
+}
+
 func flexLineStretchSize(n *nodes.Node, vertical bool) (float64, bool) {
+	return flexLineCrossSize(n, vertical, false)
+}
+
+func flexLineCrossSize(n *nodes.Node, vertical bool, allowAuto bool) (float64, bool) {
 	if n == nil {
 		return 0, false
 	}
@@ -969,7 +1002,8 @@ func flexLineStretchSize(n *nodes.Node, vertical bool) (float64, bool) {
 	if vertical {
 		prop = "height"
 	}
-	if !strings.EqualFold(strings.TrimSpace(n.Css(prop)), "stretch") {
+	raw := strings.ToLower(strings.TrimSpace(rawPropertyValue(n, prop)))
+	if !strings.EqualFold(strings.TrimSpace(n.Css(prop)), "stretch") && !(allowAuto && (raw == "" || raw == "auto")) {
 		return 0, false
 	}
 	parent := n.ParentNode()
@@ -985,25 +1019,103 @@ func flexLineStretchSize(n *nodes.Node, vertical bool) (float64, bool) {
 	if vertical == column {
 		return 0, false
 	}
-	line := 0.0
+	mainVertical := column
+	mainSpace, haveMain := containingBlockContentSize(parent, mainVertical)
+	items := make([]*nodes.Node, 0, len(parent.Children))
 	for _, c := range parent.Children {
-		if c == nil || c.Type() != html.ElementNode || c == n {
-			continue
-		}
-		w, h, ok := elementBoxSizeInternal(c, false)
-		if !ok {
-			continue
-		}
-		v := h
-		if !vertical {
-			v = w
-		}
-		if float64(v) > line {
-			line = float64(v)
+		if c != nil && c.Type() == html.ElementNode {
+			items = append(items, c)
 		}
 	}
-	if line > 0 {
-		return line, true
+	if len(items) == 0 {
+		return 0, false
+	}
+	mainSize := func(c *nodes.Node) float64 {
+		if f, ok := declaredBoxSize(c, mainVertical); ok {
+			return f
+		}
+		if mainVertical {
+			if _, _, h, ok := intrinsicContentLimits(c); ok {
+				return h + float64(c.Map.VerticalPadding()+c.Map.VerticalBorder())
+			}
+			return float64(c.Map.VerticalPadding() + c.Map.VerticalBorder())
+		}
+		if w, _, _, ok := intrinsicContentLimits(c); ok {
+			return w + float64(c.Map.HorizontalPadding()+c.Map.HorizontalBorder())
+		}
+		return float64(c.Map.HorizontalPadding() + c.Map.HorizontalBorder())
+	}
+	wrap := strings.Contains(strings.ToLower(parent.Css("flex-wrap")), "wrap")
+	lineOf := make(map[*nodes.Node]int, len(items))
+	line, used := 0, 0.0
+	for _, c := range items {
+		if wrap {
+			m := mainSize(c)
+			if mainVertical {
+				m += replacedSideLength(c, "margin-top") + replacedSideLength(c, "margin-bottom")
+			} else {
+				m += replacedSideLength(c, "margin-left") + replacedSideLength(c, "margin-right")
+			}
+			if used > 0 && haveMain && used+m > mainSpace+0.5 {
+				line++
+				used = 0
+			}
+			used += m
+		}
+		lineOf[c] = line
+	}
+	lineSizes := make([]float64, line+1)
+	targetLine := lineOf[n]
+	for _, c := range items {
+		if c == n || lineOf[c] != targetLine {
+			continue
+		}
+		cross := 0.0
+		if vertical {
+			if f, ok := declaredBoxSize(c, true); ok {
+				cross = f
+			} else if _, _, h, ok := intrinsicContentLimits(c); ok {
+				cross = h + float64(c.Map.VerticalPadding()+c.Map.VerticalBorder())
+			}
+			cross += replacedSideLength(c, "margin-top") + replacedSideLength(c, "margin-bottom")
+		} else {
+			if f, ok := declaredBoxSize(c, false); ok {
+				cross = f
+			} else if w, _, _, ok := intrinsicContentLimits(c); ok {
+				cross = w + float64(c.Map.HorizontalPadding()+c.Map.HorizontalBorder())
+			}
+			cross += replacedSideLength(c, "margin-left") + replacedSideLength(c, "margin-right")
+		}
+		if cross > lineSizes[targetLine] {
+			lineSizes[targetLine] = cross
+		}
+	}
+	if !wrap {
+		avail, ok := containingBlockContentSize(parent, vertical)
+		if !ok && vertical {
+			avail, ok = parentMaxContentSize(parent, true)
+		}
+		if ok {
+			if vertical {
+				avail -= replacedSideLength(n, "margin-top") + replacedSideLength(n, "margin-bottom")
+			} else {
+				avail -= replacedSideLength(n, "margin-left") + replacedSideLength(n, "margin-right")
+			}
+			if avail >= 0 {
+				return avail, true
+			}
+		}
+	}
+	if lineSizes[targetLine] > 0 {
+		return lineSizes[targetLine], true
+	}
+	if column {
+		if avail, ok := containingBlockContentSize(parent, false); ok {
+			return avail, true
+		}
+	}
+	if _, _, h, ok := intrinsicContentLimits(n); ok {
+		return h + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder()), true
 	}
 	return 0, false
 }
@@ -1366,6 +1478,9 @@ func intrinsicChildSize(n *nodes.Node) (float64, float64, bool) {
 		}
 		ch += h
 	}
+	if lineW > cw {
+		cw = lineW
+	}
 	return cw, ch, found
 }
 
@@ -1423,6 +1538,10 @@ func elementBoxSizeInternal(n *nodes.Node, allowFlexStretch bool) (int, int, boo
 			if dh, hok := declaredBoxSize(n, true); hok {
 				h = dh
 			}
+			w = applyDeclaredBoxConstraint(n, "min-width", w, false)
+			w = applyDeclaredBoxConstraint(n, "max-width", w, false)
+			h = applyDeclaredBoxConstraint(n, "min-height", h, true)
+			h = applyDeclaredBoxConstraint(n, "max-height", h, true)
 			return int(math.Round(w)), int(math.Round(h)), true
 		}
 	}
@@ -1434,6 +1553,31 @@ func elementBoxSizeInternal(n *nodes.Node, allowFlexStretch bool) (int, int, boo
 		if fw, ok := flexLineStretchSize(n, false); ok {
 			h, _ := declaredBoxSize(n, true)
 			return int(math.Round(fw)), int(math.Round(h)), true
+		}
+		if isFlexItem(n) && flexItemAlignStretches(n) {
+			parent := n.ParentNode()
+			column := strings.Contains(strings.ToLower(parent.Css("flex-direction")), "column")
+			if !column {
+				if fh, ok := flexLineCrossSize(n, true, true); ok {
+					w, wok := declaredBoxSize(n, false)
+					if !wok {
+						if cw, _, _, cok := intrinsicContentLimits(n); cok {
+							w = cw + float64(n.Map.HorizontalPadding()+n.Map.HorizontalBorder())
+						}
+					}
+					return int(math.Round(w)), int(math.Round(fh)), true
+				}
+			} else {
+				if fw, ok := flexLineCrossSize(n, false, true); ok {
+					h, hok := declaredBoxSize(n, true)
+					if !hok {
+						if _, _, ch, cok := intrinsicContentLimits(n); cok {
+							h = ch + float64(n.Map.VerticalPadding()+n.Map.VerticalBorder())
+						}
+					}
+					return int(math.Round(fw)), int(math.Round(h)), true
+				}
+			}
 		}
 	}
 	blockLevel := display == "" || display == "block" || display == "flow-root" || display == "list-item"
@@ -1504,7 +1648,13 @@ func elementBoxSizeInternal(n *nodes.Node, allowFlexStretch bool) (int, int, boo
 	if n.Rectangular != nil {
 		r := n.Rectangular.Rect()
 		if r.Dx() != 0 || r.Dy() != 0 {
-			return r.Dx(), r.Dy(), true
+			w := float64(r.Dx())
+			h := float64(r.Dy())
+			w = applyDeclaredBoxConstraint(n, "min-width", w, false)
+			w = applyDeclaredBoxConstraint(n, "max-width", w, false)
+			h = applyDeclaredBoxConstraint(n, "min-height", h, true)
+			h = applyDeclaredBoxConstraint(n, "max-height", h, true)
+			return int(math.Round(w)), int(math.Round(h)), true
 		}
 	}
 	minW := applyDeclaredBoxConstraint(n, "min-width", 0, false)

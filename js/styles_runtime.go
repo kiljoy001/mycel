@@ -1082,11 +1082,16 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		} else if w, h, ok := style.ExpandContainIntrinsicSize(val); ok {
 			setDecl("contain-intrinsic-width", w)
 			setDecl("contain-intrinsic-height", h)
+			removeDecl(prop)
 		}
 	}
 	if prop == "flex" && val != "" {
-		for _, d := range style.ExpandShorthand(style.Declaration{Prop: "flex", Val: val}) {
-			setDecl(d.Prop, d.Val)
+		expanded := style.ExpandShorthand(style.Declaration{Prop: "flex", Val: val})
+		if len(expanded) > 0 {
+			for _, d := range expanded {
+				setDecl(d.Prop, d.Val)
+			}
+			removeDecl(prop)
 		}
 	}
 	expandedBox := strings.HasPrefix(prop, "margin-") || strings.HasPrefix(prop, "padding-")
@@ -2019,6 +2024,22 @@ func inlineSpecifiedValueRaw(decls []cssDecl, prop string) (string, bool) {
 		val, _ := splitPrioritySuffix(explicitVal)
 		return val, true
 	}
+	if allIdx < 0 && prop == "contain-intrinsic-size" {
+		w, _, okW := cascadedDeclValue(decls, "contain-intrinsic-width")
+		h, _, okH := cascadedDeclValue(decls, "contain-intrinsic-height")
+		if okW || okH {
+			if !okW {
+				w = "none"
+			}
+			if !okH {
+				h = "none"
+			}
+			if w == h {
+				return w, true
+			}
+			return w + " " + h, true
+		}
+	}
 	if allIdx < 0 && (prop == "margin" || prop == "padding") {
 		var vals [4]string
 		prio := ""
@@ -2132,7 +2153,7 @@ func isKnownInlinePropertyName(prop string) bool {
 		"font", "direction", "order", "gap", "inset", "flex", "grid", "resize", "cursor",
 		"filter", "clip", "mask", "isolation", "zoom", "appearance", "outline", "quotes",
 		"offset", "perspective", "rotate", "scale", "translate", "writing-mode",
-		"widows", "orphans":
+		"widows", "orphans", "contain", "content-visibility":
 		return true
 	}
 	return false

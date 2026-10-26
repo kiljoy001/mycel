@@ -1258,6 +1258,15 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 				}
 				return vm.ToValue(style.WindowHeight)
 			}
+			if n != nil && n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "body") &&
+				js.compatModeForDocument(n, "text/html") == "BackCompat" {
+				if ar := strings.TrimSpace(n.Css("aspect-ratio")); ar != "" && !strings.EqualFold(ar, "auto") {
+					if js.Height > 0 {
+						return vm.ToValue(js.Height)
+					}
+					return vm.ToValue(style.WindowHeight)
+				}
+			}
 			if _, h, ok := containIntrinsicClientSize(n); ok {
 				return vm.ToValue(h)
 			}

@@ -353,7 +353,7 @@ func intrinsicBoxContribution(n *nodes.Node) (minC, maxC, height float64, inline
 		}
 	}
 	contentMin, contentMax, contentH, cok := intrinsicContentLimits(n)
-	if !cok && n.Rectangular != nil {
+	if !cok && n.Rectangular != nil && !hasIntrinsicSizingKeyword(n) {
 		r := n.Rectangular.Rect()
 		contentMin, contentMax, contentH = float64(r.Dx()), float64(r.Dx()), float64(r.Dy())
 		cok = true
@@ -501,7 +501,32 @@ func constrainIntrinsicContent(n *nodes.Node, prop string, current, minC, maxC f
 		var unit string
 		var err error
 		f, unit, err = style.ParseLength(&n.Map, v)
-		if err != nil || (unit != "px" && unit != "") {
+		if err != nil {
+			return current
+		}
+		if unit == "%" {
+			vertical := strings.Contains(prop, "height")
+			avail, availOK := containingBlockAvailableContentSize(n, vertical)
+			if p := n.ParentNode(); hasIntrinsicSizingKeyword(p) {
+				if bw, bh, ok := intrinsicBorderBoxSize(p); ok {
+					if vertical {
+						avail = float64(bh) - float64(p.Map.VerticalPadding()+p.Map.VerticalBorder())
+					} else {
+						avail = float64(bw) - float64(p.Map.HorizontalPadding()+p.Map.HorizontalBorder())
+					}
+					avail -= intrinsicSideExtras(n, vertical)
+					if avail < 0 {
+						avail = 0
+					}
+					availOK = true
+				}
+			}
+			pct, pctErr := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSpace(v), "%"), 64)
+			if !availOK || pctErr != nil {
+				return current
+			}
+			f = avail * pct / 100
+		} else if unit != "px" && unit != "" {
 			return current
 		}
 	}
@@ -512,6 +537,14 @@ func constrainIntrinsicContent(n *nodes.Node, prop string, current, minC, maxC f
 		return f
 	}
 	return current
+}
+
+func definiteSizeMissing(n *nodes.Node, vertical bool) bool {
+	if n == nil {
+		return false
+	}
+	_, ok := definiteContentSize(n, vertical)
+	return !ok
 }
 
 func hasIntrinsicSizingKeyword(n *nodes.Node) bool {
@@ -634,12 +667,39 @@ func intrinsicBorderBoxSize(n *nodes.Node) (int, int, bool) {
 	contentW := math.Max(minC, 0)
 	wok := false
 	if rawW == "stretch" {
-		if bw, ok := blockStretchSize(n, false); ok {
-			contentW = bw - intrinsicBoxExtras(n, false)
-			if contentW < 0 {
-				contentW = 0
+		if isFlexItem(n) && strings.Contains(strings.ToLower(n.ParentNode().Css("flex-direction")), "column") {
+			if bw, ok := flexLineStretchSize(n, false); ok {
+				contentW = bw - intrinsicBoxExtras(n, false)
+				if contentW < 0 {
+					contentW = 0
+				}
+				wok = true
 			}
-			wok = true
+		}
+		if !wok {
+			if bw, ok := blockStretchSize(n, false); ok {
+				contentW = bw - intrinsicBoxExtras(n, false)
+				if contentW < 0 {
+					contentW = 0
+				}
+				wok = true
+			}
+		}
+		if !wok {
+			if p := n.ParentNode(); p != nil {
+				display := strings.ToLower(strings.TrimSpace(p.Css("display")))
+				float := strings.ToLower(strings.TrimSpace(p.Css("float")))
+				parentAuto := !isIntrinsicSizingKeyword(rawPropertyValue(p, "width")) && definiteSizeMissing(p, false)
+				if parentAuto && (float == "left" || float == "right" || strings.HasPrefix(display, "inline")) {
+					if _, pmax, _, ok := intrinsicContentLimits(p); ok {
+						contentW = pmax - intrinsicSideExtras(n, false)
+						if contentW < 0 {
+							contentW = 0
+						}
+						wok = true
+					}
+				}
+			}
 		}
 	}
 	switch rawW {
@@ -660,6 +720,13 @@ func intrinsicBorderBoxSize(n *nodes.Node) (int, int, bool) {
 		} else if float == "left" || float == "right" || strings.HasPrefix(display, "inline") {
 			if avail, ok := intrinsicAvailableContentSize(n, false); ok {
 				contentW = clampIntrinsic(avail, minC, maxC)
+			} else {
+				contentW = maxC
+			}
+			wok = true
+		} else if isIntrinsicSizingKeyword(rawH) {
+			if avail, ok := containingBlockAvailableContentSize(n, false); ok {
+				contentW = avail
 			} else {
 				contentW = maxC
 			}
@@ -699,7 +766,14 @@ func intrinsicBorderBoxSize(n *nodes.Node) (int, int, bool) {
 			}
 		}
 		if isFlexItem(n) && !strings.Contains(strings.ToLower(n.ParentNode().Css("flex-direction")), "column") {
-			useBlock = true
+			if bh, ok := flexLineStretchSize(n, true); ok {
+				contentHResolved = bh - intrinsicBoxExtras(n, true)
+				if contentHResolved < 0 {
+					contentHResolved = 0
+				}
+				hok = true
+			}
+			useBlock = !hok
 		}
 		pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
 		if pos == "absolute" || pos == "fixed" {
@@ -833,6 +907,9 @@ func replacedKeywordBoxSize(n *nodes.Node) (float64, float64, bool) {
 		w, wDriven = availW, true
 	}
 	if !hDriven && wDriven && ratio > 0 {
+		h, hDriven = w/ratio, true
+	}
+	if !hDriven && ratio > 0 && isIntrinsicKeyword(rawW) {
 		h, hDriven = w/ratio, true
 	}
 	if rawW == "stretch" && !availWDef {

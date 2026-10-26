@@ -127,11 +127,19 @@ func runWPTBatch(t *testing.T, dir string) {
 				if reason, ok := wptExpectedFailure(relPath); ok {
 					t.Skipf("expected WPT failure: %s", reason)
 				}
-				runWPT(t, relPath, "")
+				query := ""
+				if data, err := ioutil.ReadFile(filepath.Join(absDir, f.Name())); err == nil {
+					if m := wptVariantMetaRE.FindSubmatch(data); len(m) > 1 {
+						query = strings.TrimPrefix(string(m[1]), "?")
+					}
+				}
+				runWPT(t, relPath, query)
 			})
 		}
 	}
 }
+
+var wptVariantMetaRE = regexp.MustCompile(`(?is)<meta[^>]+name=["']variant["'][^>]+content=["']([^"']+)["']`)
 
 func wptExpectedFailure(relPath string) (string, bool) {
 	if os.Getenv("MYCEL_WPT_STRICT") == "1" {

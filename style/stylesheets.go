@@ -3746,6 +3746,23 @@ func (cs Map) Css(propName string) string {
 
 func (cs Map) cssInternal(propName string) string {
 	val := StripCSSComments(cs.RawCss(propName))
+	if propName == "contain-intrinsic-size" {
+		w := strings.TrimSpace(cs.RawCss("contain-intrinsic-width"))
+		h := strings.TrimSpace(cs.RawCss("contain-intrinsic-height"))
+		if w != "" || h != "" {
+			if w == "" {
+				w = "none"
+			}
+			if h == "" {
+				h = "none"
+			}
+			if w == h {
+				val = w
+			} else {
+				val = w + " " + h
+			}
+		}
+	}
 	treeImage := propName == "background-image" && (strings.Contains(strings.ToLower(val), "sibling-index(") || strings.Contains(strings.ToLower(val), "sibling-count("))
 	if strings.Contains(strings.ToLower(val), "sibling-index(") || strings.Contains(strings.ToLower(val), "sibling-count(") {
 		resolved := ResolveTreeCounting(cs, val)
@@ -4004,7 +4021,9 @@ func (cs Map) cssInternal(propName string) string {
 			}
 			// Clamping for non-negative properties
 			switch propName {
-			case "tab-size", "opacity", "width", "height", "padding-top", "padding-right", "padding-bottom", "padding-left", "margin-top", "margin-right", "margin-bottom", "margin-left":
+			case "tab-size", "opacity", "width", "height", "min-width", "max-width", "min-height", "max-height",
+				"padding-top", "padding-right", "padding-bottom", "padding-left",
+				"margin-top", "margin-right", "margin-bottom", "margin-left":
 				if f < 0 {
 					f = 0
 				}
