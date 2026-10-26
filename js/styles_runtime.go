@@ -714,7 +714,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 			return
 		}
 	}
-	if prop == "background-image" && (strings.HasPrefix(strings.ToLower(val), "url(") || style.ContainsURLRequestModifier(val)) {
+	if prop == "background-image" && !strings.Contains(strings.ToLower(val), "attr(") && (strings.HasPrefix(strings.ToLower(val), "url(") || style.ContainsURLRequestModifier(val)) {
 		canon, ok := style.CanonicalURLRequestModifiers(val)
 		if !ok {
 			return
@@ -788,9 +788,10 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 			} else if resolved == "" && attrValueReferencesCustomProperty(n, val, map[string]bool{}) {
 				// Preserve the original attr() when it resolves through a
 				// custom-property cycle to an empty value.
-			} else if strings.Contains(strings.ToLower(resolved), "attr(") || strings.Contains(strings.ToLower(resolved), "var(") {
-				// An unresolved substitution is a cycle; setting the property
-				// has no effect.
+			} else if strings.Contains(strings.ToLower(resolved), "attr(") ||
+				(strings.Contains(strings.ToLower(resolved), "var(") && strings.Contains(strings.ToLower(resolved), strings.ToLower(prop))) {
+				// An unresolved self-referential substitution is a cycle;
+				// setting the property has no effect.
 				val = ""
 			} else {
 				val = resolved
@@ -853,7 +854,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		val = canon
 	}
 	if prop == "content" && strings.Contains(strings.ToLower(val), "attr(") {
-		// attr() in content is serialized as authored.
+		// Keep attr() in specified content; computed style resolves it.
 	} else if resolved, ok := js.resolveAttrFunction(n, prop, val); ok {
 		val = resolved
 	} else {
@@ -876,7 +877,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	progressValue := strings.Contains(strings.ToLower(val), "progress(")
 	textIndentPercent := prop == "text-indent" && strings.Contains(val, "%")
 	skipMath := relativeColor || calcSizeValue || progressValue || textIndentPercent || randomValue
-	if val != "" && !skipMath && !style.ValidMathSyntax(val) {
+	if val != "" && !skipMath && !style.ValidMathSyntax(val) && prop != "background-image" {
 		return
 	}
 	if val != "" && !skipMath && style.TypedArithmeticDimensionInvalid(&n.Map, prop, val) {

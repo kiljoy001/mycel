@@ -266,6 +266,11 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 					}
 				}
 			}
+			if cssProp == "content" && strings.Contains(strings.ToLower(val), "attr(") {
+				if resolved, ok := js.resolveAttrFunction(n, cssProp, val); ok {
+					val = resolved
+				}
+			}
 			if cssProp == "transform" {
 				val = cssmodel.ComputedTransform(&n.Map, val)
 			}
@@ -2029,6 +2034,11 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 			if tag == "a" && prop == "color" && n.Attr("href") != "" &&
 				!strings.Contains(strings.ToLower(n.Attr("style")), "color") {
 				val = cssmodel.SystemColorValue("LinkText", effectiveDarkScheme(n))
+			}
+			if prop == "content" && strings.Contains(strings.ToLower(val), "attr(") {
+				if resolved, ok := js.resolveAttrFunction(n, prop, val); ok {
+					val = resolved
+				}
 			}
 			if prop == "width" {
 				if w, ok := flexItemUsedWidth(n); ok {
