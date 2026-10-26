@@ -639,6 +639,104 @@ func maskWPTPlaceholders(v string) (string, bool) {
 
 var reStepsFunction = regexp.MustCompile(`(?i)\bsteps\(\s*([^,()\s]+)`)
 
+func splitCalcTopLevel(expr string) (byte, []string) {
+	depth := 0
+	for i := 0; i < len(expr); i++ {
+		switch expr[i] {
+		case '(':
+			depth++
+		case ')':
+			if depth > 0 {
+				depth--
+			}
+		case '+', '-', '*', '/':
+			if depth == 0 {
+				op := expr[i]
+				parts := []string{}
+				start := 0
+				for j := i; j < len(expr); j++ {
+					if expr[j] == op {
+						parts = append(parts, strings.TrimSpace(expr[start:j]))
+						start = j + 1
+					}
+				}
+				parts = append(parts, strings.TrimSpace(expr[start:]))
+				return op, parts
+			}
+		}
+	}
+	return 0, nil
+}
+
+func mathTypeLengthLike(t string) bool {
+	return t == "length" || t == "percentage" || t == "length-percentage"
+}
+
+func calcExpressionTypeValid(value string) bool {
+	v := strings.TrimSpace(value)
+	low := strings.ToLower(v)
+	if !strings.HasPrefix(low, "calc(") || !strings.HasSuffix(v, ")") {
+		return true
+	}
+	expr := strings.TrimSpace(v[len("calc(") : len(v)-1])
+	for {
+		if strings.HasPrefix(expr, "(") && strings.HasSuffix(expr, ")") {
+			expr = strings.TrimSpace(expr[1 : len(expr)-1])
+			continue
+		}
+		break
+	}
+	if op, parts := splitCalcTopLevel(expr); op != 0 {
+		switch op {
+		case '+', '-':
+			hasLen, hasNum := false, false
+			for _, part := range parts {
+				t := style.MathValueTypeForArg(part)
+				if mathTypeLengthLike(t) {
+					hasLen = true
+				} else if t == "number" {
+					hasNum = true
+				}
+			}
+			return !(hasLen && hasNum)
+		case '*', '/':
+			types := make([]string, 0, len(parts))
+			for _, part := range parts {
+				types = append(types, style.MathValueTypeForArg(part))
+			}
+			if op == '/' {
+				for _, t := range types[1:] {
+					if t != "number" && t != "" {
+						return false
+					}
+				}
+				return true
+			}
+			countLength := 0
+			for _, t := range types {
+				if mathTypeLengthLike(t) {
+					countLength++
+				}
+			}
+			return countLength <= 1
+		}
+	}
+	return true
+}
+
+func calcRequiresKnownType(prop string) bool {
+	switch prop {
+	case "font-size", "width", "height", "min-width", "min-height", "max-width", "max-height",
+		"margin-top", "margin-right", "margin-bottom", "margin-left",
+		"padding-top", "padding-right", "padding-bottom", "padding-left",
+		"top", "right", "bottom", "left", "text-indent", "letter-spacing", "word-spacing",
+		"gap", "row-gap", "column-gap", "outline-offset", "border-top-width",
+		"border-right-width", "border-bottom-width", "border-left-width", "outline-width":
+		return true
+	}
+	return false
+}
+
 func invalidStepsTiming(value string) bool {
 	for _, m := range reStepsFunction.FindAllStringSubmatch(value, -1) {
 		if len(m) < 2 {
@@ -911,6 +1009,8 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 	}
 	if val != "" && !skipMath {
 		if typ := style.MathValueType(val); typ != "" && !style.MathTypeAllowedForProperty(prop, val, typ) {
+			return
+		} else if typ == "" && strings.Contains(strings.ToLower(val), "calc(") && calcRequiresKnownType(prop) && !calcExpressionTypeValid(val) {
 			return
 		}
 		origCalc := strings.HasPrefix(strings.ToLower(strings.TrimSpace(val)), "calc(")
