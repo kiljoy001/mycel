@@ -635,9 +635,9 @@ func addValues(prop, base, val string) string {
 	if style.IsSizingProperty(prop) {
 		baseLow := strings.ToLower(strings.TrimSpace(base))
 		if isIntrinsicKeyword(low) {
-			if f, _, err := style.ParseLength(nil, base); err == nil {
-				return "calc-size(" + low + ", " + strconv.FormatFloat(f, 'f', -1, 64) + "px + size)"
-			}
+			// Additive composition with an intrinsic size keyword is not
+			// representable as a length. Keep the keyword; the interpolation
+			// falls back to discrete at the midpoint.
 			return val
 		}
 		if strings.HasPrefix(low, "calc-size(") && strings.HasSuffix(low, ")") {
@@ -650,9 +650,7 @@ func addValues(prop, base, val string) string {
 			}
 		}
 		if isIntrinsicKeyword(baseLow) {
-			if _, _, err := style.ParseLength(nil, val); err == nil {
-				return "calc-size(" + baseLow + ", " + val + " + size)"
-			}
+			return val
 		}
 	}
 	if prop == "aspect-ratio" {
@@ -757,7 +755,7 @@ func formatLinear(m map[string]float64) string {
 	var parts []string
 	for _, u := range order {
 		n := m[u]
-		if n == 0 && nonZero > 1 {
+		if n == 0 && nonZero > 0 {
 			continue
 		}
 		if len(parts) == 0 {
@@ -890,7 +888,7 @@ func simpleLength(val string) (float64, string, error) {
 
 func clampAnimatedLength(prop string, f float64, unit string) string {
 	switch prop {
-	case "width", "height",
+	case "width", "height", "min-width", "max-width", "min-height", "max-height",
 		"padding-top", "padding-right", "padding-bottom", "padding-left",
 		"margin-top", "margin-right", "margin-bottom", "margin-left",
 		"font-size", "border-width", "outline-width":
@@ -1042,6 +1040,11 @@ func interpolateSizing(n *nodes.Node, prop, from, to string, p float64) (string,
 		return "", false, false
 	}
 	allowKeywords := n != nil && strings.EqualFold(strings.TrimSpace(n.Css("interpolate-size")), "allow-keywords")
+	fKeyword := isIntrinsicKeyword(lowF)
+	tKeyword := isIntrinsicKeyword(lowT)
+	if fKeyword != tKeyword && !allowKeywords && !strings.Contains(lowF, "calc-size(") && !strings.Contains(lowT, "calc-size(") {
+		return "", false, false
+	}
 	hasCalcSize := strings.Contains(lowF, "calc-size(") || strings.Contains(lowT, "calc-size(")
 	bothCalcSize := strings.Contains(lowF, "calc-size(") && strings.Contains(lowT, "calc-size(")
 	keywordKind := func(k string) bool { return k != "length" && k != "any" }
@@ -1058,7 +1061,7 @@ func interpolateSizing(n *nodes.Node, prop, from, to string, p float64) (string,
 		}
 	}
 	res := f1 + (f2-f1)*p
-	if res < 0 && (prop == "width" || prop == "height") {
+	if res < 0 && style.IsSizingProperty(prop) {
 		res = 0
 	}
 	return style.FormatCalcSizePx(res), true, true
