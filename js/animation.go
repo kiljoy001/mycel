@@ -444,6 +444,13 @@ func (js *JS) animatedValue(n *nodes.Node, prop, base string) (string, bool) {
 			}
 			if tr.allowDiscrete {
 				if p < 0.5 {
+					if tr.fromInherit {
+						v := strings.TrimSpace(n.Map.RawCss(prop))
+						if v == "" || strings.EqualFold(v, "inherit") {
+							v = resolveInherited(n, prop, "inherit")
+						}
+						return js.finishAnimated(n, prop, v), true
+					}
 					if isIntrinsicKeyword(strings.TrimSpace(tr.from)) {
 						return tr.from, true
 					}
@@ -572,11 +579,12 @@ func interpolateKeyframes(prop, base string, n *nodes.Node, kfs []animKeyframe, 
 		}
 		return tv, true
 	}
+	allowKeywords := n != nil && strings.EqualFold(strings.TrimSpace(n.Css("interpolate-size")), "allow-keywords")
 	if from.composite == "add" || from.composite == "accumulate" {
-		fv = addValues(prop, base, fv)
+		fv = addValues(prop, base, fv, allowKeywords)
 	}
 	if to.composite == "add" || to.composite == "accumulate" {
-		tv = addValues(prop, base, tv)
+		tv = addValues(prop, base, tv, allowKeywords)
 	}
 	if v, ok := interpolateContainIntrinsic(n, prop, fv, tv, local); ok {
 		return v, true
@@ -624,7 +632,7 @@ func minInt(a, b int) int {
 	return b
 }
 
-func addValues(prop, base, val string) string {
+func addValues(prop, base, val string, allowKeywords bool) string {
 	low := strings.ToLower(strings.TrimSpace(val))
 	if low == "" {
 		return val
@@ -635,9 +643,14 @@ func addValues(prop, base, val string) string {
 	if style.IsSizingProperty(prop) {
 		baseLow := strings.ToLower(strings.TrimSpace(base))
 		if isIntrinsicKeyword(low) {
-			// Additive composition with an intrinsic size keyword is not
-			// representable as a length. Keep the keyword; the interpolation
-			// falls back to discrete at the midpoint.
+			if allowKeywords {
+				if f, _, err := style.ParseLength(nil, base); err == nil {
+					return "calc-size(" + low + ", " + strconv.FormatFloat(f, 'f', -1, 64) + "px + size)"
+				}
+			}
+			// Without interpolate-size: allow-keywords, additive composition
+			// with an intrinsic size keyword is not representable as a length.
+			// Keep the keyword; interpolation falls back to discrete at 50%.
 			return val
 		}
 		if strings.HasPrefix(low, "calc-size(") && strings.HasSuffix(low, ")") {
@@ -650,6 +663,11 @@ func addValues(prop, base, val string) string {
 			}
 		}
 		if isIntrinsicKeyword(baseLow) {
+			if allowKeywords {
+				if _, _, err := style.ParseLength(nil, val); err == nil {
+					return "calc-size(" + baseLow + ", " + val + " + size)"
+				}
+			}
 			return val
 		}
 	}
@@ -888,7 +906,7 @@ func simpleLength(val string) (float64, string, error) {
 
 func clampAnimatedLength(prop string, f float64, unit string) string {
 	switch prop {
-	case "width", "height", "min-width", "max-width", "min-height", "max-height",
+	case "width", "height", "max-width", "max-height",
 		"padding-top", "padding-right", "padding-bottom", "padding-left",
 		"margin-top", "margin-right", "margin-bottom", "margin-left",
 		"font-size", "border-width", "outline-width":
@@ -1061,7 +1079,13 @@ func interpolateSizing(n *nodes.Node, prop, from, to string, p float64) (string,
 		}
 	}
 	res := f1 + (f2-f1)*p
-	if res < 0 && style.IsSizingProperty(prop) {
+	clampNegative := prop == "width" || prop == "height"
+	if !clampNegative && (strings.HasPrefix(prop, "max-") ||
+		(strings.HasPrefix(prop, "min-") && prop != "min-inline-size" && prop != "min-block-size")) &&
+		!fKeyword && !tKeyword && !strings.Contains(lowF, "calc-size(") && !strings.Contains(lowT, "calc-size(") {
+		clampNegative = true
+	}
+	if res < 0 && clampNegative {
 		res = 0
 	}
 	return style.FormatCalcSizePx(res), true, true
@@ -1158,7 +1182,15 @@ func interpolateValues(prop, from, to string, p float64, animationInfinity bool)
 				}
 			}
 			if canCombineUnits(m1, m2) {
-				return formatLinear(res)
+				out := formatLinear(res)
+				if (prop == "min-width" || prop == "min-height") &&
+					!isIntrinsicKeyword(from) && !isIntrinsicKeyword(to) &&
+					!strings.Contains(lf, "calc-size(") && !strings.Contains(lt, "calc-size(") {
+					if f, unit, err := simpleLength(out); err == nil && f < 0 && (unit == "px" || unit == "") {
+						return "0px"
+					}
+				}
+				return out
 			}
 		}
 	}
