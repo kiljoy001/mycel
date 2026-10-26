@@ -887,6 +887,7 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		if typ := style.MathValueType(val); typ != "" && !style.MathTypeAllowedForProperty(prop, val, typ) {
 			return
 		}
+		origCalc := strings.HasPrefix(strings.ToLower(strings.TrimSpace(val)), "calc(")
 		val = style.SimplifyTypedArithmetic(&n.Map, prop, val)
 		val = style.SimplifyPercentMath(&n.Map, prop, val)
 		if typ := style.MathValueType(val); typ != "" && !style.MathTypeAllowedForProperty(prop, val, typ) {
@@ -895,6 +896,12 @@ func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
 		val = style.NormalizeMathSerialization(val)
 		if typ := style.MathValueType(val); typ != "" && !style.MathTypeAllowedForProperty(prop, val, typ) {
 			return
+		}
+		lowVal := strings.ToLower(strings.TrimSpace(val))
+		if origCalc && !strings.HasPrefix(lowVal, "calc(") &&
+			!strings.HasPrefix(lowVal, "min(") && !strings.HasPrefix(lowVal, "max(") && !strings.HasPrefix(lowVal, "clamp(") &&
+			style.ContainsMathFunction(val) {
+			val = "calc(" + val + ")"
 		}
 	}
 	if val != "" {

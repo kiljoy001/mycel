@@ -4794,12 +4794,15 @@ func (js *JS) resolveComputedURLs(n *nodes.Node, prop, val string) string {
 			}
 		}
 		ref = strings.TrimSpace(ref)
-		if ref == "" || strings.HasPrefix(ref, "#") || strings.HasPrefix(strings.ToLower(ref), "data:") {
-			return m
+		if ref == "" {
+			return `url("")`
+		}
+		if strings.HasPrefix(ref, "#") || strings.HasPrefix(strings.ToLower(ref), "data:") {
+			return `url("` + ref + `")`
 		}
 		u, err := url.Parse(ref)
 		if err == nil && u.IsAbs() {
-			return m
+			return `url("` + ref + `")`
 		}
 		var resolved *url.URL
 		if base != nil {
