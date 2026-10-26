@@ -633,6 +633,15 @@ func intrinsicBorderBoxSize(n *nodes.Node) (int, int, bool) {
 
 	contentW := math.Max(minC, 0)
 	wok := false
+	if rawW == "stretch" {
+		if bw, ok := blockStretchSize(n, false); ok {
+			contentW = bw - intrinsicBoxExtras(n, false)
+			if contentW < 0 {
+				contentW = 0
+			}
+			wok = true
+		}
+	}
 	switch rawW {
 	case "", "auto", "initial":
 		if f, ok := absFillContentSize(n, false); ok {
@@ -656,6 +665,12 @@ func intrinsicBorderBoxSize(n *nodes.Node) (int, int, bool) {
 			}
 			wok = true
 		}
+	case "stretch":
+		if !wok {
+			if f, ok := resolveIntrinsicKeywordContent(n, "width", rawW, minC, maxC); ok {
+				contentW, wok = f, true
+			}
+		}
 	default:
 		if f, ok := resolveIntrinsicKeywordContent(n, "width", rawW, minC, maxC); ok {
 			contentW, wok = f, true
@@ -676,6 +691,30 @@ func intrinsicBorderBoxSize(n *nodes.Node) (int, int, bool) {
 	}
 	contentHResolved := contentH
 	hok := false
+	if rawH == "stretch" {
+		useBlock := false
+		if p := n.ParentNode(); p != nil {
+			if _, def := definiteContentSize(p, true); def {
+				useBlock = true
+			}
+		}
+		if isFlexItem(n) && !strings.Contains(strings.ToLower(n.ParentNode().Css("flex-direction")), "column") {
+			useBlock = true
+		}
+		pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
+		if pos == "absolute" || pos == "fixed" {
+			useBlock = false
+		}
+		if useBlock {
+			if bh, ok := blockStretchSize(n, true); ok {
+				contentHResolved = bh - intrinsicBoxExtras(n, true)
+				if contentHResolved < 0 {
+					contentHResolved = 0
+				}
+				hok = true
+			}
+		}
+	}
 	switch rawH {
 	case "", "auto", "initial":
 		if f, ok := absFillContentSize(n, true); ok {
@@ -683,6 +722,12 @@ func intrinsicBorderBoxSize(n *nodes.Node) (int, int, bool) {
 		} else if isFlexItem(n) && !strings.Contains(strings.ToLower(n.ParentNode().Css("flex-direction")), "column") {
 			if avail, ok := intrinsicAvailableContentSize(n, true); ok {
 				contentHResolved, hok = avail, true
+			}
+		}
+	case "stretch":
+		if !hok {
+			if f, ok := resolveIntrinsicKeywordContent(n, "height", rawH, contentH, contentH); ok {
+				contentHResolved, hok = f, true
 			}
 		}
 	default:
