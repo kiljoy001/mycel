@@ -4127,6 +4127,9 @@ func (cs Map) cssInternal(propName string) string {
 	if IsContainIntrinsicSizeProperty(propName) {
 		val = CanonicalizeContainIntrinsicComputed(&cs, propName, val)
 	}
+	if m := reComputedSinglePercentCalc.FindStringSubmatch(strings.TrimSpace(val)); len(m) == 2 {
+		val = m[1]
+	}
 	if reNegativeZeroValue.MatchString(strings.TrimSpace(val)) {
 		val = strings.TrimPrefix(strings.TrimSpace(val), "-")
 	}
@@ -4144,6 +4147,8 @@ func (cs Map) cssInternal(propName string) string {
 	}
 	return canonicalizeComputedLength(cs, propName, val)
 }
+
+var reComputedSinglePercentCalc = regexp.MustCompile(`^calc\(([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)%)\)$`)
 
 var reMathLengthUnitToken = regexp.MustCompile(`(?i)(?:\d+(?:\.\d*)?|\.\d+)(?:px|em|rem|ex|ch|cap|ic|lh|rlh|vw|vh|vmin|vmax|vi|vb|cm|mm|q|in|pt|pc|cqw|cqh|cqi|cqb|cqmin|cqmax)(?:\b|%)`)
 

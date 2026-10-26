@@ -833,7 +833,11 @@ func evalMathFunction(name, inner string) (string, bool) {
 
 // NormalizeMathSerialization rewrites math functions into the specified-value
 // serialization used by browsers: results are exposed as calc(...) values.
-func NormalizeMathSerialization(value string) string {
+func NormalizeMathSerialization(value string) (out string) {
+	defer func() {
+		out = spaceFunctionCommas(out)
+		out = strings.ReplaceAll(out, "-0%", "0%")
+	}()
 	lowv := strings.ToLower(strings.TrimSpace(value))
 	if strings.HasPrefix(lowv, "calc(") && strings.Contains(lowv, "min(") && strings.Contains(value, "*") {
 		if c := CanonicalizeMathAlgebra(nil, value); c != value {
@@ -869,6 +873,58 @@ func NormalizeMathSerialization(value string) string {
 		}
 	}
 	return normalizeMathValue(value, false)
+}
+
+func spaceFunctionCommas(v string) string {
+	var b strings.Builder
+	quote := byte(0)
+	urlDepth := 0
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if quote != 0 {
+			b.WriteByte(c)
+			if c == '\\' && i+1 < len(v) {
+				i++
+				b.WriteByte(v[i])
+				continue
+			}
+			if c == quote {
+				quote = 0
+			}
+			continue
+		}
+		if c == '\'' || c == '"' {
+			quote = c
+			b.WriteByte(c)
+			continue
+		}
+		if urlDepth > 0 {
+			if c == '(' {
+				urlDepth++
+			} else if c == ')' {
+				urlDepth--
+			}
+			b.WriteByte(c)
+			continue
+		}
+		if c == 'u' || c == 'U' {
+			if i+3 < len(v) && strings.EqualFold(v[i:i+4], "url(") {
+				b.WriteString(v[i : i+4])
+				i += 3
+				urlDepth = 1
+				continue
+			}
+		}
+		if c == ',' {
+			b.WriteByte(c)
+			if i+1 < len(v) && v[i+1] != ' ' && v[i+1] != ')' {
+				b.WriteByte(' ')
+			}
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
 }
 
 var reSimpleMathValue = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?(?:[a-zA-Z%]+)?$`)
@@ -1032,6 +1088,13 @@ func normalizeMathValue(v string, insideCalc bool) string {
 			if name == "min" || name == "max" || name == "clamp" {
 				args, argsOK := canonicalMathArgs(ni)
 				if argsOK {
+					for ai, a := range args {
+						if !strings.ContainsAny(a, "()*/") {
+							if terms, ok := parseLinearTerms(a); ok {
+								args[ai] = formatLinearTerms(terms)
+							}
+						}
+					}
 					hasPct := false
 					classes := make(map[string]bool)
 					for _, a := range args {

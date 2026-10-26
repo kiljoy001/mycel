@@ -2323,6 +2323,9 @@ func canonicalizeInlineSerializedValue(prop, val string) string {
 		v = reSingleQuoted.ReplaceAllString(v, `"$1"`)
 	}
 	v = reCounterDecimal.ReplaceAllString(v, "$1)")
+	if style.ContainsMathFunction(v) {
+		v = style.NormalizeMathSerialization(v)
+	}
 	v = reAttrFunction.ReplaceAllStringFunc(v, func(m string) string {
 		sub := reAttrFunction.FindStringSubmatch(m)
 		if len(sub) < 2 {
