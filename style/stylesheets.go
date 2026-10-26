@@ -3763,7 +3763,6 @@ func (cs Map) cssInternal(propName string) string {
 			}
 		}
 	}
-	treeImage := propName == "background-image" && (strings.Contains(strings.ToLower(val), "sibling-index(") || strings.Contains(strings.ToLower(val), "sibling-count("))
 	if strings.Contains(strings.ToLower(val), "sibling-index(") || strings.Contains(strings.ToLower(val), "sibling-count(") {
 		resolved := ResolveTreeCounting(cs, val)
 		if propName != "background-image" && strings.Contains(resolved, "%") {
@@ -4135,7 +4134,8 @@ func (cs Map) cssInternal(propName string) string {
 	}
 	if propName == "background-image" {
 		val = canonicalizeImageSetResolutions(val)
-		if treeImage {
+		lv := strings.ToLower(val)
+		if strings.Contains(lv, "-gradient(") || strings.Contains(lv, "cross-fade(") {
 			val = canonicalizeImageColors(&cs, val)
 		}
 	}

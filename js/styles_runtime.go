@@ -2324,7 +2324,11 @@ func canonicalizeInlineSerializedValue(prop, val string) string {
 	}
 	v = reCounterDecimal.ReplaceAllString(v, "$1)")
 	if style.ContainsMathFunction(v) {
+		origCalc := strings.HasPrefix(strings.ToLower(strings.TrimSpace(v)), "calc(")
 		v = style.NormalizeMathSerialization(v)
+		if origCalc && !strings.HasPrefix(strings.ToLower(strings.TrimSpace(v)), "calc(") && style.ContainsMathFunction(v) {
+			v = "calc(" + v + ")"
+		}
 	}
 	v = reAttrFunction.ReplaceAllStringFunc(v, func(m string) string {
 		sub := reAttrFunction.FindStringSubmatch(m)

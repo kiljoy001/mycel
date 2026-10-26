@@ -1232,7 +1232,15 @@ func parseLinearTerms(s string) (map[string]float64, bool) {
 }
 
 func formatLinearTerms(terms map[string]float64) string {
-	order := []string{"%", "rem", "em", "dppx", "deg", "s", "px", ""}
+	order := []string{"%", ""}
+	var extra []string
+	for u := range terms {
+		if u != "%" && u != "" {
+			extra = append(extra, u)
+		}
+	}
+	sort.Strings(extra)
+	order = append(order, extra...)
 	var parts []string
 	seen := make(map[string]bool)
 	add := func(u string) {
@@ -1241,7 +1249,7 @@ func formatLinearTerms(terms map[string]float64) string {
 		}
 		seen[u] = true
 		f, ok := terms[u]
-		if !ok || f == 0 {
+		if !ok {
 			return
 		}
 		if u == "" && math.Abs(f) < 1e15 {
