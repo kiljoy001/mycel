@@ -637,7 +637,33 @@ func maskWPTPlaceholders(v string) (string, bool) {
 	return sb.String(), changed
 }
 
+var reStepsFunction = regexp.MustCompile(`(?i)\bsteps\(\s*([^,()\s]+)`)
+
+func invalidStepsTiming(value string) bool {
+	for _, m := range reStepsFunction.FindAllStringSubmatch(value, -1) {
+		if len(m) < 2 {
+			continue
+		}
+		tok := strings.TrimSpace(m[1])
+		switch strings.ToLower(tok) {
+		case "calc", "var", "min", "max", "clamp":
+			continue
+		}
+		if strings.ContainsAny(tok, ".eE") {
+			return true
+		}
+		n, err := strconv.Atoi(tok)
+		if err != nil || n <= 0 {
+			return true
+		}
+	}
+	return false
+}
+
 func (js *JS) setInlineStyleProperty(n *nodes.Node, prop, val string) {
+	if (prop == "animation-timing-function" || prop == "transition-timing-function") && invalidStepsTiming(val) {
+		return
+	}
 	if n == nil {
 		return
 	}
