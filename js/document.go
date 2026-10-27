@@ -321,6 +321,11 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			if call.This.SameAs(js.Document) {
 				return vm.Get("location")
 			}
+			if globalDoc := vm.Get("document"); globalDoc != nil && !goja.IsUndefined(globalDoc) && !goja.IsNull(globalDoc) {
+				if call.This.SameAs(globalDoc.ToObject(vm)) {
+					return vm.Get("location")
+				}
+			}
 			return goja.Null()
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 

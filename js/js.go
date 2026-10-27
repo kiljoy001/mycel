@@ -50,6 +50,8 @@ type JS struct {
 	activeRanges              []*goja.Object
 	activeIterators           []*goja.Object
 	reportingError            bool
+	firstPaintTime            float64
+	elementRendered           func(*nodes.Node) bool
 	OnSubmit                  func(form, submitter *nodes.Node)
 	Width                     int
 	Height                    int
@@ -154,6 +156,9 @@ func (js *JS) CompleteLoading() {
 		js.ReadyState = "complete"
 		js.mu.Unlock()
 		js.QueueJob(func() {
+			js.mu.Lock()
+			js.firstPaintTime = float64(time.Now().UnixNano()) / 1e6
+			js.mu.Unlock()
 			js.TriggerEvent(js.Document, "load")
 			js.TriggerEvent(js.Runtime.GlobalObject(), "load")
 		})

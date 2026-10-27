@@ -171,6 +171,9 @@ func (js *JS) TriggerEvent(target *goja.Object, eventType string) {
 	ev.Set("_bubbles", false)
 	ev.Set("_cancelable", false)
 	ev.Set("_defaultPrevented", false)
+	ev.Set("_initialized", true)
+	now := time.Now().UnixNano()
+	ev.Set("_timeStamp", float64((now/5000)*5000)/1e6)
 
 	js.dispatchEventJS(goja.FunctionCall{
 		This:      target,
@@ -487,7 +490,11 @@ func (js *JS) dispatchEventJS(call goja.FunctionCall) goja.Value {
 			event.Set("__passive", oldPassive)
 		}
 
-		if includeOnHandler && !capturePhase && !isImmediateStopped() {
+		skipOnHandler := false
+		if v := event.Get("__skipOnHandler"); v != nil && !goja.IsUndefined(v) && v.ToBoolean() {
+			skipOnHandler = true
+		}
+		if includeOnHandler && !skipOnHandler && !capturePhase && !isImmediateStopped() {
 			onProp := "on" + eventType
 			handler := target.Get(onProp)
 			if (handler == nil || goja.IsUndefined(handler) || goja.IsNull(handler)) && target != nil {

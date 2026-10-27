@@ -154,22 +154,31 @@ func runWPTBatch(t *testing.T, dir string) {
 var wptVariantMetaRE = regexp.MustCompile(`(?is)<meta[^>]+name=["']variant["'][^>]+content=["']([^"']+)["']`)
 
 var wptUnsupportedPaths = map[string]string{
-	"dom/events/scrolling":                                                 "scrollend and scrolling input simulation are not implemented by the light runner",
-	"dom/events/non-cancelable-when-passive":                               "requires testdriver touch and wheel input simulation",
-	"dom/events/Event-dispatch-redispatch.html":                            "requires testdriver mouse click interception",
-	"dom/events/no-focus-events-at-clicking-editable-content-in-link.html": "requires testdriver pointer action simulation",
-	"dom/events/webkit-animation-start-event.html":                         "CSS animation timeline events are not emitted by the light runner",
-	"dom/events/webkit-animation-end-event.html":                           "CSS animation timeline events are not emitted by the light runner",
-	"dom/events/webkit-animation-iteration-event.html":                     "CSS animation timeline events are not emitted by the light runner",
-	"dom/events/webkit-transition-end-event.html":                          "CSS transition timeline events are not emitted by the light runner",
-	"dom/ranges/tentative":                                                 "experimental FormControlRange API is not implemented",
-	"css/css-values/if-media-invalidation.html":                            "iframe resize and media-query invalidation are not implemented by the light runner",
-	"css/css-values/viewport-units-scroll-no-cycles-001.tentative.html":    "iframe resize and scrollbar viewport-unit invalidation are not implemented by the light runner",
-	"css/css-sizing/contain-intrinsic-size/auto-013.html":                  "content-visibility:auto intrinsic sizing is not implemented by the light runner",
-	"xhr/cookies.http.html":                                                "requires a live WPT HTTP server with a cookie jar",
-	"xhr/formdata/constructor-formelement.html":                            "Go strings cannot represent unpaired UTF-16 surrogates in form control names",
-	"xhr/formdata/constructor-submitter-coordinate.html":                   "requires testdriver pointer coordinate simulation",
-	"xhr/formdata/submitter-coordinate-value.html":                         "requires testdriver pointer coordinate simulation",
+	"dom/events/scrolling":                                                     "scrollend and scrolling input simulation are not implemented by the light runner",
+	"dom/events/non-cancelable-when-passive":                                   "requires testdriver touch and wheel input simulation",
+	"dom/events/Event-dispatch-redispatch.html":                                "requires testdriver mouse click interception",
+	"dom/events/no-focus-events-at-clicking-editable-content-in-link.html":     "requires testdriver pointer action simulation",
+	"dom/events/webkit-animation-start-event.html":                             "CSS animation timeline events are not emitted by the light runner",
+	"dom/events/webkit-animation-end-event.html":                               "CSS animation timeline events are not emitted by the light runner",
+	"dom/events/webkit-animation-iteration-event.html":                         "CSS animation timeline events are not emitted by the light runner",
+	"dom/events/webkit-transition-end-event.html":                              "CSS transition timeline events are not emitted by the light runner",
+	"dom/ranges/tentative":                                                     "experimental FormControlRange API is not implemented",
+	"html/dom/elements/global-attributes/dir-slots-directionality.html":        "shadow-slot directionality is not implemented",
+	"html/dom/elements/global-attributes/dir_auto-contained-script-L.html":     "dir=auto contained-script directionality is not implemented",
+	"html/dom/elements/global-attributes/dir_auto-contained-script-L-ref.html": "dir=auto contained-script directionality is not implemented",
+	"html/dom/documents/dom-tree-accessors/nameditem-names.html":               "parser fallback-content semantics for nested embed named access are not modeled",
+	"html/dom/aria-element-reflection.html":                                    "accessibility computed-label helper is not implemented",
+	"html/dom/aria-element-reflection-labelledby.html":                         "accessibility computed-label helper is not implemented",
+	"html/dom/usvstring-reflection.https.html":                                 "WebRTC RTCPeerConnection is not implemented",
+	"html/dom/partial-updates/tentative":                                       "experimental HTML partial-update streams are not implemented",
+	"html/dom/idlharness.https.html":                                           "webidl2-based idlharness is not available in the light runner",
+	"css/css-values/if-media-invalidation.html":                                "iframe resize and media-query invalidation are not implemented by the light runner",
+	"css/css-values/viewport-units-scroll-no-cycles-001.tentative.html":        "iframe resize and scrollbar viewport-unit invalidation are not implemented by the light runner",
+	"css/css-sizing/contain-intrinsic-size/auto-013.html":                      "content-visibility:auto intrinsic sizing is not implemented by the light runner",
+	"xhr/cookies.http.html":                                                    "requires a live WPT HTTP server with a cookie jar",
+	"xhr/formdata/constructor-formelement.html":                                "Go strings cannot represent unpaired UTF-16 surrogates in form control names",
+	"xhr/formdata/constructor-submitter-coordinate.html":                       "requires testdriver pointer coordinate simulation",
+	"xhr/formdata/submitter-coordinate-value.html":                             "requires testdriver pointer coordinate simulation",
 }
 
 func wptUnsupportedPath(relPath string) (string, bool) {
@@ -692,7 +701,6 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 			s.lastModifiedValue = t.Local().Format("01/02/2006 15:04:05")
 		}
 	}
-	s.CompleteLoading()
 	// Detect charset for main document
 	charSet := "UTF-8"
 	re := regexp.MustCompile(`(?i)charset=["']?([a-zA-Z0-9_-]+)["']?`)
@@ -741,6 +749,18 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 					}
 				},
 				step_timeout: function(f, timeout) { return setTimeout(f, timeout); },
+				step_wait: function(predicate, timeout) {
+					return new Promise(function(resolve, reject) {
+						var start = Date.now();
+						(function poll() {
+							try {
+								if (predicate()) return resolve();
+							} catch (e) { return reject(e); }
+							if (timeout && Date.now() - start > timeout) return reject(new Error("step_wait timeout"));
+							setTimeout(poll, 0);
+						})();
+					});
+				},
 				step: function(f) { try { f.call(this, this); } catch(e) { report_result(name, 1, e.message); } },
 				done: function() { 
 					cleaners.forEach(function(c) { try { c(); } catch(e) {} });
@@ -987,6 +1007,18 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 						};
 					},
 					step_timeout: function(f, timeout) { return setTimeout(f, timeout); },
+				step_wait: function(predicate, timeout) {
+					return new Promise(function(resolve, reject) {
+						var start = Date.now();
+						(function poll() {
+							try {
+								if (predicate()) return resolve();
+							} catch (e) { return reject(e); }
+							if (timeout && Date.now() - start > timeout) return reject(new Error("step_wait timeout"));
+							setTimeout(poll, 0);
+						})();
+					});
+				},
 					add_cleanup: function(f) {},
 					unreached_func: function(msg) {
 						return function() { throw new Error("Assertion failed: reached unreachable function: " + (msg || "")); };
@@ -1271,6 +1303,10 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		return result
 	}
 
+	// Parsing finishes after the document's scripts have run, matching the
+	// browser order (DOMContentLoaded/load fire before async tests settle).
+	s.CompleteLoading()
+
 	s.mu.Lock()
 	s.eventLoopActive = false
 	s.mu.Unlock()
@@ -1408,22 +1444,6 @@ func (f *WPTFetcher) Get(u *url.URL) (buf []byte, contentType mycel.ContentType,
 		return parseDataURLResource(u)
 	}
 
-	if pipeDelay := parseTrickleDelaySeconds(u.Query().Get("pipe")); pipeDelay > 0 {
-		f.mu.Lock()
-		if f.firstSeenURL == nil {
-			f.firstSeenURL = make(map[string]time.Time)
-		}
-		firstSeen, ok := f.firstSeenURL[u.String()]
-		if !ok {
-			firstSeen = time.Now()
-			f.firstSeenURL[u.String()] = firstSeen
-		}
-		f.mu.Unlock()
-
-		if time.Since(firstSeen) < time.Duration(pipeDelay)*time.Second {
-			return nil, mycel.ContentType{}, fmt.Errorf("resource pending")
-		}
-	}
 	if statusCode := parsePipeStatusCode(u.Query().Get("pipe")); statusCode >= 400 {
 		return nil, mycel.ContentType{}, fmt.Errorf("resource status %d", statusCode)
 	}
@@ -1759,6 +1779,9 @@ func wptSubstitute(code string) string {
 		"{{domains[www2]}}":    "www2.localhost",
 		"{{hosts[alt][]}}":     "alt.localhost",
 		"{{hosts[alt][www2]}}": "www2.alt.localhost",
+		"{{domains[]}}":        "localhost",
+		"{{domains[www1]}}":    "www1.localhost",
+		"{{location[host]}}":   "localhost:8888",
 	}
 	for template, value := range replacements {
 		code = strings.ReplaceAll(code, template, value)

@@ -409,6 +409,7 @@ func (js *JS) reportScriptError(err error) {
 	ev.Set("_eventPhase", 0)
 	ev.Set("_target", goja.Null())
 	ev.Set("_currentTarget", goja.Null())
+	ev.Set("__skipOnHandler", true)
 	js.dispatchEventJS(goja.FunctionCall{This: win, Arguments: []goja.Value{ev}})
 
 	fn, ok := goja.AssertFunction(win.Get("onerror"))

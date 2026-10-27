@@ -782,7 +782,12 @@ func (js *JS) setupBridge() {
 		return goja.Undefined()
 	})
 	vm.Set("location", location)
+	window.Set("origin", location.Get("origin"))
+	window.Set("self", window)
 	doc.Set("location", location)
+	if js.Document != nil {
+		js.Document.Set("__location", location)
+	}
 	window.Set("location", location)
 
 	// performance
@@ -795,8 +800,47 @@ func (js *JS) setupBridge() {
 	performance.Set("mark", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
 	performance.Set("measure", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
 	performance.Set("getEntries", func(call goja.FunctionCall) goja.Value { return vm.ToValue([]any{}) })
+	performance.Set("getEntriesByType", func(call goja.FunctionCall) goja.Value {
+		typ := strings.ToLower(call.Argument(0).String())
+		now := float64(time.Now().UnixNano()) / 1e6
+		switch typ {
+		case "paint":
+			js.mu.Lock()
+			paintTime := js.firstPaintTime
+			js.mu.Unlock()
+			if paintTime == 0 {
+				return vm.ToValue([]any{})
+			}
+			now = paintTime
+			first := vm.NewObject()
+			first.Set("name", "first-paint")
+			first.Set("entryType", "paint")
+			first.Set("startTime", now)
+			first.Set("duration", 0)
+			fcp := vm.NewObject()
+			fcp.Set("name", "first-contentful-paint")
+			fcp.Set("entryType", "paint")
+			fcp.Set("startTime", now)
+			fcp.Set("duration", 0)
+			return vm.ToValue([]goja.Value{vm.ToValue(first), vm.ToValue(fcp)})
+		case "navigation":
+			nav := vm.NewObject()
+			nav.Set("entryType", "navigation")
+			nav.Set("name", "")
+			nav.Set("startTime", 0)
+			nav.Set("duration", 0)
+			return vm.ToValue([]goja.Value{vm.ToValue(nav)})
+		default:
+			return vm.ToValue([]any{})
+		}
+	})
+	performance.Set("getEntriesByName", func(call goja.FunctionCall) goja.Value { return vm.ToValue([]any{}) })
+	performance.Set("clearMarks", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
+	performance.Set("clearMeasures", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
 	vm.Set("performance", performance)
 	window.Set("performance", performance)
+	window.Set("PerformancePaintTiming", vm.ToValue(func(call goja.ConstructorCall) *goja.Object { return call.This }))
+	window.Set("Performance", vm.ToValue(func(call goja.ConstructorCall) *goja.Object { return call.This }))
 
 	window.Set("XMLHttpRequest", vm.Get("XMLHttpRequest"))
 	window.Set("XMLHttpRequestUpload", vm.Get("XMLHttpRequestUpload"))

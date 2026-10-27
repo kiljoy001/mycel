@@ -391,6 +391,29 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		}
 	})
 
+	if js.elementRendered == nil {
+		js.elementRendered = func(n *nodes.Node) bool {
+			if js.stylesDirty || (n != nil && n.Map.Declarations == nil) {
+				js.refreshDocumentStyles()
+				js.stylesDirty = false
+			}
+			for cur := n; cur != nil; cur = cur.ParentNode() {
+				if cur.NonRendered || cur.HasAttr("hidden") {
+					return false
+				}
+				if cur.Type() == html.ElementNode {
+					if strings.EqualFold(strings.TrimSpace(cur.Css("display")), "none") {
+						return false
+					}
+				}
+				if cur.Type() == html.DocumentNode {
+					break
+				}
+			}
+			return true
+		}
+	}
+
 	elementProto.Set("getBoundingClientRect", func(call goja.FunctionCall) goja.Value {
 		js.ensureLayout()
 		n := js.unwrapNode(call.This)
@@ -398,10 +421,10 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
 		var r image.Rectangle
-		if n.Rectangular != nil {
+		if n.Rectangular != nil && js.elementRendered(n) {
 			r = n.Rectangular.Rect()
 		}
-		if isReplacedElementTag(n.Data()) {
+		if r != (image.Rectangle{}) && isReplacedElementTag(n.Data()) {
 			if w, h, ok := replacedBoundingSize(n); ok {
 				r = image.Rect(r.Min.X, r.Min.Y, r.Min.X+int(math.Round(w)), r.Min.Y+int(math.Round(h)))
 			}
@@ -417,8 +440,11 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
 		var r image.Rectangle
-		if n.Rectangular != nil {
+		if n.Rectangular != nil && js.elementRendered(n) {
 			r = n.Rectangular.Rect()
+		}
+		if r == (image.Rectangle{}) {
+			return vm.ToValue([]goja.Value{})
 		}
 		if isReplacedElementTag(n.Data()) {
 			if w, h, ok := replacedBoundingSize(n); ok {
@@ -1219,6 +1245,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			js.ensureLayout()
 			n := js.unwrapNode(call.This)
+			if n == nil || !js.elementRendered(n) {
+				return vm.ToValue(0)
+			}
 			if w, _, ok := elementBoxSize(n); ok {
 				return vm.ToValue(w)
 			}
@@ -1228,6 +1257,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			js.ensureLayout()
 			n := js.unwrapNode(call.This)
+			if n == nil || !js.elementRendered(n) {
+				return vm.ToValue(0)
+			}
 			if _, h, ok := elementBoxSize(n); ok {
 				return vm.ToValue(h)
 			}
