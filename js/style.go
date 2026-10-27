@@ -296,6 +296,9 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 					val = cssmodel.ComputedTransform(&n.Map, val)
 				}
 			}
+			if strings.Contains(val, "min(") || strings.Contains(val, "max(") || strings.Contains(val, "clamp(") || strings.HasPrefix(strings.TrimSpace(val), "calc(") {
+				val = finalizeComputedMathText(val)
+			}
 			if cssmodel.IsIntegerProperty(cssProp) {
 				if f, err := strconv.ParseFloat(strings.TrimSpace(val), 64); err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {
 					val = strconv.FormatFloat(math.Floor(f+0.5), 'f', 0, 64)
@@ -2058,6 +2061,9 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 				if prop == "transform" {
 					val = cssmodel.ComputedTransform(&n.Map, val)
 				}
+			}
+			if strings.Contains(val, "min(") || strings.Contains(val, "max(") || strings.Contains(val, "clamp(") || strings.HasPrefix(strings.TrimSpace(val), "calc(") {
+				val = finalizeComputedMathText(val)
 			}
 			if cssmodel.IsColorProperty(prop) || prop == "box-shadow" || prop == "text-shadow" || prop == "fill" || prop == "stroke" {
 				val = cssmodel.ResolveSystemColorsInValue(val, effectiveDarkScheme(n))
@@ -4818,6 +4824,31 @@ func (js *JS) resolveComputedURLs(n *nodes.Node, prop, val string) string {
 		}
 		return `url("` + resolved.String() + `")`
 	})
+}
+
+var reComputedSinglePercent = regexp.MustCompile(`^calc\(([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)%)\)$`)
+var reMinMaxCallSimple = regexp.MustCompile(`(?i)\b(min|max|clamp)\(([^()]*)\)`)
+
+func finalizeComputedMathText(v string) string {
+	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(v)), "calc(") {
+		v = cssmodel.NormalizeMathSerialization(v)
+	}
+	if m := reComputedSinglePercent.FindStringSubmatch(strings.TrimSpace(v)); len(m) == 2 {
+		v = m[1]
+	}
+	v = strings.ReplaceAll(v, "-0%", "0%")
+	v = reMinMaxCallSimple.ReplaceAllStringFunc(v, func(call string) string {
+		m := reMinMaxCallSimple.FindStringSubmatch(call)
+		if len(m) != 3 {
+			return call
+		}
+		parts := strings.Split(m[2], ",")
+		for i := range parts {
+			parts[i] = strings.TrimSpace(parts[i])
+		}
+		return m[1] + "(" + strings.Join(parts, ", ") + ")"
+	})
+	return v
 }
 
 func resolveComputedInset(n *nodes.Node, prop, val string) string {
