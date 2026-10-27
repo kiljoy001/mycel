@@ -635,6 +635,9 @@ func (js *JS) setupBridge() {
 	window.Set("AbortController", vm.Get("AbortController"))
 	vm.RunString(`AbortSignal = function() { throw new TypeError("Illegal constructor"); };`)
 	window.Set("AbortSignal", vm.Get("AbortSignal"))
+	if ctor := vm.Get("AbortSignal"); ctor != nil && !goja.IsUndefined(ctor) {
+		js.installAbortStatics(ctor.ToObject(vm), nil)
+	}
 	window.Set("Worker", vm.Get("Worker"))
 	window.Set("DOMParser", vm.Get("DOMParser"))
 	window.Set("XMLSerializer", vm.Get("XMLSerializer"))

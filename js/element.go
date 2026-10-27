@@ -2317,7 +2317,13 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 						"Object", "Array", "Promise", "Symbol", "Proxy", "Reflect",
 						"Error", "TypeError", "RangeError", "Number", "String", "Boolean", "BigInt",
 						"Math", "JSON", "URL", "Event", "CustomEvent", "WebAssembly",
+						"NodeFilter", "DOMException",
 					} {
+						if v := global.Get(name); v != nil && !goja.IsUndefined(v) {
+							win.Set(name, v)
+						}
+					}
+					for name := range js.protos {
 						if v := global.Get(name); v != nil && !goja.IsUndefined(v) {
 							win.Set(name, v)
 						}
@@ -2395,6 +2401,16 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					})
 
 					js.populateIFrameWindow(win, n, frameURL)
+					if dv := win.Get("document"); dv != nil && !goja.IsUndefined(dv) && !goja.IsNull(dv) {
+						if dn := js.unwrapNode(dv); dn != nil {
+							if wrapper, err := vm.RunString(`(function(){ throw new TypeError("Illegal constructor"); })`); err == nil {
+								if wobj := wrapper.ToObject(vm); wobj != nil {
+									js.installAbortStatics(wobj, dn)
+									win.Set("AbortSignal", wrapper)
+								}
+							}
+						}
+					}
 					js.bindIFrameComputedStyle(win, n)
 
 					thisObj.Set("__contentWindow", win)

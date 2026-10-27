@@ -763,3 +763,35 @@ func viewportMathValue(v string) bool {
 	}
 	return false
 }
+
+// utf16StringLen returns the length of s in UTF-16 code units.
+func utf16StringLen(s string) int {
+	n := 0
+	for _, r := range s {
+		if r > 0xFFFF {
+			n += 2
+		} else {
+			n++
+		}
+	}
+	return n
+}
+
+// utf16Substring returns the substring of s selected by UTF-16 code unit
+// offsets, clamping the offsets to the string bounds.
+func utf16Substring(s string, start, end int) string {
+	u := utf16.Encode([]rune(s))
+	if start < 0 {
+		start = 0
+	}
+	if start > len(u) {
+		start = len(u)
+	}
+	if end < start {
+		end = start
+	}
+	if end > len(u) {
+		end = len(u)
+	}
+	return string(utf16.Decode(u[start:end]))
+}

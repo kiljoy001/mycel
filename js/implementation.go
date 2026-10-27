@@ -44,6 +44,7 @@ func (js *JS) initDOMImplementationPrototype(createProto func(string, *goja.Obje
 			Wrappable:     true,
 			IsXMLDocument: true,
 		}
+		docNode.Listener = js
 
 		var el *nodes.Node
 		if qname != "" {
@@ -86,6 +87,7 @@ func (js *JS) initDOMImplementationPrototype(createProto func(string, *goja.Obje
 		doc, _ := html.Parse(strings.NewReader(h))
 		n := nodes.NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
 		n.IsSecondary = true
+		n.Listener = js
 
 		wrapped := js.wrapNode(n).ToObject(vm)
 		wrapped.Set("__isSecondaryDocument", true)

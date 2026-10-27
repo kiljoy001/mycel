@@ -163,6 +163,46 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 	// Variable to store the proxy reference for validity checking
 	var proxyRef goja.Value
 
+	hasOwnProp := func(target *goja.Object, prop string) (goja.Value, bool) {
+		if prop == "" || strings.HasPrefix(prop, "__") {
+			return nil, false
+		}
+		objCtor := vm.Get("Object").ToObject(vm)
+		hop, ok := goja.AssertFunction(objCtor.Get("hasOwnProperty"))
+		if !ok {
+			return nil, false
+		}
+		res, err := hop(target, vm.ToValue(prop))
+		if err != nil || res == nil || !res.ToBoolean() {
+			return nil, false
+		}
+		return target.Get(prop), true
+	}
+
+	ownDescriptor := func(target *goja.Object, prop string) goja.Value {
+		if prop == "" || strings.HasPrefix(prop, "__") {
+			return goja.Undefined()
+		}
+		objCtor := vm.Get("Object").ToObject(vm)
+		gopd, ok := goja.AssertFunction(objCtor.Get("getOwnPropertyDescriptor"))
+		if !ok {
+			return goja.Undefined()
+		}
+		desc, _ := gopd(goja.Undefined(), target, vm.ToValue(prop))
+		if desc == nil {
+			return goja.Undefined()
+		}
+		return desc
+	}
+
+	descFlag := func(desc *goja.Object, name string) goja.Flag {
+		v := desc.Get(name)
+		if v != nil && !goja.IsUndefined(v) && v.ToBoolean() {
+			return goja.FLAG_TRUE
+		}
+		return goja.FLAG_FALSE
+	}
+
 	handler.Set("get", func(call goja.FunctionCall) goja.Value {
 		target := call.Argument(0).ToObject(vm)
 		propVal := call.Argument(1)
@@ -235,6 +275,9 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 		if expandoVal := target.Get(expandoKey); expandoVal != nil && !goja.IsUndefined(expandoVal) {
 			return expandoVal
 		}
+		if val, own := hasOwnProp(target, prop); own {
+			return val
+		}
 
 		// 5. Named item (for non-empty strings) - CHECK BEFORE PROTOTYPE LOOKUP
 		// This ensures named properties take precedence over prototype properties
@@ -273,6 +316,9 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 		// Check expando FIRST - expandos shadow everything
 		expandoKey := "__expando_" + prop
 		if expandoVal := target.Get(expandoKey); expandoVal != nil && !goja.IsUndefined(expandoVal) {
+			return vm.ToValue(true)
+		}
+		if _, own := hasOwnProp(target, prop); own {
 			return vm.ToValue(true)
 		}
 
@@ -393,6 +439,10 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 			return goja.Undefined()
 		}
 
+		if desc := ownDescriptor(target, prop); desc != nil && !goja.IsUndefined(desc) {
+			return desc
+		}
+
 		// Check named items - only HTML namespace elements
 		if prop != "" {
 			items := getCollectionItems(target)
@@ -441,12 +491,16 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 		value := call.Argument(2)
 		receiver := call.Argument(3)
 
-		// Check if receiver is different from target (Object.create case)
-		receiverIsDifferent := false
+		// Check whether the receiver is the collection proxy itself. Any other
+		// receiver (for example Object.create(collection)) receives a plain own
+		// property instead of a named/expando property on the collection.
+		receiverIsProxy := true
 		if receiver != nil && !goja.IsUndefined(receiver) && !goja.IsNull(receiver) {
 			receiverObj := receiver.ToObject(vm)
-			if receiverObj != nil && !receiverObj.SameAs(target) {
-				receiverIsDifferent = true
+			if proxyRef != nil {
+				receiverIsProxy = receiverObj.SameAs(proxyRef.ToObject(vm))
+			} else {
+				receiverIsProxy = receiverObj.SameAs(target)
 			}
 		}
 
@@ -474,17 +528,28 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 			return vm.ToValue(true)
 		}
 
+		// An own data property (created by Object.defineProperty) takes
+		// priority and can be updated only while it is writable.
+		if _, own := hasOwnProp(target, prop); own {
+			if desc := ownDescriptor(target, prop); desc != nil && !goja.IsUndefined(desc) {
+				if w := desc.ToObject(vm).Get("writable"); w != nil && !goja.IsUndefined(w) && !w.ToBoolean() {
+					return vm.ToValue(false)
+				}
+			}
+			target.Set(prop, value)
+			return vm.ToValue(true)
+		}
+
 		// Check if it's a named property that exists (HTML namespace only)
 		// Named properties are read-only - expandos cannot override them at the same name
-		// But only prevent overwriting if receiver is the collection itself
-		if !receiverIsDifferent && prop != "" && getNamedItem(target, prop) != nil {
+		if receiverIsProxy && prop != "" && getNamedItem(target, prop) != nil {
 			// Named property exists on the collection itself, can't overwrite
 			// Return false to trigger TypeError in strict mode
 			return vm.ToValue(false)
 		}
 
-		// If receiver is different, store expando on receiver directly
-		if receiverIsDifferent {
+		// If the receiver is a different object, define the property on it.
+		if !receiverIsProxy {
 			receiverObj := receiver.ToObject(vm)
 			// Use DefineDataProperty to avoid triggering the proxy again
 			receiverObj.DefineDataProperty(prop, value, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -505,6 +570,17 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 		expandoKey := "__expando_" + prop
 		if expandoVal := target.Get(expandoKey); expandoVal != nil && !goja.IsUndefined(expandoVal) {
 			target.Delete(expandoKey)
+			return vm.ToValue(true)
+		}
+
+		// An own data property can be deleted only while configurable.
+		if _, own := hasOwnProp(target, prop); own {
+			if desc := ownDescriptor(target, prop); desc != nil && !goja.IsUndefined(desc) {
+				if c := desc.ToObject(vm).Get("configurable"); c != nil && !goja.IsUndefined(c) && !c.ToBoolean() {
+					return vm.ToValue(false)
+				}
+			}
+			target.Delete(prop)
 			return vm.ToValue(true)
 		}
 
@@ -538,31 +614,24 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 		prop := call.Argument(1).String()
 		desc := call.Argument(2).ToObject(vm)
 
-		// Check expando first - expandos shadow everything
-		expandoKey := "__expando_" + prop
-		if expandoVal := target.Get(expandoKey); expandoVal != nil && !goja.IsUndefined(expandoVal) {
-			// Expando exists, can redefine it
-			if val := desc.Get("value"); val != nil && !goja.IsUndefined(val) {
-				target.Set(expandoKey, val)
-			}
-			return vm.ToValue(true)
-		}
-
-		// Can't define indexed or existing named properties
+		// Indexed and existing named properties cannot be redefined.
 		if _, ok := isIndex(prop); ok {
-			// Would throw in strict mode
 			return vm.ToValue(false)
 		}
-
-		// Check if it's a named property that exists (HTML namespace only)
 		if prop != "" && getNamedItem(target, prop) != nil {
 			return vm.ToValue(false)
 		}
 
-		// Define as expando
-		if val := desc.Get("value"); val != nil && !goja.IsUndefined(val) {
-			target.Set(expandoKey, val)
+		val := desc.Get("value")
+		if val == nil || goja.IsUndefined(val) {
+			// Accessor descriptors are not supported by legacy platform objects.
+			return vm.ToValue(false)
 		}
+
+		// A real own data property must back the trap result, otherwise the
+		// proxy invariants reject a non-configurable definition.
+		target.Delete("__expando_" + prop)
+		target.DefineDataProperty(prop, val, descFlag(desc, "writable"), descFlag(desc, "enumerable"), descFlag(desc, "configurable"))
 		return vm.ToValue(true)
 	})
 
@@ -1018,11 +1087,7 @@ func (js *JS) initCollection(proto *goja.Object, isNodeList bool) {
 			panic(vm.NewTypeError("Method invoked on an object that is not a valid collection"))
 		}
 
-		idxVal := call.Argument(0).ToInteger()
-		if idxVal < 0 {
-			return goja.Null()
-		}
-		idx := int(idxVal)
+		idx := int(uint32(call.Argument(0).ToInteger()))
 
 		if idx >= 0 && idx < len(nodesList) {
 			return js.wrapNode(nodesList[idx])

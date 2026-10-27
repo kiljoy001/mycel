@@ -263,7 +263,10 @@ func (js *JS) maybeExecuteScript(n *nodes.Node) {
 			js.enqueueOrRun(run, true)
 			return
 		}
-		js.enqueueOrRun(run, asyncAttr)
+		// Dynamically inserted external scripts never execute synchronously,
+		// even without the async attribute.
+		_ = asyncAttr
+		js.enqueueOrRun(run, true)
 	}
 }
 

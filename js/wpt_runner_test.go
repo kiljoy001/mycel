@@ -991,6 +991,13 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		timeoutDuration = opts.timeout
 	}
 
+	// Model an active browser event loop while page scripts run, so tasks
+	// queued by the DOM (such as dynamically inserted external scripts) are
+	// deferred instead of running inline.
+	s.mu.Lock()
+	s.eventLoopActive = true
+	s.mu.Unlock()
+
 	for i, sc := range scripts {
 		if strings.Contains(sc.name, "testharness") {
 			continue // Skip real harness
@@ -1113,6 +1120,10 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		t.Logf("Total tests reported: %d", result.Subtests)
 		return result
 	}
+
+	s.mu.Lock()
+	s.eventLoopActive = false
+	s.mu.Unlock()
 
 	// Process jobs for a bit to allow runner to work
 	t.Logf("Processing job queue...")

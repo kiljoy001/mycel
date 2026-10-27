@@ -48,6 +48,7 @@ type JS struct {
 	Fetcher                   mycel.Fetcher
 	selection                 *goja.Object
 	activeRanges              []*goja.Object
+	activeIterators           []*goja.Object
 	OnSubmit                  func(form, submitter *nodes.Node)
 	Width                     int
 	Height                    int
@@ -481,12 +482,19 @@ func (js *JS) OnMutation(parent, child *nodes.Node, offset int, removal bool) {
 	js.mu.Lock()
 	ranges := make([]*goja.Object, len(js.activeRanges))
 	copy(ranges, js.activeRanges)
+	iterators := make([]*goja.Object, len(js.activeIterators))
+	copy(iterators, js.activeIterators)
 	observers := make([]*goja.Object, len(js.activeObservers))
 	copy(observers, js.activeObservers)
 	js.mu.Unlock()
 
 	for _, r := range ranges {
 		js.adjustRange(r, parent, child, offset, removal)
+	}
+	if removal {
+		for _, it := range iterators {
+			js.adjustNodeIterator(it, parent, child, offset)
+		}
 	}
 
 	if !js.isMutationObserversSuppressed() {
@@ -776,6 +784,138 @@ func (js *JS) adjustRange(r *goja.Object, parent, child *nodes.Node, offset int,
 		r.Set("__startOffset", startOff)
 		r.Set("__endContainer", js.wrapNode(endC))
 		r.Set("__endOffset", endOff)
+	}
+}
+
+// adjustRangesForReplaceData applies the live range adjustments from the
+// DOM "replace data" algorithm. Offsets are UTF-16 code units.
+func (js *JS) adjustRangesForReplaceData(n *nodes.Node, offset, count, dataLen int) {
+	js.mu.Lock()
+	ranges := make([]*goja.Object, len(js.activeRanges))
+	copy(ranges, js.activeRanges)
+	js.mu.Unlock()
+
+	end := offset + count
+	delta := dataLen - count
+	for _, r := range ranges {
+		startC := js.unwrapNode(r.Get("__startContainer"))
+		endC := js.unwrapNode(r.Get("__endContainer"))
+		startOff := int(r.Get("__startOffset").ToInteger())
+		endOff := int(r.Get("__endOffset").ToInteger())
+		modified := false
+		if startC == n {
+			switch {
+			case startOff > offset && startOff <= end:
+				startOff = offset
+				modified = true
+			case startOff > end:
+				startOff += delta
+				modified = true
+			}
+		}
+		if endC == n {
+			switch {
+			case endOff > offset && endOff <= end:
+				endOff = offset
+				modified = true
+			case endOff > end:
+				endOff += delta
+				modified = true
+			}
+		}
+		if modified {
+			r.Set("__startContainer", js.wrapNode(startC))
+			r.Set("__startOffset", startOff)
+			r.Set("__endContainer", js.wrapNode(endC))
+			r.Set("__endOffset", endOff)
+		}
+	}
+}
+
+// replaceCharacterData implements the DOM "replace data" algorithm for a
+// CharacterData node, adjusting live ranges before mutating the node.
+func (js *JS) replaceCharacterData(n *nodes.Node, offset, count int, dataU16 []uint16) {
+	if n == nil {
+		return
+	}
+	u16 := js.goStrToUtf16(n.Data())
+	if offset < 0 {
+		offset = 0
+	}
+	if offset > len(u16) {
+		offset = len(u16)
+	}
+	if count < 0 {
+		count = 0
+	}
+	if offset+count > len(u16) {
+		count = len(u16) - offset
+	}
+	js.adjustRangesForReplaceData(n, offset, count, len(dataU16))
+	next := make([]uint16, 0, len(u16)-count+len(dataU16))
+	next = append(next, u16[:offset]...)
+	next = append(next, dataU16...)
+	next = append(next, u16[offset+count:]...)
+	n.SetData(js.utf16ToGoStr(next))
+}
+
+// adjustRangesForSplitText applies the range steps of CharacterData.splitText.
+// It must run after the new sibling has been inserted, because generic
+// insertion already shifted ranges whose container is the parent.
+func (js *JS) adjustRangesForSplitText(oldNode, newNode, parent *nodes.Node, offset, originalLength, insertionIndex int) {
+	js.mu.Lock()
+	ranges := make([]*goja.Object, len(js.activeRanges))
+	copy(ranges, js.activeRanges)
+	js.mu.Unlock()
+
+	for _, r := range ranges {
+		startC := js.unwrapNode(r.Get("__startContainer"))
+		endC := js.unwrapNode(r.Get("__endContainer"))
+		startOff := int(r.Get("__startOffset").ToInteger())
+		endOff := int(r.Get("__endOffset").ToInteger())
+		modified := false
+
+		if startC == oldNode {
+			orig := startOff
+			if orig > offset && orig <= originalLength {
+				startOff = offset
+				modified = true
+			}
+			if parent != nil && orig > offset {
+				startC = newNode
+				startOff = orig - offset
+				modified = true
+			}
+		}
+		if endC == oldNode {
+			orig := endOff
+			if orig > offset && orig <= originalLength {
+				endOff = offset
+				modified = true
+			}
+			if parent != nil && orig > offset {
+				endC = newNode
+				endOff = orig - offset
+				modified = true
+			}
+		}
+		if parent != nil {
+			if startC == parent && startOff == insertionIndex {
+				startOff++
+				modified = true
+			}
+			if endC == parent && endOff == insertionIndex {
+				endOff++
+				modified = true
+			}
+		}
+
+		if modified {
+			r.Set("__startContainer", js.wrapNode(startC))
+			r.Set("__startOffset", startOff)
+			r.Set("__endContainer", js.wrapNode(endC))
+			r.Set("__endOffset", endOff)
+		}
 	}
 }
 

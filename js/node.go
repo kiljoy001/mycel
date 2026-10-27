@@ -931,7 +931,12 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 				return goja.Undefined()
 			}
 			val := call.Argument(0).String()
-			n.SetTextContent(val)
+			switch js.domNodeType(n) {
+			case 3, 7, 8, 4: // CharacterData types
+				js.replaceCharacterData(n, 0, len(js.goStrToUtf16(n.Data())), js.valueToUtf16(call.Argument(0)))
+			default:
+				n.SetTextContent(val)
+			}
 			if n.Type() == html.ElementNode && strings.ToLower(n.Data()) == "style" {
 				js.maybeRefreshStylesForMutation(n)
 			} else if p := n.ParentNode(); p != nil && p.Type() == html.ElementNode && strings.ToLower(p.Data()) == "style" {
@@ -1102,7 +1107,27 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 
 		js.checkPreInsertionValidity(n, newChild, oldChild, true, false)
 
-		n.ReplaceChild(newChild, oldChild)
+		oldIndex := 0
+		for i, c := range n.Children {
+			if c == oldChild {
+				oldIndex = i
+				break
+			}
+		}
+		// Run the removal steps before the insertion so live range offsets are
+		// adjusted in the same order as the DOM replace algorithm.
+		if newChild != oldChild && newChild.ParentNode() != nil {
+			newChild.ParentNode().RemoveChild(newChild)
+		}
+		n.RemoveChild(oldChild)
+		if oldIndex > len(n.Children) {
+			oldIndex = len(n.Children)
+		}
+		if oldIndex < len(n.Children) {
+			n.InsertBefore(newChild, n.Children[oldIndex])
+		} else {
+			n.AppendChild(newChild)
+		}
 		js.maybeExecuteInsertedNode(newChild)
 		js.markDirty()
 		return oldArg
@@ -1239,7 +1264,7 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			nt := js.domNodeType(n)
 			switch nt {
 			case 3, 7, 8:
-				n.SetData(call.Argument(0).String())
+				js.replaceCharacterData(n, 0, len(js.goStrToUtf16(n.Data())), js.valueToUtf16(call.Argument(0)))
 			}
 			return goja.Undefined()
 		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -1498,10 +1523,10 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 			if n != nil {
 				arg := call.Argument(0)
 				if goja.IsNull(arg) {
-					n.SetData("")
+					js.replaceCharacterData(n, 0, len(js.goStrToUtf16(n.Data())), nil)
 				} else {
 					u16 := js.valueToUtf16(arg)
-					n.SetData(js.utf16ToGoStr(u16))
+					js.replaceCharacterData(n, 0, len(js.goStrToUtf16(n.Data())), u16)
 				}
 			}
 			return goja.Undefined()
@@ -1525,10 +1550,8 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 		if len(call.Arguments) < 1 {
 			panic(vm.NewTypeError("appendData requires 1 argument"))
 		}
-		u16 := js.goStrToUtf16(n.Data())
 		u16Data := js.valueToUtf16(call.Argument(0))
-		u16 = append(u16, u16Data...)
-		n.SetData(js.utf16ToGoStr(u16))
+		js.replaceCharacterData(n, len(js.goStrToUtf16(n.Data())), 0, u16Data)
 		return goja.Undefined()
 	})
 
@@ -1546,8 +1569,7 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 			js.throwDOMException("IndexSizeError", "Index out of bounds")
 		}
 		u16Data := js.valueToUtf16(call.Argument(1))
-		resU16 := append(u16[:offset], append(u16Data, u16[offset:]...)...)
-		n.SetData(js.utf16ToGoStr(resU16))
+		js.replaceCharacterData(n, offset, 0, u16Data)
 		return goja.Undefined()
 	})
 
@@ -1569,8 +1591,7 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 		if end > len(u16) {
 			end = len(u16)
 		}
-		resU16 := append(u16[:offset], u16[end:]...)
-		n.SetData(js.utf16ToGoStr(resU16))
+		js.replaceCharacterData(n, offset, end-offset, nil)
 		return goja.Undefined()
 	})
 
@@ -1593,8 +1614,7 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 			end = len(u16)
 		}
 		u16Data := js.valueToUtf16(call.Argument(2))
-		resU16 := append(u16[:offset], append(u16Data, u16[end:]...)...)
-		n.SetData(js.utf16ToGoStr(resU16))
+		js.replaceCharacterData(n, offset, end-offset, u16Data)
 		return goja.Undefined()
 	})
 
@@ -1630,6 +1650,7 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 		if offset < 0 || offset > len(u16) {
 			js.throwDOMException("IndexSizeError", "Index out of bounds")
 		}
+		originalLength := len(u16)
 		newData := js.utf16ToGoStr(u16[offset:])
 		n.SetData(js.utf16ToGoStr(u16[:offset]))
 
@@ -1642,9 +1663,18 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 			Owner:     n.OwnerDocument(),
 		}
 
-		if n.ParentNode() != nil {
-			n.ParentNode().InsertBefore(newNode, n.NextSibling())
+		parent := n.ParentNode()
+		insertionIndex := 0
+		if parent != nil {
+			for i, c := range parent.Children {
+				if c == n {
+					insertionIndex = i + 1
+					break
+				}
+			}
+			parent.InsertBefore(newNode, n.NextSibling())
 		}
+		js.adjustRangesForSplitText(n, newNode, parent, offset, originalLength, insertionIndex)
 
 		return js.wrapNode(newNode)
 	})

@@ -187,6 +187,47 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			return goja.Undefined()
 		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 
+	docProto.DefineAccessorProperty("featurePolicy",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			policy := vm.NewObject()
+			features := []string{
+				"accelerometer", "ambient-light-sensor", "autoplay", "camera",
+				"display-capture", "document-domain", "encrypted-media",
+				"fullscreen", "geolocation", "gyroscope", "magnetometer",
+				"microphone", "midi", "payment", "picture-in-picture",
+				"publickey-credentials-get", "screen-wake-lock", "sync-xhr",
+				"usb", "web-share", "xr-spatial-tracking",
+			}
+			policy.Set("features", func(call goja.FunctionCall) goja.Value {
+				return vm.ToValue(features)
+			})
+			policy.Set("allowedFeatures", func(call goja.FunctionCall) goja.Value {
+				return vm.ToValue(features)
+			})
+			policy.Set("allowsFeature", func(call goja.FunctionCall) goja.Value {
+				name := strings.ToLower(call.Argument(0).String())
+				for _, f := range features {
+					if f == name {
+						return vm.ToValue(true)
+					}
+				}
+				return vm.ToValue(false)
+			})
+			policy.Set("getAllowlistForFeature", func(call goja.FunctionCall) goja.Value {
+				name := strings.ToLower(call.Argument(0).String())
+				for _, f := range features {
+					if f == name {
+						return vm.ToValue([]string{"*"})
+					}
+				}
+				return vm.ToValue([]string{})
+			})
+			policy.Set("toString", func(call goja.FunctionCall) goja.Value {
+				return vm.ToValue("[object FeaturePolicy]")
+			})
+			return policy
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
 	docProto.DefineAccessorProperty("implementation",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			if impl, ok := js.protos["DOMImplementation"]; ok && impl != nil {
@@ -820,6 +861,9 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		it.DefineDataProperty("filter", filter, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
 		it.Set("_referenceNode", root)
 		it.Set("_pointerBeforeReferenceNode", true)
+		js.mu.Lock()
+		js.activeIterators = append(js.activeIterators, it)
+		js.mu.Unlock()
 		return it
 	})
 
@@ -980,7 +1024,7 @@ func rangeBoundaryLength(n *nodes.Node) int {
 	}
 	switch n.Type() {
 	case html.TextNode, html.CommentNode, html.NodeType(7), html.NodeType(12):
-		return len(n.Data())
+		return utf16StringLen(n.Data())
 	default:
 		return len(n.Children)
 	}
@@ -1203,24 +1247,20 @@ func (js *JS) initRangePrototype(createProto func(string, *goja.Object) *goja.Ob
 		if startC == nil || endC == nil {
 			return vm.ToValue("")
 		}
-		if startC == endC {
-			text := startC.Data()
-			if startC.Type() == html.ElementNode {
-				text = startC.TextContent()
-			}
-			r := []rune(text)
-			if startOff < 0 {
-				startOff = 0
-			}
-			if endOff > len(r) {
-				endOff = len(r)
-			}
-			if startOff > endOff || startOff >= len(r) {
-				return vm.ToValue("")
-			}
-			return vm.ToValue(string(r[startOff:endOff]))
+		return vm.ToValue(rangeTextContent(startC, startOff, endC, endOff))
+	})
+
+	rangeProto.Set("cloneContents", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		startC := js.unwrapNode(this.Get("__startContainer"))
+		endC := js.unwrapNode(this.Get("__endContainer"))
+		startOff := int(this.Get("__startOffset").ToInteger())
+		endOff := int(this.Get("__endOffset").ToInteger())
+		frag, doctype := cloneRangeContents(startC, startOff, endC, endOff)
+		if doctype {
+			js.throwDOMException("HierarchyRequestError", "Cannot clone a doctype into a fragment")
 		}
-		return vm.ToValue(startC.TextContent() + endC.TextContent())
+		return js.wrapNode(frag)
 	})
 
 	rangeProto.Set("detach", func(call goja.FunctionCall) goja.Value {
@@ -1445,11 +1485,11 @@ func (js *JS) initRangePrototype(createProto func(string, *goja.Object) *goja.Ob
 		this := call.This.ToObject(vm)
 		n := js.unwrapNode(call.Argument(0))
 		if n == nil {
-			return goja.Undefined()
+			panic(vm.NewTypeError("parameter 1 is not of type 'Node'"))
 		}
 		parent := n.ParentNode()
 		if parent == nil {
-			return goja.Undefined()
+			js.throwDOMException("InvalidNodeTypeError", "Cannot select a node with no parent")
 		}
 		idx := -1
 		for i, c := range parent.Children {
@@ -1469,7 +1509,10 @@ func (js *JS) initRangePrototype(createProto func(string, *goja.Object) *goja.Ob
 		this := call.This.ToObject(vm)
 		n := js.unwrapNode(call.Argument(0))
 		if n == nil {
-			return goja.Undefined()
+			panic(vm.NewTypeError("parameter 1 is not of type 'Node'"))
+		}
+		if n.Type() == html.DoctypeNode {
+			js.throwDOMException("InvalidNodeTypeError", "Cannot select the contents of a doctype")
 		}
 		this.Set("__startContainer", call.Argument(0))
 		this.Set("__startOffset", 0)
@@ -2194,4 +2237,214 @@ func findFirstElementNS(n *nodes.Node, tag, namespace string) *nodes.Node {
 		}
 	}
 	return nil
+}
+
+func isCharacterDataNode(n *nodes.Node) bool {
+	if n == nil {
+		return false
+	}
+	switch n.Type() {
+	case html.TextNode, html.CommentNode, html.NodeType(7), html.NodeType(12):
+		return true
+	}
+	return false
+}
+
+func appendAllText(b *strings.Builder, n *nodes.Node) {
+	if n == nil {
+		return
+	}
+	if isCharacterDataNode(n) {
+		b.WriteString(n.Data())
+		return
+	}
+	for _, c := range n.Children {
+		appendAllText(b, c)
+	}
+}
+
+// rangeTextContent implements the Range stringifier.
+func rangeTextContent(startC *nodes.Node, startOff int, endC *nodes.Node, endOff int) string {
+	if startC == nil || endC == nil {
+		return ""
+	}
+	if startC == endC {
+		if isCharacterDataNode(startC) {
+			return utf16Substring(startC.Data(), startOff, endOff)
+		}
+		var b strings.Builder
+		for i := startOff; i < endOff && i < len(startC.Children); i++ {
+			appendAllText(&b, startC.Children[i])
+		}
+		return b.String()
+	}
+
+	root := startC
+	for root.ParentNode() != nil {
+		root = root.ParentNode()
+	}
+	if !root.Contains(endC) {
+		return ""
+	}
+
+	var b strings.Builder
+	var walk func(n *nodes.Node)
+	walk = func(n *nodes.Node) {
+		if n == nil {
+			return
+		}
+		if isCharacterDataNode(n) {
+			length := rangeBoundaryLength(n)
+			lo := 0
+			hi := length
+			if n == startC {
+				lo = startOff
+				if lo < 0 {
+					lo = 0
+				}
+				if lo > length {
+					lo = length
+				}
+			} else if compareBoundaryPoint(n, 0, startC, startOff) < 0 {
+				return
+			}
+			if n == endC {
+				hi = endOff
+				if hi < 0 {
+					hi = 0
+				}
+				if hi > length {
+					hi = length
+				}
+			} else if compareBoundaryPoint(n, length, endC, endOff) > 0 {
+				return
+			}
+			if hi > lo {
+				b.WriteString(utf16Substring(n.Data(), lo, hi))
+			}
+			return
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	return b.String()
+}
+
+// cloneRangeContents implements the Range cloneContents algorithm. The second
+// result reports whether a DocumentType was contained in the range.
+func cloneRangeContents(startC *nodes.Node, startOff int, endC *nodes.Node, endOff int) (*nodes.Node, bool) {
+	frag := &nodes.Node{
+		DomSubtree: &html.Node{Type: html.NodeType(11), Data: "#document-fragment"},
+		Wrappable:  true,
+	}
+	if startC == nil || endC == nil {
+		return frag, false
+	}
+	if startC == endC && startOff == endOff {
+		return frag, false
+	}
+	if startC == endC && isCharacterDataNode(startC) {
+		clone := startC.Clone(false)
+		clone.SetData(utf16Substring(startC.Data(), startOff, endOff))
+		frag.AppendChild(clone)
+		return frag, false
+	}
+
+	common := startC
+	for common != nil && !common.Contains(endC) {
+		common = common.ParentNode()
+	}
+	if common == nil {
+		return frag, false
+	}
+
+	partiallyContained := func(n *nodes.Node) bool {
+		return n.Contains(startC) != n.Contains(endC)
+	}
+
+	var firstPartial, lastPartial *nodes.Node
+	if !startC.Contains(endC) {
+		for _, c := range common.Children {
+			if partiallyContained(c) {
+				firstPartial = c
+				break
+			}
+		}
+	}
+	if !endC.Contains(startC) {
+		for i := len(common.Children) - 1; i >= 0; i-- {
+			if partiallyContained(common.Children[i]) {
+				lastPartial = common.Children[i]
+				break
+			}
+		}
+	}
+
+	var contained []*nodes.Node
+	for _, c := range common.Children {
+		if partiallyContained(c) {
+			continue
+		}
+		if compareBoundaryPoint(c, 0, startC, startOff) >= 0 &&
+			compareBoundaryPoint(c, rangeBoundaryLength(c), endC, endOff) <= 0 {
+			contained = append(contained, c)
+		}
+	}
+	for _, c := range contained {
+		if c.Type() == html.DoctypeNode {
+			return frag, true
+		}
+	}
+
+	appendSubclone := func(dst, src *nodes.Node) bool {
+		children := append([]*nodes.Node(nil), src.Children...)
+		for _, c := range children {
+			dst.AppendChild(c)
+		}
+		return false
+	}
+
+	if firstPartial != nil {
+		if isCharacterDataNode(firstPartial) {
+			clone := firstPartial.Clone(false)
+			clone.SetData(utf16Substring(firstPartial.Data(), startOff, rangeBoundaryLength(firstPartial)))
+			frag.AppendChild(clone)
+		} else {
+			clone := firstPartial.Clone(false)
+			frag.AppendChild(clone)
+			subEndC, subEndOff := firstPartial, rangeBoundaryLength(firstPartial)
+			if firstPartial == lastPartial {
+				subEndC, subEndOff = endC, endOff
+			}
+			sub, doctype := cloneRangeContents(startC, startOff, subEndC, subEndOff)
+			if doctype {
+				return frag, true
+			}
+			appendSubclone(clone, sub)
+		}
+	}
+
+	for _, c := range contained {
+		frag.AppendChild(c.Clone(true))
+	}
+
+	if lastPartial != nil && lastPartial != firstPartial {
+		if isCharacterDataNode(lastPartial) {
+			clone := lastPartial.Clone(false)
+			clone.SetData(utf16Substring(lastPartial.Data(), 0, endOff))
+			frag.AppendChild(clone)
+		} else {
+			clone := lastPartial.Clone(false)
+			frag.AppendChild(clone)
+			sub, doctype := cloneRangeContents(lastPartial, 0, endC, endOff)
+			if doctype {
+				return frag, true
+			}
+			appendSubclone(clone, sub)
+		}
+	}
+
+	return frag, false
 }
