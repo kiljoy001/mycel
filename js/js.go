@@ -49,6 +49,7 @@ type JS struct {
 	selection                 *goja.Object
 	activeRanges              []*goja.Object
 	activeIterators           []*goja.Object
+	reportingError            bool
 	OnSubmit                  func(form, submitter *nodes.Node)
 	Width                     int
 	Height                    int

@@ -103,6 +103,9 @@ func (js *JS) initXMLHttpRequestPrototype(createProto func(string, *goja.Object)
 	js.DefineReadOnlyProperty(xhrProto, "responseText", func(call goja.FunctionCall) goja.Value {
 		return call.This.ToObject(vm).Get("__responseText")
 	})
+	js.DefineReadOnlyProperty(xhrProto, "responseXML", func(call goja.FunctionCall) goja.Value {
+		return goja.Null()
+	})
 	js.DefineReadOnlyProperty(xhrProto, "responseURL", func(call goja.FunctionCall) goja.Value {
 		return call.This.ToObject(vm).Get("__responseURL")
 	})

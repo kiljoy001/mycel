@@ -824,6 +824,63 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		return js.wrapNode(clone)
 	})
 
+	docProto.Set("elementsFromPoint", func(call goja.FunctionCall) goja.Value {
+		js.ensureLayout()
+		x := int(call.Argument(0).ToInteger())
+		y := int(call.Argument(1).ToInteger())
+		root := js.unwrapNode(call.This)
+		var hits []*nodes.Node
+		var walk func(*nodes.Node)
+		walk = func(n *nodes.Node) {
+			if n == nil {
+				return
+			}
+			if n.Type() == html.ElementNode && n.Rectangular != nil {
+				r := n.Rectangular.Rect()
+				if x >= r.Min.X && x < r.Max.X && y >= r.Min.Y && y < r.Max.Y {
+					hits = append(hits, n)
+				}
+			}
+			for _, c := range n.Children {
+				walk(c)
+			}
+		}
+		walk(root)
+		out := make([]goja.Value, 0, len(hits))
+		for i := len(hits) - 1; i >= 0; i-- {
+			out = append(out, js.wrapNode(hits[i]))
+		}
+		return vm.ToValue(out)
+	})
+
+	docProto.Set("elementFromPoint", func(call goja.FunctionCall) goja.Value {
+		js.ensureLayout()
+		x := int(call.Argument(0).ToInteger())
+		y := int(call.Argument(1).ToInteger())
+		root := js.unwrapNode(call.This)
+		var found *nodes.Node
+		var walk func(*nodes.Node)
+		walk = func(n *nodes.Node) {
+			if n == nil {
+				return
+			}
+			if n.Type() == html.ElementNode && n.Rectangular != nil {
+				r := n.Rectangular.Rect()
+				if x >= r.Min.X && x < r.Max.X && y >= r.Min.Y && y < r.Max.Y {
+					found = n
+				}
+			}
+			for _, c := range n.Children {
+				walk(c)
+			}
+		}
+		walk(root)
+		if found == nil {
+			return goja.Null()
+		}
+		return js.wrapNode(found)
+	})
+
 	docProto.Set("createEvent", func(call goja.FunctionCall) goja.Value {
 		name := strings.ToLower(call.Argument(0).String())
 		var ctor goja.Value

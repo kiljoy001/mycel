@@ -336,6 +336,16 @@ func (js *JS) setupBridge() {
 	window.Set("CompositionEvent", vm.Get("CompositionEvent"))
 	window.Set("ErrorEvent", vm.Get("ErrorEvent"))
 	window.Set("GamepadEvent", vm.Get("GamepadEvent"))
+	window.Set("AnimationEvent", vm.Get("AnimationEvent"))
+	window.Set("TransitionEvent", vm.Get("TransitionEvent"))
+	for _, name := range []string{
+		"animationstart", "animationend", "animationiteration",
+		"webkitanimationstart", "webkitanimationend", "webkitanimationiteration",
+		"transitionrun", "transitionstart", "transitionend", "transitioncancel",
+		"webkittransitionend",
+	} {
+		js.DefineEventHandler(vm.GlobalObject(), name)
+	}
 	if _, err := vm.RunString(`Object.defineProperty(window, "ProgressEvent", { value: ProgressEvent, writable: true, enumerable: false, configurable: true });`); err != nil {
 		log.Errorf("window.ProgressEvent descriptor setup failed: %v", err)
 	}

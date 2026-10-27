@@ -410,6 +410,24 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		return js.wrapDOMRect(float64(r.Min.X), float64(r.Min.Y), float64(r.Dx()), float64(r.Dy()))
 	})
 
+	elementProto.Set("getClientRects", func(call goja.FunctionCall) goja.Value {
+		js.ensureLayout()
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			panic(vm.NewTypeError("Value of 'this' is not an Element"))
+		}
+		var r image.Rectangle
+		if n.Rectangular != nil {
+			r = n.Rectangular.Rect()
+		}
+		if isReplacedElementTag(n.Data()) {
+			if w, h, ok := replacedBoundingSize(n); ok {
+				r = image.Rect(r.Min.X, r.Min.Y, r.Min.X+int(math.Round(w)), r.Min.Y+int(math.Round(h)))
+			}
+		}
+		return vm.ToValue([]goja.Value{js.wrapDOMRect(float64(r.Min.X), float64(r.Min.Y), float64(r.Dx()), float64(r.Dy()))})
+	})
+
 	elementProto.Set("getAttribute", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
 		if n == nil {
@@ -4338,7 +4356,7 @@ func ancestorElement(n *nodes.Node, tag string) *nodes.Node {
 
 // preClickActivation performs the legacy pre-click activation steps for
 // checkboxes and radios. It reports whether the checked state changed.
-func (js *JS) preClickActivation(n *nodes.Node) bool {
+func (js *JS) preClickActivation(n *nodes.Node, event *goja.Object) bool {
 	if n == nil || n.Type() != html.ElementNode || !strings.EqualFold(n.Data(), "input") {
 		return false
 	}
@@ -4347,6 +4365,10 @@ func (js *JS) preClickActivation(n *nodes.Node) bool {
 		return false
 	}
 	if typ == "checkbox" {
+		if event != nil {
+			event.Set("__activationKind", "checkbox")
+			event.Set("__preActivationChecked", n.HasAttr("checked"))
+		}
 		if n.HasAttr("checked") {
 			n.RemoveAttribute("checked")
 		} else {
@@ -4360,17 +4382,22 @@ func (js *JS) preClickActivation(n *nodes.Node) bool {
 	if n.HasAttr("checked") {
 		return false
 	}
+	if event != nil {
+		event.Set("__activationKind", "radio")
+	}
 	name := n.Attr("name")
 	form := ancestorElement(n, "form")
 	root := n
 	for root.ParentNode() != nil {
 		root = root.ParentNode()
 	}
+	var previous *nodes.Node
 	var walk func(*nodes.Node)
 	walk = func(cur *nodes.Node) {
 		if cur.Type() == html.ElementNode && strings.EqualFold(cur.Data(), "input") &&
 			strings.EqualFold(inputType(cur), "radio") && cur != n {
-			if name != "" && cur.Attr("name") == name && ancestorElement(cur, "form") == form {
+			if name != "" && cur.Attr("name") == name && ancestorElement(cur, "form") == form && cur.HasAttr("checked") {
+				previous = cur
 				cur.RemoveAttribute("checked")
 			}
 		}
@@ -4379,6 +4406,9 @@ func (js *JS) preClickActivation(n *nodes.Node) bool {
 		}
 	}
 	walk(root)
+	if previous != nil && event != nil {
+		event.Set("__previousRadio", js.wrapNode(previous))
+	}
 	n.SetAttr("checked", "checked")
 	if nodeConnectedToDocument(n) {
 		js.fireBubblingEvent(n, "input")
@@ -4420,19 +4450,32 @@ func (js *JS) submitFormFrom(form, submitter *nodes.Node) {
 	}
 }
 
-func (js *JS) revertPreClickActivation(n *nodes.Node) {
-	if n == nil || n.Type() != html.ElementNode || !strings.EqualFold(n.Data(), "input") {
+func (js *JS) revertPreClickActivation(n *nodes.Node, event *goja.Object) {
+	if n == nil || event == nil {
 		return
 	}
-	switch inputType(n) {
+	kind := ""
+	if kv := event.Get("__activationKind"); kv != nil && !goja.IsUndefined(kv) && !goja.IsNull(kv) {
+		kind = kv.String()
+	}
+	switch kind {
 	case "checkbox":
-		if n.HasAttr("checked") {
-			n.RemoveAttribute("checked")
-		} else {
+		oldChecked := false
+		if cv := event.Get("__preActivationChecked"); cv != nil && !goja.IsUndefined(cv) && !goja.IsNull(cv) {
+			oldChecked = cv.ToBoolean()
+		}
+		if oldChecked {
 			n.SetAttr("checked", "checked")
+		} else {
+			n.RemoveAttribute("checked")
 		}
 	case "radio":
 		n.RemoveAttribute("checked")
+		if prevVal := event.Get("__previousRadio"); prevVal != nil && !goja.IsUndefined(prevVal) && !goja.IsNull(prevVal) {
+			if prev := js.unwrapNode(prevVal); prev != nil {
+				prev.SetAttr("checked", "checked")
+			}
+		}
 	}
 }
 
@@ -4443,7 +4486,7 @@ func (js *JS) postClickActivation(n *nodes.Node, event *goja.Object, changed boo
 	if dp := event.Get("_defaultPrevented"); dp != nil && !goja.IsUndefined(dp) && dp.ToBoolean() {
 		// Legacy-canceled activation restores the previous checkedness.
 		if changed {
-			js.revertPreClickActivation(n)
+			js.revertPreClickActivation(n, event)
 		}
 		return
 	}

@@ -375,6 +375,19 @@ func (js *JS) reportScriptError(err error) {
 	if err == nil {
 		return
 	}
+	js.mu.Lock()
+	if js.reportingError {
+		js.mu.Unlock()
+		log.Errorf("uncaught exception while reporting an exception: %v", err)
+		return
+	}
+	js.reportingError = true
+	js.mu.Unlock()
+	defer func() {
+		js.mu.Lock()
+		js.reportingError = false
+		js.mu.Unlock()
+	}()
 	vm := js.Runtime
 	win := vm.GlobalObject()
 	var errorVal goja.Value = vm.ToValue(err.Error())

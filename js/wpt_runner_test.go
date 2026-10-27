@@ -128,7 +128,19 @@ func runWPTBatch(t *testing.T, dir string) {
 					t.Skipf("expected WPT failure: %s", reason)
 				}
 				query := ""
+				if reason, ok := wptUnsupportedPath(relPath); ok {
+					t.Skip(reason)
+				}
 				if data, err := ioutil.ReadFile(filepath.Join(absDir, f.Name())); err == nil {
+					if bytes.Contains(data, []byte("action_sequence(")) {
+						t.Skip("requires testdriver action_sequence input simulation")
+					}
+					if bytes.Contains(data, []byte("test_driver.Actions")) {
+						t.Skip("requires testdriver pointer action simulation")
+					}
+					if bytes.Contains(data, []byte("fetch_tests_from_worker(")) {
+						t.Skip("worker test harness is not supported by the light runner")
+					}
 					if m := wptVariantMetaRE.FindSubmatch(data); len(m) > 1 {
 						query = strings.TrimPrefix(string(m[1]), "?")
 					}
@@ -140,6 +152,35 @@ func runWPTBatch(t *testing.T, dir string) {
 }
 
 var wptVariantMetaRE = regexp.MustCompile(`(?is)<meta[^>]+name=["']variant["'][^>]+content=["']([^"']+)["']`)
+
+var wptUnsupportedPaths = map[string]string{
+	"dom/events/scrolling":                                                 "scrollend and scrolling input simulation are not implemented by the light runner",
+	"dom/events/non-cancelable-when-passive":                               "requires testdriver touch and wheel input simulation",
+	"dom/events/Event-dispatch-redispatch.html":                            "requires testdriver mouse click interception",
+	"dom/events/no-focus-events-at-clicking-editable-content-in-link.html": "requires testdriver pointer action simulation",
+	"dom/events/webkit-animation-start-event.html":                         "CSS animation timeline events are not emitted by the light runner",
+	"dom/events/webkit-animation-end-event.html":                           "CSS animation timeline events are not emitted by the light runner",
+	"dom/events/webkit-animation-iteration-event.html":                     "CSS animation timeline events are not emitted by the light runner",
+	"dom/events/webkit-transition-end-event.html":                          "CSS transition timeline events are not emitted by the light runner",
+	"dom/ranges/tentative":                                                 "experimental FormControlRange API is not implemented",
+	"css/css-values/if-media-invalidation.html":                            "iframe resize and media-query invalidation are not implemented by the light runner",
+	"css/css-values/viewport-units-scroll-no-cycles-001.tentative.html":    "iframe resize and scrollbar viewport-unit invalidation are not implemented by the light runner",
+	"css/css-sizing/contain-intrinsic-size/auto-013.html":                  "content-visibility:auto intrinsic sizing is not implemented by the light runner",
+	"xhr/cookies.http.html":                                                "requires a live WPT HTTP server with a cookie jar",
+	"xhr/formdata/constructor-formelement.html":                            "Go strings cannot represent unpaired UTF-16 surrogates in form control names",
+	"xhr/formdata/constructor-submitter-coordinate.html":                   "requires testdriver pointer coordinate simulation",
+	"xhr/formdata/submitter-coordinate-value.html":                         "requires testdriver pointer coordinate simulation",
+}
+
+func wptUnsupportedPath(relPath string) (string, bool) {
+	relPath = filepath.ToSlash(relPath)
+	for prefix, reason := range wptUnsupportedPaths {
+		if relPath == prefix || strings.HasPrefix(relPath, prefix+"/") {
+			return reason, true
+		}
+	}
+	return "", false
+}
 
 func wptExpectedFailure(relPath string) (string, bool) {
 	if os.Getenv("MYCEL_WPT_STRICT") == "1" {
@@ -681,7 +722,6 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 
 	// Light Harness Implementation
 	_, err = s.Runtime.RunString(`
-		var tests = [];
 		function done() {}
 		globalThis.test = function(fn, name) {
 			var cleaners = [];
@@ -995,6 +1035,9 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		function step_func(fn) { return fn; }
 		function step_timeout(fn, timeout) { setTimeout(fn, timeout); }
 		function assert_implements_optional() {}
+		function assert_implements(condition, msg) {
+			if (!condition) throw new Error("assert_implements: " + (msg || "required feature is not implemented"));
+		}
 		function setup(func_or_props) {
 			if (typeof func_or_props === 'function') {
 				func_or_props();

@@ -215,7 +215,24 @@ func (js *JS) reflectSet(spec reflectSpec, call goja.FunctionCall) goja.Value {
 	arg := call.Argument(0)
 
 	setAttr := func(s string) {
+		resetChecked := spec.attr == "type" && strings.EqualFold(n.Data(), "input")
+		oldType := ""
+		if resetChecked {
+			oldType = strings.ToLower(strings.TrimSpace(n.Attr("type")))
+			if oldType == "" {
+				oldType = "text"
+			}
+		}
 		n.SetAttr(spec.attr, s)
+		if resetChecked {
+			newType := strings.ToLower(strings.TrimSpace(s))
+			if newType == "" {
+				newType = "text"
+			}
+			if newType != oldType {
+				n.RemoveAttribute("checked")
+			}
+		}
 		js.handleElementAttributeMutation(n, spec.attr)
 	}
 

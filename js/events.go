@@ -521,7 +521,7 @@ func (js *JS) dispatchEventJS(call goja.FunctionCall) goja.Value {
 		activationNode = n
 		canceled := event.Get("_defaultPrevented")
 		if canceled == nil || goja.IsUndefined(canceled) || !canceled.ToBoolean() {
-			clickActivation = js.preClickActivation(n)
+			clickActivation = js.preClickActivation(n, event)
 		}
 	}
 
@@ -699,6 +699,16 @@ func (js *JS) eventConstructor(name string, proto *goja.Object) func(goja.Constr
 		if name == "CompositionEvent" {
 			obj.Set("data", "")
 		}
+		if name == "AnimationEvent" {
+			obj.Set("animationName", "")
+			obj.Set("elapsedTime", 0.0)
+			obj.Set("pseudoElement", "")
+		}
+		if name == "TransitionEvent" {
+			obj.Set("propertyName", "")
+			obj.Set("elapsedTime", 0.0)
+			obj.Set("pseudoElement", "")
+		}
 
 		if len(call.Arguments) > 1 {
 			dictVal := call.Arguments[1]
@@ -748,6 +758,8 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 	_ = createProto("CompositionEvent", uiEventProto)
 	_ = createProto("ErrorEvent", eventProto)
 	_ = createProto("GamepadEvent", eventProto)
+	_ = createProto("AnimationEvent", eventProto)
+	_ = createProto("TransitionEvent", eventProto)
 	progressEventProto := createProto("ProgressEvent", eventProto)
 	_ = createProto("HashChangeEvent", eventProto)
 
@@ -947,9 +959,6 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 				if val := this.Get("_" + p); val != nil && !goja.IsUndefined(val) && !goja.IsNull(val) {
 					return val
 				}
-				if val := this.Get(p); val != nil && !goja.IsUndefined(val) && !goja.IsNull(val) {
-					return val
-				}
 				return d
 			}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 		}
@@ -1083,6 +1092,8 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 	setupCtor("CompositionEvent", js.protos["CompositionEvent"])
 	setupCtor("ErrorEvent", js.protos["ErrorEvent"])
 	setupCtor("GamepadEvent", js.protos["GamepadEvent"])
+	setupCtor("AnimationEvent", js.protos["AnimationEvent"])
+	setupCtor("TransitionEvent", js.protos["TransitionEvent"])
 	setupCtor("ProgressEvent", progressEventProto)
 
 	// Add constants to constructors too

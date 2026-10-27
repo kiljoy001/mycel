@@ -2546,6 +2546,9 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 	})
 	cssStyleSheetProto.Set("replaceSync", func(call goja.FunctionCall) goja.Value {
 		this := call.This.ToObject(vm)
+		if cv := this.Get("__constructed"); cv == nil || goja.IsUndefined(cv) || !cv.ToBoolean() {
+			js.throwDOMException("NotAllowedError", "Cannot replace a non-constructed stylesheet")
+		}
 		text := call.Argument(0).String()
 		text = js.resolveSheetURLs(this, text)
 		rules := js.parseRuleTexts(text)
@@ -2561,8 +2564,12 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 	})
 
 	cssStyleSheetProto.Set("replace", func(call goja.FunctionCall) goja.Value {
-		p, resolve, _ := vm.NewPromise()
+		p, resolve, reject := vm.NewPromise()
 		this := call.This.ToObject(vm)
+		if cv := this.Get("__constructed"); cv == nil || goja.IsUndefined(cv) || !cv.ToBoolean() {
+			reject(js.newDOMExceptionValue("NotAllowedError", "Cannot replace a non-constructed stylesheet"))
+			return vm.ToValue(p)
+		}
 		text := call.Argument(0).String()
 		text = js.resolveSheetURLs(this, text)
 		rules := js.parseRuleTexts(text)
