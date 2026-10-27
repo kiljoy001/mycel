@@ -132,6 +132,9 @@ func runWPTBatch(t *testing.T, dir string) {
 					t.Skip(reason)
 				}
 				if data, err := ioutil.ReadFile(filepath.Join(absDir, f.Name())); err == nil {
+					if !bytes.Contains(bytes.ToLower(data), []byte("testharness")) {
+						t.Skip("not a testharness test (reference, manual, or visual)")
+					}
 					if bytes.Contains(data, []byte("action_sequence(")) {
 						t.Skip("requires testdriver action_sequence input simulation")
 					}
@@ -722,12 +725,10 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 			s.lastModifiedValue = t.Local().Format("01/02/2006 15:04:05")
 		}
 	}
-	// Detect charset for main document
+	// Detect charset for main document from meta declarations in the parsed tree.
 	charSet := "UTF-8"
-	re := regexp.MustCompile(`(?i)charset=["']?([a-zA-Z0-9_-]+)["']?`)
-	matches := re.FindStringSubmatch(string(data))
-	if len(matches) > 1 {
-		charSet = matches[1]
+	if detected := detectDocumentCharset(nt.DomSubtree); detected != "" {
+		charSet = detected
 	}
 	docObj := s.Runtime.Get("document")
 	if docObj != nil && !goja.IsUndefined(docObj) && !goja.IsNull(docObj) {
@@ -1809,6 +1810,50 @@ func (f *WPTFetcher) GetOpener() mycel.Fetcher {
 }
 
 // wptSubstitute replaces WPT server-side template variables with test-appropriate values.
+func detectDocumentCharset(root *html.Node) string {
+	var found string
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if found != "" || n == nil {
+			return
+		}
+		if n.Type == html.ElementNode && strings.EqualFold(n.Data, "meta") {
+			attrs := map[string]string{}
+			for _, a := range n.Attr {
+				attrs[strings.ToLower(a.Key)] = a.Val
+			}
+			if cs := strings.TrimSpace(attrs["charset"]); cs != "" {
+				found = cs
+				return
+			}
+			if strings.EqualFold(strings.TrimSpace(attrs["http-equiv"]), "content-type") {
+				content := attrs["content"]
+				lower := strings.ToLower(content)
+				if idx := strings.Index(lower, "charset"); idx >= 0 {
+					rest := content[idx+len("charset"):]
+					rest = strings.TrimLeft(rest, " \t\r\n")
+					if strings.HasPrefix(rest, "=") {
+						rest = strings.TrimLeft(rest[1:], " \t\r\n\"'")
+						end := 0
+						for end < len(rest) && !strings.ContainsRune(" \t\r\n;\"'", rune(rest[end])) {
+							end++
+						}
+						if end > 0 {
+							found = rest[:end]
+							return
+						}
+					}
+				}
+			}
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			walk(c)
+		}
+	}
+	walk(root)
+	return found
+}
+
 func wptSubstitute(code string) string {
 	replacements := map[string]string{
 		"{{host}}":             "localhost",
