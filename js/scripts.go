@@ -334,6 +334,22 @@ func (js *JS) isConnectedToDocument(n *nodes.Node) bool {
 	return false
 }
 
+// markSubtreeScriptsExecuted marks cloned script elements as already started so
+// appending a cloned tree does not re-run its scripts.
+func (js *JS) markSubtreeScriptsExecuted(n *nodes.Node) {
+	if n == nil {
+		return
+	}
+	if n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "script") {
+		js.mu.Lock()
+		js.executedScripts[n] = true
+		js.mu.Unlock()
+	}
+	for _, c := range n.Children {
+		js.markSubtreeScriptsExecuted(c)
+	}
+}
+
 func (js *JS) disableScripts(n *nodes.Node) {
 	if n == nil {
 		return
@@ -359,13 +375,32 @@ func (js *JS) reportScriptError(err error) {
 	if err == nil {
 		return
 	}
-	handler := js.Runtime.Get("window")
-	if handler == nil || goja.IsUndefined(handler) || goja.IsNull(handler) {
-		return
+	vm := js.Runtime
+	win := vm.GlobalObject()
+	var errorVal goja.Value = vm.ToValue(err.Error())
+	if ex, ok := err.(*goja.Exception); ok {
+		errorVal = ex.Value()
 	}
-	fn, ok := goja.AssertFunction(handler.ToObject(js.Runtime).Get("onerror"))
+	// Deliver an ErrorEvent to listeners on window.
+	ev := vm.NewObject()
+	if proto := js.protos["ErrorEvent"]; proto != nil {
+		ev.SetPrototype(proto)
+	}
+	ev.Set("_type", "error")
+	ev.Set("message", err.Error())
+	ev.Set("error", errorVal)
+	ev.Set("_bubbles", false)
+	ev.Set("_cancelable", true)
+	ev.Set("_defaultPrevented", false)
+	ev.Set("_isTrusted", false)
+	ev.Set("_eventPhase", 0)
+	ev.Set("_target", goja.Null())
+	ev.Set("_currentTarget", goja.Null())
+	js.dispatchEventJS(goja.FunctionCall{This: win, Arguments: []goja.Value{ev}})
+
+	fn, ok := goja.AssertFunction(win.Get("onerror"))
 	if !ok {
 		return
 	}
-	_, _ = fn(goja.Undefined(), js.Runtime.ToValue(err.Error()), js.Runtime.ToValue(""), js.Runtime.ToValue(0), js.Runtime.ToValue(0), js.Runtime.ToValue(err))
+	_, _ = fn(goja.Undefined(), vm.ToValue(err.Error()), vm.ToValue(""), vm.ToValue(0), vm.ToValue(0), errorVal)
 }

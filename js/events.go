@@ -15,20 +15,23 @@ type EventListener struct {
 	Callback goja.Value
 	Capture  bool
 	Once     bool
+	Passive  bool
 }
 
-func (js *JS) parseEventListenerOptions(v goja.Value) (capture bool, once bool) {
+func (js *JS) parseEventListenerOptions(v goja.Value) (capture, once, passive, passiveSet bool) {
 	if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
-		return false, false
+		return false, false, false, false
 	}
-	switch e := v.Export().(type) {
-	case bool:
-		return e, false
+	o, isObject := v.(*goja.Object)
+	if !isObject {
+		if b, ok := v.Export().(bool); ok {
+			return b, false, false, false
+		}
+		// Non-object values are coerced to boolean for the capture flag.
+		return v.ToBoolean(), false, false, false
 	}
-
-	o := v.ToObject(js.Runtime)
 	if o == nil {
-		return false, false
+		return false, false, false, false
 	}
 	if cv := o.Get("capture"); cv != nil && !goja.IsUndefined(cv) && !goja.IsNull(cv) {
 		capture = cv.ToBoolean()
@@ -36,7 +39,38 @@ func (js *JS) parseEventListenerOptions(v goja.Value) (capture bool, once bool) 
 	if ov := o.Get("once"); ov != nil && !goja.IsUndefined(ov) && !goja.IsNull(ov) {
 		once = ov.ToBoolean()
 	}
-	return capture, once
+	if pv := o.Get("passive"); pv != nil && !goja.IsUndefined(pv) && !goja.IsNull(pv) {
+		passive = pv.ToBoolean()
+		passiveSet = true
+	}
+	return capture, once, passive, passiveSet
+}
+
+// defaultPassiveFor reports whether an omitted passive option makes a listener
+// passive. Touch and wheel listeners on window, document, the document element
+// and body are passive by default.
+func (js *JS) defaultPassiveFor(eventType string, this *goja.Object) bool {
+	switch eventType {
+	case "touchstart", "touchmove", "wheel", "mousewheel":
+	default:
+		return false
+	}
+	vm := js.Runtime
+	if this.SameAs(vm.GlobalObject()) {
+		return true
+	}
+	n := js.unwrapNode(this)
+	if n == nil {
+		return false
+	}
+	if n.Type() == html.DocumentNode {
+		return !n.IsSecondary
+	}
+	if n.Type() == html.ElementNode {
+		tag := strings.ToLower(n.Data())
+		return tag == "html" || tag == "body"
+	}
+	return false
 }
 
 func (js *JS) ensureListeners(this *goja.Object) map[string][]EventListener {
@@ -68,11 +102,16 @@ func (js *JS) initEventTargetPrototype(createProto func(string, *goja.Object) *g
 		listener := call.Argument(1)
 		options := call.Argument(2)
 
+		// Options are flattened (and their getters invoked) before the
+		// listener is validated, as required by WebIDL.
+		capture, once, passive, passiveSet := js.parseEventListenerOptions(options)
+		if !passiveSet {
+			passive = js.defaultPassiveFor(typeArg, this)
+		}
+
 		if listener == nil || goja.IsUndefined(listener) || goja.IsNull(listener) {
 			return goja.Undefined()
 		}
-
-		capture, once := js.parseEventListenerOptions(options)
 
 		listeners := js.ensureListeners(this)
 		list := listeners[typeArg]
@@ -84,7 +123,7 @@ func (js *JS) initEventTargetPrototype(createProto func(string, *goja.Object) *g
 			}
 		}
 
-		listeners[typeArg] = append(list, EventListener{Callback: listener, Capture: capture, Once: once})
+		listeners[typeArg] = append(list, EventListener{Callback: listener, Capture: capture, Once: once, Passive: passive})
 		return goja.Undefined()
 	})
 
@@ -98,7 +137,7 @@ func (js *JS) initEventTargetPrototype(createProto func(string, *goja.Object) *g
 
 		typeArg := call.Argument(0).String()
 		listener := call.Argument(1)
-		capture, _ := js.parseEventListenerOptions(call.Argument(2))
+		capture, _, _, _ := js.parseEventListenerOptions(call.Argument(2))
 
 		listeners := js.ensureListeners(this)
 		list := listeners[typeArg]
@@ -143,6 +182,11 @@ func (js *JS) dispatchEventJS(call goja.FunctionCall) goja.Value {
 	vm := js.Runtime
 	defer func() {
 		if r := recover(); r != nil {
+			// Re-throw JavaScript exceptions (for example InvalidStateError
+			// from a nested dispatch); only unexpected Go panics are logged.
+			if _, ok := r.(goja.Value); ok {
+				panic(r)
+			}
 			log.Errorf("PANIC in dispatchEvent: %v\nStack: %s", r, debug.Stack())
 		}
 	}()
@@ -155,11 +199,20 @@ func (js *JS) dispatchEventJS(call goja.FunctionCall) goja.Value {
 
 	arg := call.Argument(0)
 	if goja.IsUndefined(arg) || goja.IsNull(arg) {
-		return goja.Undefined()
+		panic(vm.NewTypeError("Failed to execute 'dispatchEvent': parameter 1 is not of type 'Event'"))
 	}
 	event := arg.ToObject(vm)
 	if event == nil {
 		return goja.Undefined()
+	}
+	if init := event.Get("_initialized"); init != nil && !goja.IsUndefined(init) && !goja.IsNull(init) && !init.ToBoolean() {
+		js.throwDOMException("InvalidStateError", "The event has not been initialized")
+	}
+	if d := event.Get("_isDispatching"); d != nil && !goja.IsUndefined(d) && d.ToBoolean() {
+		js.throwDOMException("InvalidStateError", "The event is already being dispatched")
+	}
+	if w := event.Get("_wasDispatched"); w != nil && !goja.IsUndefined(w) && w.ToBoolean() {
+		event.Set("_isTrusted", false)
 	}
 
 	typeVal := event.Get("_type")
@@ -178,8 +231,6 @@ func (js *JS) dispatchEventJS(call goja.FunctionCall) goja.Value {
 	}
 
 	event.Set("_target", this)
-	event.Set("__propagationStopped", false)
-	event.Set("__immediatePropagationStopped", false)
 
 	// Build propagation path from target to root, crossing shadow boundaries
 	// only for composed events.
@@ -239,6 +290,13 @@ func (js *JS) dispatchEventJS(call goja.FunctionCall) goja.Value {
 			path = append(path, js.wrapNode(parent).ToObject(vm))
 			pathNodes = append(pathNodes, parent)
 			cur = parent
+		}
+		// Events targeting nodes in a document also pass through the Window.
+		if cur != nil && cur.Type() == html.DocumentNode && !cur.IsSecondary {
+			if win := vm.Get("window"); win != nil && !goja.IsUndefined(win) && !goja.IsNull(win) {
+				path = append(path, win.ToObject(vm))
+				pathNodes = append(pathNodes, nil)
+			}
 		}
 	}
 	event.Set("_path", vm.ToValue(path))
@@ -351,6 +409,22 @@ func (js *JS) dispatchEventJS(call goja.FunctionCall) goja.Value {
 		event.Set("_path", composedPathFor(target))
 		defer event.Set("_path", oldPath)
 		event.Set("_currentTarget", target)
+		if n := js.unwrapNode(target); n != nil {
+			inShadow := false
+			for p := n.ParentNode(); p != nil; p = p.ParentNode() {
+				if p.IsShadowRoot() {
+					inShadow = true
+					break
+				}
+			}
+			if inShadow {
+				vm.GlobalObject().Set("event", goja.Undefined())
+			} else {
+				vm.GlobalObject().Set("event", event)
+			}
+		} else {
+			vm.GlobalObject().Set("event", event)
+		}
 		listeners := js.ensureListeners(target)
 		list := listeners[eventType]
 		safeList := make([]EventListener, len(list))
@@ -390,16 +464,27 @@ func (js *JS) dispatchEventJS(call goja.FunctionCall) goja.Value {
 				listeners[eventType] = newList
 			}
 
+			oldPassive := event.Get("__passive")
+			event.Set("__passive", l.Passive)
 			if fn, ok := goja.AssertFunction(l.Callback); ok {
-				fn(target, event)
+				if _, err := fn(target, event); err != nil {
+					js.reportScriptError(err)
+				}
 			} else {
 				obj := l.Callback.ToObject(vm)
-				if handle := obj.Get("handleEvent"); handle != nil {
-					if fn, ok := goja.AssertFunction(handle); ok {
-						fn(obj, event)
-					}
+				handle := obj.Get("handleEvent")
+				if handle == nil || goja.IsUndefined(handle) || goja.IsNull(handle) {
+					panic(vm.NewTypeError("handleEvent is not callable"))
+				}
+				fn, ok := goja.AssertFunction(handle)
+				if !ok {
+					panic(vm.NewTypeError("handleEvent is not callable"))
+				}
+				if _, err := fn(obj, event); err != nil {
+					js.reportScriptError(err)
 				}
 			}
+			event.Set("__passive", oldPassive)
 		}
 
 		if includeOnHandler && !capturePhase && !isImmediateStopped() {
@@ -421,21 +506,35 @@ func (js *JS) dispatchEventJS(call goja.FunctionCall) goja.Value {
 			}
 			if handler != nil && !goja.IsUndefined(handler) && !goja.IsNull(handler) {
 				if fn, ok := goja.AssertFunction(handler); ok {
-					fn(target, event)
+					if _, err := fn(target, event); err != nil {
+						js.reportScriptError(err)
+					}
 				}
 			}
 		}
 	}
 
+	// Legacy pre-click activation happens before dispatch.
+	clickActivation := false
+	activationNode := (*nodes.Node)(nil)
+	if eventType == "click" && n != nil && n.Type() == html.ElementNode {
+		activationNode = n
+		canceled := event.Get("_defaultPrevented")
+		if canceled == nil || goja.IsUndefined(canceled) || !canceled.ToBoolean() {
+			clickActivation = js.preClickActivation(n)
+		}
+	}
+
 	event.Set("_isDispatching", true)
+	vm.GlobalObject().Set("event", event)
 
 	// 1) Capturing phase: root -> parent of target.
 	for i := len(path) - 1; i >= 1; i-- {
-		event.Set("_eventPhase", 1) // CAPTURING_PHASE
-		invoke(path[i], true, false)
 		if isPropagationStopped() {
 			break
 		}
+		event.Set("_eventPhase", 1) // CAPTURING_PHASE
+		invoke(path[i], true, false)
 	}
 
 	// 2) Target phase.
@@ -450,15 +549,21 @@ func (js *JS) dispatchEventJS(call goja.FunctionCall) goja.Value {
 	// 3) Bubbling phase: parent -> root.
 	if bubbles && !isPropagationStopped() {
 		for i := 1; i < len(path); i++ {
-			event.Set("_eventPhase", 3) // BUBBLING_PHASE
-			invoke(path[i], false, true)
 			if isPropagationStopped() {
 				break
 			}
+			event.Set("_eventPhase", 3) // BUBBLING_PHASE
+			invoke(path[i], false, true)
 		}
 	}
 
 	event.Set("_isDispatching", false)
+	event.Set("_wasDispatched", true)
+	event.Set("__propagationStopped", false)
+	event.Set("__immediatePropagationStopped", false)
+	if vm.Get("event") != nil {
+		vm.GlobalObject().Set("event", goja.Undefined())
+	}
 	var finalTarget goja.Value = this
 	if n != nil && initialRoot != nil {
 		if composed {
@@ -510,6 +615,10 @@ func (js *JS) dispatchEventJS(call goja.FunctionCall) goja.Value {
 	event.Set("_path", vm.ToValue([]goja.Value{}))
 	event.Set("_eventPhase", 0) // NONE
 
+	if activationNode != nil {
+		js.postClickActivation(activationNode, event, clickActivation)
+	}
+
 	defaultPrevented := event.Get("defaultPrevented")
 	if defaultPrevented != nil && !goja.IsUndefined(defaultPrevented) && !goja.IsNull(defaultPrevented) {
 		return vm.ToValue(!defaultPrevented.ToBoolean())
@@ -525,7 +634,6 @@ func (js *JS) eventConstructor(name string, proto *goja.Object) func(goja.Constr
 			eventType = call.Arguments[0].String()
 		}
 		obj := call.This
-		obj.SetPrototype(proto)
 		obj.Set("_type", eventType)
 		obj.Set("_bubbles", false)
 		obj.Set("_cancelable", false)
@@ -536,6 +644,7 @@ func (js *JS) eventConstructor(name string, proto *goja.Object) func(goja.Constr
 		obj.Set("_currentTarget", goja.Null())
 		obj.Set("relatedTarget", goja.Null())
 		obj.Set("_isDispatching", false)
+		obj.Set("_initialized", true)
 		ns := time.Now().UnixNano()
 		coarseNs := (ns / 5000) * 5000
 		obj.Set("_timeStamp", float64(coarseNs)/1e6)
@@ -543,6 +652,52 @@ func (js *JS) eventConstructor(name string, proto *goja.Object) func(goja.Constr
 			obj.Set("_lengthComputable", false)
 			obj.Set("_loaded", 0)
 			obj.Set("_total", 0)
+		}
+		uiEvent := name == "UIEvent" || name == "FocusEvent" || name == "MouseEvent" ||
+			name == "PointerEvent" || name == "TouchEvent" || name == "InputEvent" ||
+			name == "KeyboardEvent" || name == "WheelEvent" || name == "CompositionEvent"
+		if uiEvent {
+			obj.Set("view", goja.Null())
+			obj.Set("detail", 0)
+		}
+		if name == "FocusEvent" {
+			obj.Set("relatedTarget", goja.Null())
+		}
+		if name == "MouseEvent" || name == "PointerEvent" || name == "WheelEvent" {
+			obj.Set("ctrlKey", false)
+			obj.Set("shiftKey", false)
+			obj.Set("altKey", false)
+			obj.Set("metaKey", false)
+			obj.Set("screenX", 0)
+			obj.Set("screenY", 0)
+			obj.Set("clientX", 0)
+			obj.Set("clientY", 0)
+			obj.Set("button", 0)
+			obj.Set("buttons", 0)
+			obj.Set("relatedTarget", goja.Null())
+		}
+		if name == "WheelEvent" {
+			obj.Set("deltaX", 0.0)
+			obj.Set("deltaY", 0.0)
+			obj.Set("deltaZ", 0.0)
+			obj.Set("deltaMode", 0)
+		}
+		if name == "KeyboardEvent" {
+			obj.Set("ctrlKey", false)
+			obj.Set("shiftKey", false)
+			obj.Set("altKey", false)
+			obj.Set("metaKey", false)
+			obj.Set("key", "")
+			obj.Set("code", "")
+			obj.Set("location", 0)
+			obj.Set("repeat", false)
+			obj.Set("isComposing", false)
+			obj.Set("charCode", 0)
+			obj.Set("keyCode", 0)
+			obj.Set("which", 0)
+		}
+		if name == "CompositionEvent" {
+			obj.Set("data", "")
 		}
 
 		if len(call.Arguments) > 1 {
@@ -552,6 +707,11 @@ func (js *JS) eventConstructor(name string, proto *goja.Object) func(goja.Constr
 				if dict != nil {
 					for _, k := range dict.Keys() {
 						v := dict.Get(k)
+						if k == "view" && !goja.IsNull(v) && !goja.IsUndefined(v) {
+							if _, ok := v.(*goja.Object); !ok {
+								panic(vm.NewTypeError("view must be a Window or null"))
+							}
+						}
 						if k == "bubbles" {
 							obj.Set("_bubbles", v.ToBoolean())
 						} else if k == "cancelable" {
@@ -585,11 +745,17 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 	_ = createProto("InputEvent", uiEventProto)
 	_ = createProto("KeyboardEvent", uiEventProto)
 	_ = createProto("WheelEvent", mouseEventProto)
+	_ = createProto("CompositionEvent", uiEventProto)
+	_ = createProto("ErrorEvent", eventProto)
+	_ = createProto("GamepadEvent", eventProto)
 	progressEventProto := createProto("ProgressEvent", eventProto)
 	_ = createProto("HashChangeEvent", eventProto)
 
 	eventProto.Set("preventDefault", func(call goja.FunctionCall) goja.Value {
 		this := call.This.ToObject(vm)
+		if p := this.Get("__passive"); p != nil && !goja.IsUndefined(p) && p.ToBoolean() {
+			return goja.Undefined()
+		}
 		if this.Get("_cancelable").ToBoolean() {
 			this.Set("_defaultPrevented", true)
 		}
@@ -726,6 +892,9 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 		}),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			this := call.This.ToObject(vm)
+			if p := this.Get("__passive"); p != nil && !goja.IsUndefined(p) && p.ToBoolean() {
+				return goja.Undefined()
+			}
 			if !call.Argument(0).ToBoolean() {
 				if this.Get("_cancelable").ToBoolean() {
 					this.Set("_defaultPrevented", true)
@@ -760,7 +929,62 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 		// Reset flags
 		this.Set("__propagationStopped", false)
 		this.Set("__immediatePropagationStopped", false)
+		this.Set("_defaultPrevented", false)
+		this.Set("_initialized", true)
 
+		return goja.Undefined()
+	})
+
+	if errProto := js.protos["ErrorEvent"]; errProto != nil {
+		for prop, def := range map[string]goja.Value{
+			"message": vm.ToValue(""), "filename": vm.ToValue(""),
+			"lineno": vm.ToValue(0), "colno": vm.ToValue(0), "error": goja.Null(),
+		} {
+			p := prop
+			d := def
+			errProto.DefineAccessorProperty(p, vm.ToValue(func(call goja.FunctionCall) goja.Value {
+				this := call.This.ToObject(vm)
+				if val := this.Get("_" + p); val != nil && !goja.IsUndefined(val) && !goja.IsNull(val) {
+					return val
+				}
+				if val := this.Get(p); val != nil && !goja.IsUndefined(val) && !goja.IsNull(val) {
+					return val
+				}
+				return d
+			}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+		}
+	}
+
+	js.protos["CustomEvent"].Set("initCustomEvent", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) < 1 {
+			panic(vm.NewTypeError("Not enough arguments to initCustomEvent"))
+		}
+		this := call.This.ToObject(vm)
+		if this.Get("_isDispatching").ToBoolean() {
+			return goja.Undefined()
+		}
+		if len(call.Arguments) > 0 {
+			this.Set("_type", call.Arguments[0].String())
+		}
+		bubbles := false
+		if len(call.Arguments) > 1 {
+			bubbles = call.Arguments[1].ToBoolean()
+		}
+		cancelable := false
+		if len(call.Arguments) > 2 {
+			cancelable = call.Arguments[2].ToBoolean()
+		}
+		this.Set("_bubbles", bubbles)
+		this.Set("_cancelable", cancelable)
+		if len(call.Arguments) > 3 {
+			this.Set("detail", call.Arguments[3])
+		} else {
+			this.Set("detail", goja.Null())
+		}
+		this.Set("_defaultPrevented", false)
+		this.Set("__propagationStopped", false)
+		this.Set("__immediatePropagationStopped", false)
+		this.Set("_initialized", true)
 		return goja.Undefined()
 	})
 
@@ -772,6 +996,7 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 				this.Set(name, call.Arguments[i])
 			}
 		}
+		this.Set("_initialized", true)
 		return goja.Undefined()
 	})
 
@@ -801,6 +1026,7 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 				this.Set(name, call.Arguments[i])
 			}
 		}
+		this.Set("_initialized", true)
 		return goja.Undefined()
 	})
 
@@ -812,6 +1038,7 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 				this.Set(name, call.Arguments[i])
 			}
 		}
+		this.Set("_initialized", true)
 		return goja.Undefined()
 	})
 
@@ -853,10 +1080,13 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 	setupCtor("InputEvent", js.protos["InputEvent"])
 	setupCtor("KeyboardEvent", js.protos["KeyboardEvent"])
 	setupCtor("WheelEvent", js.protos["WheelEvent"])
+	setupCtor("CompositionEvent", js.protos["CompositionEvent"])
+	setupCtor("ErrorEvent", js.protos["ErrorEvent"])
+	setupCtor("GamepadEvent", js.protos["GamepadEvent"])
 	setupCtor("ProgressEvent", progressEventProto)
 
 	// Add constants to constructors too
-	for _, name := range []string{"Event", "CustomEvent", "UIEvent", "MouseEvent", "PointerEvent", "TouchEvent", "FocusEvent", "InputEvent", "KeyboardEvent", "WheelEvent", "ProgressEvent"} {
+	for _, name := range []string{"Event", "CustomEvent", "UIEvent", "MouseEvent", "PointerEvent", "TouchEvent", "FocusEvent", "InputEvent", "KeyboardEvent", "WheelEvent", "CompositionEvent", "ErrorEvent", "ProgressEvent"} {
 		ctor := vm.Get(name).ToObject(vm)
 		ctor.Set("NONE", 0)
 		ctor.Set("CAPTURING_PHASE", 1)
@@ -1005,6 +1235,67 @@ func (js *JS) domExceptionConstructor() func(goja.ConstructorCall) *goja.Object 
 		log.Infof("DOMException created: name=%q code=%v msg=%q", name, obj.Get("code"), msg)
 		return obj
 	}
+}
+
+// DefineWindowEventHandler defines an event handler IDL attribute that also
+// reflects its content attribute and is forwarded to the Window object.
+func (js *JS) DefineWindowEventHandler(proto *goja.Object, name string) {
+	vm := js.Runtime
+	prop := "on" + name
+	compile := func(raw string) goja.Value {
+		fn, err := vm.RunString("(function(event){\n" + raw + "\n})")
+		if err != nil {
+			return goja.Null()
+		}
+		return fn
+	}
+	forward := func(val goja.Value) {
+		if win := vm.Get("window"); win != nil && !goja.IsUndefined(win) && !goja.IsNull(win) {
+			win.ToObject(vm).Set(prop, val)
+		}
+	}
+	proto.DefineAccessorProperty(prop,
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			this := call.This.ToObject(vm)
+			if val := this.Get("__" + prop); val != nil && !goja.IsUndefined(val) && !goja.IsNull(val) {
+				return val
+			}
+			n := js.unwrapNode(this)
+			if n != nil {
+				if raw := n.Attr(prop); raw != "" {
+					fn := compile(raw)
+					if fn != nil && !goja.IsNull(fn) {
+						this.Set("__"+prop, fn)
+						forward(fn)
+						return fn
+					}
+				}
+			}
+			return goja.Null()
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			this := call.This.ToObject(vm)
+			n := js.unwrapNode(this)
+			val := call.Argument(0)
+			if val == nil || goja.IsUndefined(val) || goja.IsNull(val) || val.String() == "" {
+				this.Set("__"+prop, goja.Null())
+				if n != nil {
+					n.RemoveAttribute(prop)
+				}
+				forward(goja.Null())
+				return goja.Undefined()
+			}
+			if _, ok := goja.AssertFunction(val); ok {
+				this.Set("__"+prop, val)
+				forward(val)
+				return goja.Undefined()
+			}
+			if fn := compile(val.String()); fn != nil && !goja.IsNull(fn) {
+				this.Set("__"+prop, fn)
+				forward(fn)
+			}
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
 func (js *JS) DefineEventHandler(proto *goja.Object, name string) {

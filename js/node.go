@@ -1275,7 +1275,9 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			return goja.Null()
 		}
 		deep := call.Argument(0).ToBoolean()
-		return js.wrapNode(js.cloneHTMLNode(n, deep))
+		clone := js.cloneHTMLNode(n, deep)
+		js.markSubtreeScriptsExecuted(clone)
+		return js.wrapNode(clone)
 	})
 
 	nodeProto.Set("contains", func(call goja.FunctionCall) goja.Value {

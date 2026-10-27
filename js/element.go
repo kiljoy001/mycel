@@ -828,6 +828,9 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if n == nil {
 			return goja.Undefined()
 		}
+		if js.elementDisabled(n) {
+			return goja.Undefined()
+		}
 		// Dispatch 'click' event
 		eventCtor, _ := goja.AssertConstructor(vm.Get("MouseEvent"))
 		ev, _ := eventCtor(nil, vm.ToValue("click"), vm.ToValue(map[string]any{"bubbles": true, "cancelable": true}))
@@ -4142,6 +4145,13 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 	for _, name := range onHandlers {
 		js.DefineEventHandler(htmlElementProto, name)
 	}
+	for _, protoName := range []string{"HTMLBodyElement", "HTMLFrameSetElement"} {
+		if proto := js.protos[protoName]; proto != nil {
+			for _, name := range []string{"blur", "error", "focus", "load", "scroll", "resize"} {
+				js.DefineWindowEventHandler(proto, name)
+			}
+		}
+	}
 
 	styleProto := js.protos["HTMLStyleElement"]
 	styleProto.DefineAccessorProperty("sheet",
@@ -4274,4 +4284,175 @@ func (js *JS) anchorPosition(n *nodes.Node, prop string) (int, bool) {
 		}
 	}
 	return 0, false
+}
+
+func (js *JS) elementDisabled(n *nodes.Node) bool {
+	if n == nil || n.Type() != html.ElementNode {
+		return false
+	}
+	switch strings.ToLower(n.Data()) {
+	case "button", "input", "select", "textarea", "optgroup", "option", "fieldset":
+		return n.HasAttr("disabled")
+	}
+	return false
+}
+
+func nodeConnectedToDocument(n *nodes.Node) bool {
+	for cur := n; cur != nil; {
+		if cur.Type() == html.DocumentNode {
+			return true
+		}
+		if cur.IsShadowRoot() && cur.ShadowHost != nil {
+			cur = cur.ShadowHost
+			continue
+		}
+		cur = cur.ParentNode()
+	}
+	return false
+}
+
+func (js *JS) fireBubblingEvent(n *nodes.Node, eventType string) {
+	if n == nil {
+		return
+	}
+	vm := js.Runtime
+	ctor, ok := goja.AssertConstructor(vm.Get("Event"))
+	if !ok {
+		return
+	}
+	ev, err := ctor(nil, vm.ToValue(eventType), vm.ToValue(map[string]any{"bubbles": true, "cancelable": false}))
+	if err != nil {
+		return
+	}
+	js.dispatchEventJS(goja.FunctionCall{This: js.wrapNode(n), Arguments: []goja.Value{ev}})
+}
+
+func ancestorElement(n *nodes.Node, tag string) *nodes.Node {
+	for p := n.ParentNode(); p != nil; p = p.ParentNode() {
+		if p.Type() == html.ElementNode && strings.EqualFold(p.Data(), tag) {
+			return p
+		}
+	}
+	return nil
+}
+
+// preClickActivation performs the legacy pre-click activation steps for
+// checkboxes and radios. It reports whether the checked state changed.
+func (js *JS) preClickActivation(n *nodes.Node) bool {
+	if n == nil || n.Type() != html.ElementNode || !strings.EqualFold(n.Data(), "input") {
+		return false
+	}
+	typ := inputType(n)
+	if typ != "checkbox" && typ != "radio" {
+		return false
+	}
+	if typ == "checkbox" {
+		if n.HasAttr("checked") {
+			n.RemoveAttribute("checked")
+		} else {
+			n.SetAttr("checked", "checked")
+		}
+		if nodeConnectedToDocument(n) {
+			js.fireBubblingEvent(n, "input")
+		}
+		return true
+	}
+	if n.HasAttr("checked") {
+		return false
+	}
+	name := n.Attr("name")
+	form := ancestorElement(n, "form")
+	root := n
+	for root.ParentNode() != nil {
+		root = root.ParentNode()
+	}
+	var walk func(*nodes.Node)
+	walk = func(cur *nodes.Node) {
+		if cur.Type() == html.ElementNode && strings.EqualFold(cur.Data(), "input") &&
+			strings.EqualFold(inputType(cur), "radio") && cur != n {
+			if name != "" && cur.Attr("name") == name && ancestorElement(cur, "form") == form {
+				cur.RemoveAttribute("checked")
+			}
+		}
+		for _, c := range cur.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	n.SetAttr("checked", "checked")
+	if nodeConnectedToDocument(n) {
+		js.fireBubblingEvent(n, "input")
+	}
+	return true
+}
+
+func (js *JS) isSubmitButton(n *nodes.Node) bool {
+	if n == nil || n.Type() != html.ElementNode {
+		return false
+	}
+	switch strings.ToLower(n.Data()) {
+	case "button":
+		t := strings.ToLower(strings.TrimSpace(n.Attr("type")))
+		return t == "" || t == "submit"
+	case "input":
+		t := inputType(n)
+		return t == "submit" || t == "image"
+	}
+	return false
+}
+
+func (js *JS) submitFormFrom(form, submitter *nodes.Node) {
+	if form == nil {
+		return
+	}
+	vm := js.Runtime
+	ctor, ok := goja.AssertConstructor(vm.Get("Event"))
+	if !ok {
+		return
+	}
+	ev, err := ctor(nil, vm.ToValue("submit"), vm.ToValue(map[string]any{"bubbles": true, "cancelable": true}))
+	if err != nil {
+		return
+	}
+	res := js.dispatchEventJS(goja.FunctionCall{This: js.wrapNode(form), Arguments: []goja.Value{ev}})
+	if res != nil && res.ToBoolean() && js.OnSubmit != nil {
+		js.OnSubmit(form, submitter)
+	}
+}
+
+func (js *JS) revertPreClickActivation(n *nodes.Node) {
+	if n == nil || n.Type() != html.ElementNode || !strings.EqualFold(n.Data(), "input") {
+		return
+	}
+	switch inputType(n) {
+	case "checkbox":
+		if n.HasAttr("checked") {
+			n.RemoveAttribute("checked")
+		} else {
+			n.SetAttr("checked", "checked")
+		}
+	case "radio":
+		n.RemoveAttribute("checked")
+	}
+}
+
+func (js *JS) postClickActivation(n *nodes.Node, event *goja.Object, changed bool) {
+	if n == nil || event == nil {
+		return
+	}
+	if dp := event.Get("_defaultPrevented"); dp != nil && !goja.IsUndefined(dp) && dp.ToBoolean() {
+		// Legacy-canceled activation restores the previous checkedness.
+		if changed {
+			js.revertPreClickActivation(n)
+		}
+		return
+	}
+	if changed && nodeConnectedToDocument(n) {
+		js.fireBubblingEvent(n, "change")
+	}
+	if js.isSubmitButton(n) {
+		if form := ancestorElement(n, "form"); form != nil && js.isConnectedToDocument(form) {
+			js.submitFormFrom(form, n)
+		}
+	}
 }

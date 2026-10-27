@@ -333,10 +333,14 @@ func (js *JS) setupBridge() {
 	window.Set("WheelEvent", vm.Get("WheelEvent"))
 	window.Set("InputEvent", vm.Get("InputEvent"))
 	window.Set("ProgressEvent", vm.Get("ProgressEvent"))
+	window.Set("CompositionEvent", vm.Get("CompositionEvent"))
+	window.Set("ErrorEvent", vm.Get("ErrorEvent"))
+	window.Set("GamepadEvent", vm.Get("GamepadEvent"))
 	if _, err := vm.RunString(`Object.defineProperty(window, "ProgressEvent", { value: ProgressEvent, writable: true, enumerable: false, configurable: true });`); err != nil {
 		log.Errorf("window.ProgressEvent descriptor setup failed: %v", err)
 	}
 	window.Set("DOMException", vm.Get("DOMException"))
+	window.Set("event", goja.Undefined())
 
 	// customElements registry
 	customWaiters := make(map[string][]func())

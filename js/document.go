@@ -837,6 +837,9 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		}
 		c, _ := goja.AssertConstructor(ctor)
 		ev, _ := c(nil, vm.ToValue(""))
+		if ev != nil {
+			ev.ToObject(vm).Set("_initialized", false)
+		}
 		return ev
 	})
 

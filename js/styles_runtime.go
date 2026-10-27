@@ -297,6 +297,26 @@ func (js *JS) handleElementAttributeMutation(n *nodes.Node, attr string) {
 		}
 	}
 
+	if (tag == "body" || tag == "frameset") && strings.HasPrefix(attr, "on") {
+		switch strings.TrimPrefix(attr, "on") {
+		case "blur", "error", "focus", "load", "scroll", "resize":
+			if wrapper := js.nodeCache[n]; wrapper != nil {
+				raw := n.Attr(attr)
+				wrapper.Set("__"+attr, goja.Null())
+				var handler goja.Value = goja.Null()
+				if raw != "" {
+					if fn, err := js.Runtime.RunString("(function(event){\n" + raw + "\n})"); err == nil {
+						handler = fn
+						wrapper.Set("__"+attr, fn)
+					}
+				}
+				if win := js.Runtime.Get("window"); win != nil && !goja.IsUndefined(win) && !goja.IsNull(win) {
+					win.ToObject(js.Runtime).Set(attr, handler)
+				}
+			}
+		}
+	}
+
 	switch attr {
 	case "class", "id", "style":
 		js.refreshDocumentStyles()

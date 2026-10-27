@@ -686,12 +686,13 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		globalThis.test = function(fn, name) {
 			var cleaners = [];
 			var t = {
-				step_func: function(f) { return f; },
+				step_func: function(f) { var self = this; return function() { return f.apply(self, arguments); }; },
 				step_func_done: function(f) { 
+					var self = this;
 					return function() {
 						try {
 							if (typeof f === "function") {
-								f.apply(this, arguments);
+								f.apply(self, arguments);
 							}
 						} finally { 
 							cleaners.forEach(function(c) { try { c(); } catch(e) {} });
@@ -867,14 +868,14 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 				add_cleanup: function(f) {},
 				step: function(f) { try { f.call(this, this); } catch(e) { report_result(name, 1, e.message); } },
 				done: function() { report_result(name, 0, ""); },
-				step_func: function(f) { return f; },
+				step_func: function(f) { var self = this; return function() { return f.apply(self, arguments); }; },
 				step_timeout: function(f, timeout) { setTimeout(f, timeout); },
 				step_func_done: function(f) {
 					var self = this;
 					return function() {
 						try {
 							if (typeof f === "function") {
-								f.apply(this, arguments);
+								f.apply(self, arguments);
 							}
 						} finally { self.done(); }
 					};
@@ -886,8 +887,110 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 				}
 			};
 		}
+		function EventWatcher(t, target, eventTypes, timeoutPromise) {
+			this.t = t;
+			this.target = target;
+			this.waiters = [];
+			this.records = [];
+			var self = this;
+			givenTypes = Array.isArray(eventTypes) ? eventTypes : [eventTypes];
+			this._handler = function(e) {
+				self.records.push(e);
+				for (var i = 0; i < self.waiters.length; i++) {
+					var w = self.waiters[i];
+					if (w && (w.type === e.type || w.type === "*")) {
+						self.waiters[i] = null;
+						w.resolve(e);
+					}
+				}
+			};
+			for (var i = 0; i < givenTypes.length; i++) {
+				target.addEventListener(givenTypes[i], this._handler);
+			}
+		}
+		EventWatcher.prototype.wait_for = function(type) {
+			var self = this;
+			return new Promise(function(resolve) {
+				for (var i = 0; i < self.records.length; i++) {
+					if (self.records[i] && (self.records[i].type === type || type === "*")) {
+						return resolve(self.records[i]);
+					}
+				}
+				self.waiters.push({ type: type, resolve: resolve });
+			});
+		};
+		EventWatcher.prototype.wait_for_any = function(types) {
+			var self = this;
+			return new Promise(function(resolve) {
+				for (var i = 0; i < self.records.length; i++) {
+					if (self.records[i] && types.indexOf(self.records[i].type) >= 0) {
+						return resolve(self.records[i]);
+					}
+				}
+				for (var i = 0; i < types.length; i++) {
+					self.waiters.push({ type: types[i], resolve: resolve });
+				}
+			});
+		};
+		EventWatcher.prototype.assert_event = function(type) {
+			return this.wait_for(type);
+		};
 		function promise_test(fn, name) {
-			test(fn, name);
+			var t = {
+				step_func: function(f) { var self = this; return function() { return f.apply(self, arguments); }; },
+				step_func_done: function(f) {
+					return function() {
+						try { if (typeof f === "function") f.apply(this, arguments); }
+						finally { report_result(name || "promise_test", 0, ""); }
+					};
+				},
+				step_timeout: function(f, timeout) { return setTimeout(f, timeout); },
+				add_cleanup: function(f) {},
+				unreached_func: function(msg) {
+					return function() { throw new Error("Assertion failed: reached unreachable function: " + (msg || "")); };
+				},
+				done: function() {}
+			};
+			var p;
+			try {
+				p = fn(t);
+			} catch (e) {
+				report_result(name || "promise_test", 1, (e && e.message ? e.message : String(e)) + (e && e.stack ? "\nStack: " + e.stack : ""));
+				return;
+			}
+			if (p && typeof p.then === "function") {
+				p.then(function() {
+					report_result(name || "promise_test", 0, "");
+				}, function(e) {
+					report_result(name || "promise_test", 1, (e && e.message ? e.message : String(e)) + (e && e.stack ? "\nStack: " + e.stack : ""));
+				});
+				return p;
+			}
+			report_result(name || "promise_test", 0, "");
+		}
+		function promise_rejects_exactly(t, expected, promise, msg) {
+			return promise.then(function() {
+				throw new Error("Assertion failed: " + (msg || "expected promise to reject"));
+			}, function(e) {
+				if (e !== expected) throw new Error("Assertion failed: " + (msg || "") + "\n  actual: " + e + "\n  expected: " + expected);
+				return e;
+			});
+		}
+		function promise_rejects_js(t, ctor, promise, msg) {
+			return promise.then(function() {
+				throw new Error("Assertion failed: " + (msg || "expected promise to reject"));
+			}, function(e) {
+				if (!(e instanceof ctor)) throw new Error("Assertion failed: " + (msg || "") + "\n  actual: " + e + "\n  expected instance of: " + ctor.name);
+				return e;
+			});
+		}
+		function promise_rejects_dom(t, name, promise, msg) {
+			return promise.then(function() {
+				throw new Error("Assertion failed: " + (msg || "expected promise to reject"));
+			}, function(e) {
+				if (!e || e.name !== name) throw new Error("Assertion failed: " + (msg || "") + "\n  actual: " + (e && e.name) + "\n  expected: " + name);
+				return e;
+			});
 		}
 		function step_func(fn) { return fn; }
 		function step_timeout(fn, timeout) { setTimeout(fn, timeout); }
@@ -991,9 +1094,9 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		timeoutDuration = opts.timeout
 	}
 
-	// Model an active browser event loop while page scripts run, so tasks
-	// queued by the DOM (such as dynamically inserted external scripts) are
-	// deferred instead of running inline.
+	// Model an active browser event loop while page scripts run so tasks such
+	// as dynamically inserted external scripts are deferred rather than run
+	// inline.
 	s.mu.Lock()
 	s.eventLoopActive = true
 	s.mu.Unlock()
