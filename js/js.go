@@ -686,6 +686,24 @@ func (js *JS) triggerMutationMicrotask() {
 	js.mutationMicrotaskQueued = true
 	js.mu.Unlock()
 
+	// Deliver observer callbacks through a native promise microtask so their
+	// ordering matches other promise jobs (for example an `await` in a WPT
+	// test must observe records queued before it).
+	vm := js.Runtime
+	promiseCtor := vm.Get("Promise").ToObject(vm)
+	if resolveFn, ok := goja.AssertFunction(promiseCtor.Get("resolve")); ok {
+		if pVal, err := resolveFn(goja.Undefined()); err == nil && pVal != nil {
+			if thenFn, ok := goja.AssertFunction(pVal.ToObject(vm).Get("then")); ok {
+				cb := vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					js.flushMutations()
+					return goja.Undefined()
+				})
+				if _, err := thenFn(pVal, cb); err == nil {
+					return
+				}
+			}
+		}
+	}
 	js.QueueMicrotask(func() {
 		js.flushMutations()
 	})

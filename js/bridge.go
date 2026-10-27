@@ -337,6 +337,8 @@ func (js *JS) setupBridge() {
 	window.Set("ErrorEvent", vm.Get("ErrorEvent"))
 	window.Set("GamepadEvent", vm.Get("GamepadEvent"))
 	window.Set("AnimationEvent", vm.Get("AnimationEvent"))
+	window.Set("KeyframeEffect", vm.Get("KeyframeEffect"))
+	window.Set("Animation", vm.Get("Animation"))
 	window.Set("TransitionEvent", vm.Get("TransitionEvent"))
 	for _, name := range []string{
 		"animationstart", "animationend", "animationiteration",

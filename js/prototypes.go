@@ -100,6 +100,7 @@ func (js *JS) initPrototypes() {
 	js.initTraversalPrototypes(createProto)
 	js.initStoragePrototype(createProto)
 	js.initAbortPrototype(createProto)
+	js.initWebAnimationsPrototypes(createProto)
 	js.initBlobPrototypes(createProto)
 	js.initFetchPrototypes(createProto)
 	js.initWorker(createProto)

@@ -187,6 +187,17 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			return goja.Undefined()
 		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 
+	docProto.DefineAccessorProperty("timeline",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			obj := vm.NewObject()
+			obj.Set("currentTime", 0)
+			obj.Set("playState", "running")
+			obj.Set("toString", func(call goja.FunctionCall) goja.Value {
+				return vm.ToValue("[object AnimationTimeline]")
+			})
+			return obj
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
 	docProto.DefineAccessorProperty("featurePolicy",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			policy := vm.NewObject()

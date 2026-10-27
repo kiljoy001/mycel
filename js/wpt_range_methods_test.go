@@ -25,4 +25,3 @@ func TestWPTRangeCompareBoundaryPoints(t *testing.T) {
 func TestWPTRangeConstructor(t *testing.T) {
 	runWPT(t, "dom/ranges/Range-constructor.html", "")
 }
-

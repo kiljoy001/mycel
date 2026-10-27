@@ -217,8 +217,8 @@ func extractJSCode(content string) string {
 		if strings.HasPrefix(strings.TrimSpace(line), "---") {
 			for j := i + 1; j < len(lines); j++ {
 				if strings.HasPrefix(strings.TrimSpace(lines[j]), "//") ||
-				   strings.HasPrefix(strings.TrimSpace(lines[j]), "/*") ||
-				   strings.TrimSpace(lines[j]) == "" {
+					strings.HasPrefix(strings.TrimSpace(lines[j]), "/*") ||
+					strings.TrimSpace(lines[j]) == "" {
 					continue
 				}
 				codeLines = append(codeLines, lines[j:]...)
@@ -252,18 +252,20 @@ type test262Fetcher struct {
 	fs     string
 }
 
-func (f *test262Fetcher) Ctx() context.Context { return nil }
-func (f *test262Fetcher) Origin() *url.URL { return nil }
+func (f *test262Fetcher) Ctx() context.Context               { return nil }
+func (f *test262Fetcher) Origin() *url.URL                   { return nil }
 func (f *test262Fetcher) LinkedUrl(string) (*url.URL, error) { return nil, nil }
-func (f *test262Fetcher) Get(*url.URL) ([]byte, mycel.ContentType, error) { return nil, mycel.ContentType{}, nil }
+func (f *test262Fetcher) Get(*url.URL) ([]byte, mycel.ContentType, error) {
+	return nil, mycel.ContentType{}, nil
+}
 func (f *test262Fetcher) Fetch(method string, u *url.URL, body []byte, headers map[string]string) (buf []byte, contentType mycel.ContentType, status int, statusText string, err error) {
 	return nil, mycel.ContentType{}, 200, "OK", nil
 }
-func (f *test262Fetcher) Cookie() string         { return "" }
-func (f *test262Fetcher) SetCookie(string)       {}
-func (f *test262Fetcher) SetOpener(mycel.Fetcher) {}
-func (f *test262Fetcher) GetOpener() mycel.Fetcher { return nil }
+func (f *test262Fetcher) Cookie() string                           { return "" }
+func (f *test262Fetcher) SetCookie(string)                         {}
+func (f *test262Fetcher) SetOpener(mycel.Fetcher)                  {}
+func (f *test262Fetcher) GetOpener() mycel.Fetcher                 { return nil }
 func (f *test262Fetcher) OpenWindow(string) (mycel.Fetcher, error) { return nil, nil }
-func (f *test262Fetcher) Navigate(string)        {}
-func (f *test262Fetcher) PostMessage(interface{}, string) {}
-func (f *test262Fetcher) Close() error          { return nil }
+func (f *test262Fetcher) Navigate(string)                          {}
+func (f *test262Fetcher) PostMessage(interface{}, string)          {}
+func (f *test262Fetcher) Close() error                             { return nil }

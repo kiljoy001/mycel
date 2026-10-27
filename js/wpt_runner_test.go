@@ -975,38 +975,42 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		EventWatcher.prototype.assert_event = function(type) {
 			return this.wait_for(type);
 		};
+		var __promiseTestChain = Promise.resolve();
 		function promise_test(fn, name) {
-			var t = {
-				step_func: function(f) { var self = this; return function() { return f.apply(self, arguments); }; },
-				step_func_done: function(f) {
-					return function() {
-						try { if (typeof f === "function") f.apply(this, arguments); }
-						finally { report_result(name || "promise_test", 0, ""); }
-					};
-				},
-				step_timeout: function(f, timeout) { return setTimeout(f, timeout); },
-				add_cleanup: function(f) {},
-				unreached_func: function(msg) {
-					return function() { throw new Error("Assertion failed: reached unreachable function: " + (msg || "")); };
-				},
-				done: function() {}
-			};
-			var p;
-			try {
-				p = fn(t);
-			} catch (e) {
-				report_result(name || "promise_test", 1, (e && e.message ? e.message : String(e)) + (e && e.stack ? "\nStack: " + e.stack : ""));
-				return;
-			}
-			if (p && typeof p.then === "function") {
-				p.then(function() {
-					report_result(name || "promise_test", 0, "");
-				}, function(e) {
+			var execute = function() {
+				var t = {
+					step_func: function(f) { var self = this; return function() { return f.apply(self, arguments); }; },
+					step_func_done: function(f) {
+						return function() {
+							try { if (typeof f === "function") f.apply(this, arguments); }
+							finally { report_result(name || "promise_test", 0, ""); }
+						};
+					},
+					step_timeout: function(f, timeout) { return setTimeout(f, timeout); },
+					add_cleanup: function(f) {},
+					unreached_func: function(msg) {
+						return function() { throw new Error("Assertion failed: reached unreachable function: " + (msg || "")); };
+					},
+					done: function() {}
+				};
+				var p;
+				try {
+					p = fn(t);
+				} catch (e) {
 					report_result(name || "promise_test", 1, (e && e.message ? e.message : String(e)) + (e && e.stack ? "\nStack: " + e.stack : ""));
-				});
-				return p;
-			}
-			report_result(name || "promise_test", 0, "");
+					return;
+				}
+				if (p && typeof p.then === "function") {
+					return p.then(function() {
+						report_result(name || "promise_test", 0, "");
+					}, function(e) {
+						report_result(name || "promise_test", 1, (e && e.message ? e.message : String(e)) + (e && e.stack ? "\nStack: " + e.stack : ""));
+					});
+				}
+				report_result(name || "promise_test", 0, "");
+			};
+			__promiseTestChain = __promiseTestChain.then(execute, execute);
+			return __promiseTestChain;
 		}
 		function promise_rejects_exactly(t, expected, promise, msg) {
 			return promise.then(function() {
