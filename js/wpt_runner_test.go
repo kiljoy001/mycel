@@ -1288,6 +1288,8 @@ Loop:
 				t.Logf("Queued job timed out after %s", timeoutDuration)
 				break Loop
 			}
+			s.flushMicrotasks()
+			_, _ = s.Runtime.RunString("")
 		case <-time.After(100 * time.Millisecond):
 			// periodically check progress
 			s.mu.Lock()

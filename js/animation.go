@@ -284,10 +284,7 @@ func (js *JS) startAnimation(n *nodes.Node, keyframesVal, optionsVal goja.Value)
 	vm := js.Runtime
 	a := &animation{node: n, fill: "none"}
 	kfObj := keyframesVal.ToObject(vm)
-	length := int(kfObj.Get("length").ToInteger())
-	for i := 0; i < length; i++ {
-		item := kfObj.Get(strconv.Itoa(i)).ToObject(vm)
-		off := float64(i) / float64(maxInt(1, length-1))
+	addFrame := func(item *goja.Object, off float64) {
 		if v := item.Get("offset"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
 			off = v.ToFloat()
 		}
@@ -308,6 +305,17 @@ func (js *JS) startAnimation(n *nodes.Node, keyframesVal, optionsVal goja.Value)
 			kf.values[prop] = item.Get(k).String()
 		}
 		a.keyframes = append(a.keyframes, kf)
+	}
+	lengthVal := kfObj.Get("length")
+	if lengthVal == nil || goja.IsUndefined(lengthVal) || goja.IsNull(lengthVal) {
+		// A single keyframe object (Web Animations accepts either form).
+		addFrame(kfObj, 0)
+	} else {
+		length := int(lengthVal.ToInteger())
+		for i := 0; i < length; i++ {
+			item := kfObj.Get(strconv.Itoa(i)).ToObject(vm)
+			addFrame(item, float64(i)/float64(maxInt(1, length-1)))
+		}
 	}
 	if optionsVal != nil && !goja.IsUndefined(optionsVal) && !goja.IsNull(optionsVal) {
 		opt := optionsVal.ToObject(vm)
