@@ -1176,6 +1176,8 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			} else {
 				n.SetAttr("style", val)
 			}
+			js.applyInlineStyleToNodeMap(n)
+			js.handleElementAttributeMutation(n, "style")
 			this := call.This.ToObject(vm)
 			this.Set("__style", goja.Undefined())
 			js.refreshDocumentStyles()
@@ -1339,10 +1341,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 	htmlElementProto.DefineAccessorProperty("scrollWidth",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
-			if w, _, ok := containIntrinsicScrollSize(n); ok {
-				return vm.ToValue(w)
-			}
-			if w, _, ok := elementBoxSize(n); ok {
+			if w, _, ok := js.scrollContentSize(n); ok {
 				return vm.ToValue(w)
 			}
 			return vm.ToValue(0)
@@ -1350,10 +1349,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 	htmlElementProto.DefineAccessorProperty("scrollHeight",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
-			if _, h, ok := containIntrinsicScrollSize(n); ok {
-				return vm.ToValue(h)
-			}
-			if _, h, ok := elementBoxSize(n); ok {
+			if _, h, ok := js.scrollContentSize(n); ok {
 				return vm.ToValue(h)
 			}
 			return vm.ToValue(0)
@@ -1361,16 +1357,34 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 
 	htmlElementProto.DefineAccessorProperty("scrollTop",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			return vm.ToValue(0)
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return vm.ToValue(0)
+			}
+			return vm.ToValue(n.ScrollTop)
 		}),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return goja.Undefined()
+			}
+			js.setScrollOffset(n, n.ScrollLeft, int(call.Argument(0).ToInteger()))
 			return goja.Undefined()
 		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	htmlElementProto.DefineAccessorProperty("scrollLeft",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			return vm.ToValue(0)
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return vm.ToValue(0)
+			}
+			return vm.ToValue(n.ScrollLeft)
 		}),
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return goja.Undefined()
+			}
+			js.setScrollOffset(n, int(call.Argument(0).ToInteger()), n.ScrollTop)
 			return goja.Undefined()
 		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 
@@ -1958,11 +1972,44 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 	js.initAriaElementReflection(htmlElementProto)
 
 	htmlElementProto.Set("scrollIntoView", func(call goja.FunctionCall) goja.Value {
+		js.scrollElementIntoView(js.unwrapNode(call.This))
 		return goja.Undefined()
 	})
-	htmlElementProto.Set("scrollTo", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
-	htmlElementProto.Set("scrollBy", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
-	htmlElementProto.Set("scroll", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
+	scrollArgs := func(n *nodes.Node, call goja.FunctionCall, relative bool) {
+		if n == nil {
+			return
+		}
+		x, y := n.ScrollLeft, n.ScrollTop
+		if len(call.Arguments) == 1 && call.Argument(0) != nil && !goja.IsUndefined(call.Argument(0)) {
+			opts := call.Argument(0).ToObject(vm)
+			if v := opts.Get("left"); v != nil && !goja.IsUndefined(v) {
+				x = int(v.ToInteger())
+			}
+			if v := opts.Get("top"); v != nil && !goja.IsUndefined(v) {
+				y = int(v.ToInteger())
+			}
+		} else {
+			x = int(call.Argument(0).ToInteger())
+			y = int(call.Argument(1).ToInteger())
+		}
+		if relative {
+			x += n.ScrollLeft
+			y += n.ScrollTop
+		}
+		js.setScrollOffset(n, x, y)
+	}
+	htmlElementProto.Set("scrollTo", func(call goja.FunctionCall) goja.Value {
+		scrollArgs(js.unwrapNode(call.This), call, false)
+		return goja.Undefined()
+	})
+	htmlElementProto.Set("scrollBy", func(call goja.FunctionCall) goja.Value {
+		scrollArgs(js.unwrapNode(call.This), call, true)
+		return goja.Undefined()
+	})
+	htmlElementProto.Set("scroll", func(call goja.FunctionCall) goja.Value {
+		scrollArgs(js.unwrapNode(call.This), call, false)
+		return goja.Undefined()
+	})
 
 	// Specific elements (HTMLLinkElement etc) setup can go here or in sub-function
 	htmlElements := []string{

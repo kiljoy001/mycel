@@ -34,6 +34,24 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			return goja.Null()
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
+	docProto.DefineAccessorProperty("scrollingElement",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil || n.Type() != html.DocumentNode {
+				return goja.Null()
+			}
+			root := documentRootElement(n)
+			if root != nil {
+				return js.wrapNode(root)
+			}
+			for _, c := range n.Children {
+				if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "body") {
+					return js.wrapNode(c)
+				}
+			}
+			return goja.Null()
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
 	docProto.DefineAccessorProperty("body",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)

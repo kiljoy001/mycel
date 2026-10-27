@@ -278,6 +278,21 @@ func (js *JS) applyComputedStyles(n *nodes.Node, parent style.Map, nodeMap map[*
 	}
 }
 
+// applyInlineStyleToNodeMap propagates inline styles to the node's style map
+// even while the node is disconnected, so later layout sees them.
+func (js *JS) applyInlineStyleToNodeMap(n *nodes.Node) {
+	if n == nil || n.DomSubtree == nil {
+		return
+	}
+	inline := style.NewMap(n.DomSubtree)
+	if n.Map.Declarations == nil {
+		n.Map.Declarations = make(map[string]style.Declaration)
+	}
+	for k, v := range inline.Declarations {
+		n.Map.Declarations[k] = v
+	}
+}
+
 func (js *JS) handleElementAttributeMutation(n *nodes.Node, attr string) {
 	if n == nil || n.Type() != html.ElementNode {
 		return

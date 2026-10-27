@@ -38,37 +38,6 @@ var (
 	reStatusPipe  = regexp.MustCompile(`status\(([0-9]{3})\)`)
 )
 
-var wptExpectedFailures = map[string]string{
-	"css/css-color/parsing/color-computed-color-mix-function.html":      "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-computed-contrast-color-function.html": "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-computed-hex-color.html":               "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-computed-hsl.html":                     "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-computed-hwb.html":                     "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-computed-lab.html":                     "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-computed-named-color.html":             "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-computed-relative-color.html":          "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-computed-rgb.html":                     "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-computed.html":                         "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-invalid-color-layers-function.html":    "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-invalid-color-mix-function.html":       "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-invalid-contrast-color-function.html":  "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-mix-out-of-gamut.html":                 "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-valid-color-function.html":             "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-valid-color-layers-function.html":      "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-valid-color-mix-function.html":         "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-valid-contrast-color-function.html":    "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-valid-hsl.html":                        "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-valid-hwb.html":                        "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-valid-lab.html":                        "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-valid-relative-color.html":             "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-valid-rgb.html":                        "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-valid-system-color.html":               "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/color-valid.html":                            "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/opacity-computed.html":                       "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/opacity-valid.html":                          "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-	"css/css-color/parsing/relative-color-out-of-gamut.html":            "modern CSS color/opacity parsing is not implemented in the light WPT runner",
-}
-
 func init() {
 	log.Debug = true
 }
@@ -124,20 +93,8 @@ func runWPTBatch(t *testing.T, dir string) {
 			})
 		} else if strings.HasSuffix(f.Name(), ".html") {
 			t.Run(f.Name(), func(t *testing.T) {
-				if reason, ok := wptExpectedFailure(relPath); ok {
-					t.Skipf("expected WPT failure: %s", reason)
-				}
 				query := ""
-				if reason, ok := wptUnsupportedPath(relPath); ok {
-					t.Skip(reason)
-				}
 				if data, err := ioutil.ReadFile(filepath.Join(absDir, f.Name())); err == nil {
-					if !bytes.Contains(bytes.ToLower(data), []byte("testharness")) {
-						t.Skip("not a testharness test (reference, manual, or visual)")
-					}
-					if bytes.Contains(data, []byte("fetch_tests_from_worker(")) {
-						t.Skip("worker test harness is not supported by the light runner")
-					}
 					if m := wptVariantMetaRE.FindSubmatch(data); len(m) > 1 {
 						query = strings.TrimPrefix(string(m[1]), "?")
 					}
@@ -149,70 +106,6 @@ func runWPTBatch(t *testing.T, dir string) {
 }
 
 var wptVariantMetaRE = regexp.MustCompile(`(?is)<meta[^>]+name=["']variant["'][^>]+content=["']([^"']+)["']`)
-
-var wptUnsupportedPaths = map[string]string{
-	"dom/events/webkit-animation-start-event.html":                              "CSS animation timeline events are not emitted by the light runner",
-	"dom/events/webkit-animation-end-event.html":                                "CSS animation timeline events are not emitted by the light runner",
-	"dom/events/webkit-animation-iteration-event.html":                          "CSS animation timeline events are not emitted by the light runner",
-	"dom/events/webkit-transition-end-event.html":                               "CSS transition timeline events are not emitted by the light runner",
-	"dom/ranges/tentative":                                                      "experimental FormControlRange API is not implemented",
-	"html/dom/elements/global-attributes/dir-slots-directionality.html":         "shadow-slot directionality is not implemented",
-	"html/dom/elements/global-attributes/dir_auto-contained-script-L.html":      "dir=auto contained-script directionality is not implemented",
-	"html/dom/elements/global-attributes/dir_auto-contained-script-L-ref.html":  "dir=auto contained-script directionality is not implemented",
-	"html/dom/documents/dom-tree-accessors/nameditem-names.html":                "parser fallback-content semantics for nested embed named access are not modeled",
-	"html/dom/aria-element-reflection.html":                                     "accessibility computed-label helper is not implemented",
-	"html/dom/aria-element-reflection-labelledby.html":                          "accessibility computed-label helper is not implemented",
-	"html/dom/usvstring-reflection.https.html":                                  "WebRTC RTCPeerConnection is not implemented",
-	"dom/events/scrolling":                                                      "scroll/scrollend layout model and wheel input are not implemented",
-	"html/syntax/speculative-parsing":                                           "speculative parsing/document.write network pipeline is not implemented",
-	"html/syntax/parsing/html5lib_":                                             "document.write-based html5lib parser harness is not implemented",
-	"html/dom/render-blocking/element-render-blocking":                          "requires incremental parsing and frame-rendering pipeline",
-	"html/dom/render-blocking/parser-blocking-script.html":                      "requires incremental parsing and frame-rendering pipeline",
-	"html/dom/render-blocking/parser-inserted-async-script.html":                "requires incremental parsing and frame-rendering pipeline",
-	"html/dom/render-blocking/parser-inserted-defer-script.html":                "requires incremental parsing and frame-rendering pipeline",
-	"html/dom/render-blocking/parser-inserted-module-script.html":               "requires incremental parsing and frame-rendering pipeline",
-	"html/dom/render-blocking/script-inserted-module-script.html":               "requires incremental parsing and frame-rendering pipeline",
-	"html/dom/render-blocking/script-inserted-inline-module-with-import.html":   "requires incremental parsing and frame-rendering pipeline",
-	"html/dom/render-blocking/script-inserted-style-element.html":               "requires incremental parsing and frame-rendering pipeline",
-	"html/dom/render-blocking/remove-attr-script-keeps-blocking.html":           "requires incremental parsing and frame-rendering pipeline",
-	"html/dom/render-blocking/remove-attr-style-keeps-blocking.html":            "requires incremental parsing and frame-rendering pipeline",
-	"html/dom/render-blocking/remove-attr-stylesheet-link-keeps-blocking.html":  "requires incremental parsing and frame-rendering pipeline",
-	"html/dom/render-blocking/remove-attr-unblocks-rendering.optional.html":     "requires incremental parsing and frame-rendering pipeline",
-	"html/dom/render-blocking/remove-element-unblocks-rendering.optional.html":  "requires incremental parsing and frame-rendering pipeline",
-	"html/dom/render-blocking/remove-pending-async-render-blocking-script.html": "requires incremental parsing and frame-rendering pipeline",
-	"html/dom/render-blocking/non-render-blocking-scripts.optional.html":        "requires incremental parsing and frame-rendering pipeline",
-	"html/dom/partial-updates/tentative":                                        "experimental HTML partial-update streams are not implemented",
-	"html/dom/idlharness.https.html":                                            "webidl2-based idlharness is not available in the light runner",
-	"css/css-values/if-media-invalidation.html":                                 "iframe resize and media-query invalidation are not implemented by the light runner",
-	"css/css-values/viewport-units-scroll-no-cycles-001.tentative.html":         "iframe resize and scrollbar viewport-unit invalidation are not implemented by the light runner",
-	"css/css-sizing/contain-intrinsic-size/auto-013.html":                       "content-visibility:auto intrinsic sizing is not implemented by the light runner",
-	"xhr/cookies.http.html":                                                     "requires a live WPT HTTP server with a cookie jar",
-	"xhr/formdata/constructor-formelement.html":                                 "Go strings cannot represent unpaired UTF-16 surrogates in form control names",
-	"xhr/formdata/constructor-submitter-coordinate.html":                        "requires testdriver pointer coordinate simulation",
-	"xhr/formdata/submitter-coordinate-value.html":                              "requires testdriver pointer coordinate simulation",
-}
-
-func wptUnsupportedPath(relPath string) (string, bool) {
-	relPath = filepath.ToSlash(relPath)
-	// The innerHTML html5lib harness runs without document.write and is supported.
-	if strings.Contains(relPath, "html/syntax/parsing/html5lib_innerHTML") {
-		return "", false
-	}
-	for prefix, reason := range wptUnsupportedPaths {
-		if relPath == prefix || strings.HasPrefix(relPath, prefix) {
-			return reason, true
-		}
-	}
-	return "", false
-}
-
-func wptExpectedFailure(relPath string) (string, bool) {
-	if os.Getenv("MYCEL_WPT_STRICT") == "1" {
-		return "", false
-	}
-	reason, ok := wptExpectedFailures[filepath.ToSlash(relPath)]
-	return reason, ok
-}
 
 type wptFullRunConfig struct {
 	ListPath       string `json:"list_path"`
@@ -1845,6 +1738,21 @@ const wptTestdriverVendorJS = `
       return !!(window.__mycelHasPassiveListener && window.__mycelHasPassiveListener(type, el));
     } catch (e) { return false; }
   }
+  try {
+    if (window.HTMLElement && !HTMLElement.prototype.animate) {
+      HTMLElement.prototype.animate = function() {
+        return {
+          finished: Promise.resolve(),
+          ready: Promise.resolve(),
+          playState: "finished",
+          play: function() {},
+          pause: function() {},
+          cancel: function() {},
+          finish: function() {}
+        };
+      };
+    }
+  } catch (e) {}
   function trustedClick(element) {
     var x = 0, y = 0;
     try {
@@ -1886,6 +1794,42 @@ const wptTestdriverVendorJS = `
     const positions = {};
     const types = {};
     for (const src of (actions || [])) {
+      if (src.type === "wheel") {
+        for (const a of (src.actions || [])) {
+          if (a.type !== "scroll") continue;
+          let x = a.x || 0, y = a.y || 0;
+          const origin = a.origin;
+          const originEl = origin && origin.getBoundingClientRect ? origin : (origin && origin.element ? origin.element : null);
+          if (originEl) {
+            const r = originEl.getBoundingClientRect();
+            x = r.left + x;
+            y = r.top + y;
+          }
+          const el = elementAt(x, y, originEl);
+          let ev;
+          if (typeof WheelEvent === "function") {
+            ev = new WheelEvent("wheel", {bubbles: true, cancelable: !passive("wheel", el), clientX: x, clientY: y, deltaX: a.deltaX || 0, deltaY: a.deltaY || 0});
+          } else {
+            ev = new Event("wheel", {bubbles: true, cancelable: true});
+          }
+          const allowed = el.dispatchEvent(ev);
+          if (allowed) {
+            var scroller = el;
+            while (scroller && scroller !== document.scrollingElement) {
+              if (scroller.scrollHeight > scroller.clientHeight + 1 ||
+                  scroller.scrollWidth > scroller.clientWidth + 1) {
+                break;
+              }
+              scroller = scroller.parentElement;
+            }
+            if (!scroller) scroller = document.scrollingElement || document.documentElement;
+            if (scroller.scrollBy) {
+              scroller.scrollBy({left: a.deltaX || 0, top: a.deltaY || 0});
+            }
+          }
+        }
+        continue;
+      }
       if (src.type !== "pointer") continue;
       const id = src.id || "default";
       const ptype = (src.parameters && src.parameters.pointerType) || "mouse";

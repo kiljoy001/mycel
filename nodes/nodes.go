@@ -59,6 +59,8 @@ type Node struct {
 	ShadowRootSerializable bool     `json:"-"`
 	AdoptedStyleTexts      []string `json:"-"`
 	NonRendered            bool     `json:"-"`
+	ScrollTop              int      `json:"-"`
+	ScrollLeft             int      `json:"-"`
 }
 
 func (n *Node) IsShadowRoot() bool {

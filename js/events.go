@@ -497,6 +497,17 @@ func (js *JS) dispatchEventJS(call goja.FunctionCall) goja.Value {
 		if includeOnHandler && !skipOnHandler && !capturePhase && !isImmediateStopped() {
 			onProp := "on" + eventType
 			handler := target.Get(onProp)
+			if handler == nil || goja.IsUndefined(handler) || goja.IsNull(handler) {
+				// Event handler IDL attributes use ASCII-lowercase names; a
+				// prefixed event such as webkitAnimationEnd maps to
+				// onwebkitanimationend.
+				if lower := strings.ToLower(onProp); lower != onProp {
+					if lv := target.Get(lower); lv != nil && !goja.IsUndefined(lv) && !goja.IsNull(lv) {
+						handler = lv
+						onProp = lower
+					}
+				}
+			}
 			if (handler == nil || goja.IsUndefined(handler) || goja.IsNull(handler)) && target != nil {
 				// Support inline event handler attributes like onclick="...".
 				if n := js.unwrapNode(target); n != nil {
