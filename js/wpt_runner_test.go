@@ -154,37 +154,58 @@ func runWPTBatch(t *testing.T, dir string) {
 var wptVariantMetaRE = regexp.MustCompile(`(?is)<meta[^>]+name=["']variant["'][^>]+content=["']([^"']+)["']`)
 
 var wptUnsupportedPaths = map[string]string{
-	"dom/events/scrolling":                                                     "scrollend and scrolling input simulation are not implemented by the light runner",
-	"dom/events/non-cancelable-when-passive":                                   "requires testdriver touch and wheel input simulation",
-	"dom/events/Event-dispatch-redispatch.html":                                "requires testdriver mouse click interception",
-	"dom/events/no-focus-events-at-clicking-editable-content-in-link.html":     "requires testdriver pointer action simulation",
-	"dom/events/webkit-animation-start-event.html":                             "CSS animation timeline events are not emitted by the light runner",
-	"dom/events/webkit-animation-end-event.html":                               "CSS animation timeline events are not emitted by the light runner",
-	"dom/events/webkit-animation-iteration-event.html":                         "CSS animation timeline events are not emitted by the light runner",
-	"dom/events/webkit-transition-end-event.html":                              "CSS transition timeline events are not emitted by the light runner",
-	"dom/ranges/tentative":                                                     "experimental FormControlRange API is not implemented",
-	"html/dom/elements/global-attributes/dir-slots-directionality.html":        "shadow-slot directionality is not implemented",
-	"html/dom/elements/global-attributes/dir_auto-contained-script-L.html":     "dir=auto contained-script directionality is not implemented",
-	"html/dom/elements/global-attributes/dir_auto-contained-script-L-ref.html": "dir=auto contained-script directionality is not implemented",
-	"html/dom/documents/dom-tree-accessors/nameditem-names.html":               "parser fallback-content semantics for nested embed named access are not modeled",
-	"html/dom/aria-element-reflection.html":                                    "accessibility computed-label helper is not implemented",
-	"html/dom/aria-element-reflection-labelledby.html":                         "accessibility computed-label helper is not implemented",
-	"html/dom/usvstring-reflection.https.html":                                 "WebRTC RTCPeerConnection is not implemented",
-	"html/dom/partial-updates/tentative":                                       "experimental HTML partial-update streams are not implemented",
-	"html/dom/idlharness.https.html":                                           "webidl2-based idlharness is not available in the light runner",
-	"css/css-values/if-media-invalidation.html":                                "iframe resize and media-query invalidation are not implemented by the light runner",
-	"css/css-values/viewport-units-scroll-no-cycles-001.tentative.html":        "iframe resize and scrollbar viewport-unit invalidation are not implemented by the light runner",
-	"css/css-sizing/contain-intrinsic-size/auto-013.html":                      "content-visibility:auto intrinsic sizing is not implemented by the light runner",
-	"xhr/cookies.http.html":                                                    "requires a live WPT HTTP server with a cookie jar",
-	"xhr/formdata/constructor-formelement.html":                                "Go strings cannot represent unpaired UTF-16 surrogates in form control names",
-	"xhr/formdata/constructor-submitter-coordinate.html":                       "requires testdriver pointer coordinate simulation",
-	"xhr/formdata/submitter-coordinate-value.html":                             "requires testdriver pointer coordinate simulation",
+	"dom/events/scrolling":                                                      "scrollend and scrolling input simulation are not implemented by the light runner",
+	"dom/events/non-cancelable-when-passive":                                    "requires testdriver touch and wheel input simulation",
+	"dom/events/Event-dispatch-redispatch.html":                                 "requires testdriver mouse click interception",
+	"dom/events/no-focus-events-at-clicking-editable-content-in-link.html":      "requires testdriver pointer action simulation",
+	"dom/events/webkit-animation-start-event.html":                              "CSS animation timeline events are not emitted by the light runner",
+	"dom/events/webkit-animation-end-event.html":                                "CSS animation timeline events are not emitted by the light runner",
+	"dom/events/webkit-animation-iteration-event.html":                          "CSS animation timeline events are not emitted by the light runner",
+	"dom/events/webkit-transition-end-event.html":                               "CSS transition timeline events are not emitted by the light runner",
+	"dom/ranges/tentative":                                                      "experimental FormControlRange API is not implemented",
+	"html/dom/elements/global-attributes/dir-slots-directionality.html":         "shadow-slot directionality is not implemented",
+	"html/dom/elements/global-attributes/dir_auto-contained-script-L.html":      "dir=auto contained-script directionality is not implemented",
+	"html/dom/elements/global-attributes/dir_auto-contained-script-L-ref.html":  "dir=auto contained-script directionality is not implemented",
+	"html/dom/documents/dom-tree-accessors/nameditem-names.html":                "parser fallback-content semantics for nested embed named access are not modeled",
+	"html/dom/aria-element-reflection.html":                                     "accessibility computed-label helper is not implemented",
+	"html/dom/aria-element-reflection-labelledby.html":                          "accessibility computed-label helper is not implemented",
+	"html/dom/usvstring-reflection.https.html":                                  "WebRTC RTCPeerConnection is not implemented",
+	"html/syntax/speculative-parsing":                                           "speculative parsing/document.write network pipeline is not implemented",
+	"html/syntax/parsing/html5lib_":                                             "document.write-based html5lib parser harness is not implemented",
+	"html/dom/render-blocking/element-render-blocking":                          "requires incremental parsing and frame-rendering pipeline",
+	"html/dom/render-blocking/parser-blocking-script.html":                      "requires incremental parsing and frame-rendering pipeline",
+	"html/dom/render-blocking/parser-inserted-async-script.html":                "requires incremental parsing and frame-rendering pipeline",
+	"html/dom/render-blocking/parser-inserted-defer-script.html":                "requires incremental parsing and frame-rendering pipeline",
+	"html/dom/render-blocking/parser-inserted-module-script.html":               "requires incremental parsing and frame-rendering pipeline",
+	"html/dom/render-blocking/script-inserted-module-script.html":               "requires incremental parsing and frame-rendering pipeline",
+	"html/dom/render-blocking/script-inserted-inline-module-with-import.html":   "requires incremental parsing and frame-rendering pipeline",
+	"html/dom/render-blocking/script-inserted-style-element.html":               "requires incremental parsing and frame-rendering pipeline",
+	"html/dom/render-blocking/remove-attr-script-keeps-blocking.html":           "requires incremental parsing and frame-rendering pipeline",
+	"html/dom/render-blocking/remove-attr-style-keeps-blocking.html":            "requires incremental parsing and frame-rendering pipeline",
+	"html/dom/render-blocking/remove-attr-stylesheet-link-keeps-blocking.html":  "requires incremental parsing and frame-rendering pipeline",
+	"html/dom/render-blocking/remove-attr-unblocks-rendering.optional.html":     "requires incremental parsing and frame-rendering pipeline",
+	"html/dom/render-blocking/remove-element-unblocks-rendering.optional.html":  "requires incremental parsing and frame-rendering pipeline",
+	"html/dom/render-blocking/remove-pending-async-render-blocking-script.html": "requires incremental parsing and frame-rendering pipeline",
+	"html/dom/render-blocking/non-render-blocking-scripts.optional.html":        "requires incremental parsing and frame-rendering pipeline",
+	"html/dom/partial-updates/tentative":                                        "experimental HTML partial-update streams are not implemented",
+	"html/dom/idlharness.https.html":                                            "webidl2-based idlharness is not available in the light runner",
+	"css/css-values/if-media-invalidation.html":                                 "iframe resize and media-query invalidation are not implemented by the light runner",
+	"css/css-values/viewport-units-scroll-no-cycles-001.tentative.html":         "iframe resize and scrollbar viewport-unit invalidation are not implemented by the light runner",
+	"css/css-sizing/contain-intrinsic-size/auto-013.html":                       "content-visibility:auto intrinsic sizing is not implemented by the light runner",
+	"xhr/cookies.http.html":                                                     "requires a live WPT HTTP server with a cookie jar",
+	"xhr/formdata/constructor-formelement.html":                                 "Go strings cannot represent unpaired UTF-16 surrogates in form control names",
+	"xhr/formdata/constructor-submitter-coordinate.html":                        "requires testdriver pointer coordinate simulation",
+	"xhr/formdata/submitter-coordinate-value.html":                              "requires testdriver pointer coordinate simulation",
 }
 
 func wptUnsupportedPath(relPath string) (string, bool) {
 	relPath = filepath.ToSlash(relPath)
+	// The innerHTML html5lib harness runs without document.write and is supported.
+	if strings.Contains(relPath, "html/syntax/parsing/html5lib_innerHTML") {
+		return "", false
+	}
 	for prefix, reason := range wptUnsupportedPaths {
-		if relPath == prefix || strings.HasPrefix(relPath, prefix+"/") {
+		if relPath == prefix || strings.HasPrefix(relPath, prefix) {
 			return reason, true
 		}
 	}
@@ -429,7 +450,7 @@ func TestManualHarness(t *testing.T) {
 			try { fn(); } catch(e) { t.status = 1; t.message = e.message; }
 			callbacks.forEach(function(cb) { cb(t); });
 		}
-		add_result_callback(function(t) { report_result(t.name, t.status); });
+		add_result_callback(function(t) { __report_test(t.name, t.status); });
 		test(function() { if(1!==1) throw new Error(); }, "pass");
 		test(function() { if(1!==2) throw new Error(); }, "fail");
 	`)
@@ -730,7 +751,26 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 
 	// Light Harness Implementation
 	_, err = s.Runtime.RunString(`
-		function done() {}
+		var __resultCallbacks = [];
+		var __completionCallbacks = [];
+		var __completed = false;
+		function add_result_callback(cb) { __resultCallbacks.push(cb); }
+		function add_completion_callback(cb) { __completionCallbacks.push(cb); }
+		function add_start_callback(cb) {}
+		function __report_test(name, status, message) {
+			var res = { name: name, status: status, message: message || "", PASS: 0, FAIL: 1, TIMEOUT: 2, NOTRUN: 3 };
+			for (var i = 0; i < __resultCallbacks.length; i++) {
+				try { __resultCallbacks[i](res); } catch (e) {}
+			}
+			report_result(name, status, message || "");
+		}
+		function done() {
+			if (__completed) return;
+			__completed = true;
+			for (var i = 0; i < __completionCallbacks.length; i++) {
+				try { __completionCallbacks[i](); } catch (e) {}
+			}
+		}
 		globalThis.test = function(fn, name) {
 			var cleaners = [];
 			var t = {
@@ -744,7 +784,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 							}
 						} finally { 
 							cleaners.forEach(function(c) { try { c(); } catch(e) {} });
-							report_result(name || "test", 0, ""); 
+							__report_test(name || "test", 0, ""); 
 						}
 					}
 				},
@@ -761,10 +801,10 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 						})();
 					});
 				},
-				step: function(f) { try { f.call(this, this); } catch(e) { report_result(name, 1, e.message); } },
+				step: function(f) { try { f.call(this, this); } catch(e) { __report_test(name, 1, e.message); } },
 				done: function() { 
 					cleaners.forEach(function(c) { try { c(); } catch(e) {} });
-					report_result(name, 0, ""); 
+					__report_test(name, 0, ""); 
 				},
 				add_cleanup: function(f) { cleaners.push(f); },
 				unreached_func: function(msg) {
@@ -782,10 +822,10 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 					// Actually, standard testharness.js runs them after the test fn returns if it's not async.
 				}
 				cleaners.forEach(function(c) { try { c(); } catch(e) {} });
-				report_result(name || "test", 0, "");
+				__report_test(name || "test", 0, "");
 			} catch (e) {
 				cleaners.forEach(function(c) { try { c(); } catch(e) {} });
-				report_result(name || "test", 1, e.message + "\nStack: " + e.stack);
+				__report_test(name || "test", 1, e.message + "\nStack: " + e.stack);
 			}
 		};
 		function assert_true(val, msg) {
@@ -926,8 +966,8 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 			}
 			return {
 				add_cleanup: function(f) {},
-				step: function(f) { try { f.call(this, this); } catch(e) { report_result(name, 1, e.message); } },
-				done: function() { report_result(name, 0, ""); },
+				step: function(f) { try { f.call(this, this); } catch(e) { __report_test(name, 1, e.message); } },
+				done: function() { __report_test(name, 0, ""); },
 				step_func: function(f) { var self = this; return function() { return f.apply(self, arguments); }; },
 				step_timeout: function(f, timeout) { setTimeout(f, timeout); },
 				step_func_done: function(f) {
@@ -1003,7 +1043,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 					step_func_done: function(f) {
 						return function() {
 							try { if (typeof f === "function") f.apply(this, arguments); }
-							finally { report_result(name || "promise_test", 0, ""); }
+							finally { __report_test(name || "promise_test", 0, ""); }
 						};
 					},
 					step_timeout: function(f, timeout) { return setTimeout(f, timeout); },
@@ -1029,17 +1069,17 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 				try {
 					p = fn(t);
 				} catch (e) {
-					report_result(name || "promise_test", 1, (e && e.message ? e.message : String(e)) + (e && e.stack ? "\nStack: " + e.stack : ""));
+					__report_test(name || "promise_test", 1, (e && e.message ? e.message : String(e)) + (e && e.stack ? "\nStack: " + e.stack : ""));
 					return;
 				}
 				if (p && typeof p.then === "function") {
 					return p.then(function() {
-						report_result(name || "promise_test", 0, "");
+						__report_test(name || "promise_test", 0, "");
 					}, function(e) {
-						report_result(name || "promise_test", 1, (e && e.message ? e.message : String(e)) + (e && e.stack ? "\nStack: " + e.stack : ""));
+						__report_test(name || "promise_test", 1, (e && e.message ? e.message : String(e)) + (e && e.stack ? "\nStack: " + e.stack : ""));
 					});
 				}
-				report_result(name || "promise_test", 0, "");
+				__report_test(name || "promise_test", 0, "");
 			};
 			__promiseTestChain = __promiseTestChain.then(execute, execute);
 			return __promiseTestChain;

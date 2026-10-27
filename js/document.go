@@ -187,6 +187,34 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			return goja.Undefined()
 		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 
+	docProto.DefineAccessorProperty("domain",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if base := js.documentBaseURL(n); base != nil {
+				return vm.ToValue(base.Hostname())
+			}
+			return vm.ToValue("")
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			raw := strings.TrimSpace(call.Argument(0).String())
+			if raw == "" || strings.EqualFold(raw, "null") {
+				return goja.Undefined()
+			}
+			if base := js.documentBaseURL(n); base != nil {
+				base.Host = raw
+				if base.Port() == "" {
+					base.Host = raw
+				}
+				if js.documentURLs != nil {
+					if doc := js.documentNodeForURL(n); doc != nil {
+						js.documentURLs[doc] = base
+					}
+				}
+			}
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+
 	docProto.DefineAccessorProperty("timeline",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			obj := vm.NewObject()

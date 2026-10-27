@@ -2413,6 +2413,27 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					}
 
 					loc := vm.NewObject()
+					frameOrigin := ""
+					if frameURL != nil && frameURL.IsAbs() && (frameURL.Scheme == "http" || frameURL.Scheme == "https") {
+						frameOrigin = frameURL.Scheme + "://" + frameURL.Host
+					} else if js.Fetcher != nil && js.Fetcher.Origin() != nil {
+						frameOrigin = js.Fetcher.Origin().Scheme + "://" + js.Fetcher.Origin().Host
+					}
+					sandboxed := false
+					if n.HasAttr("sandbox") {
+						sandboxed = true
+						for _, tok := range strings.Fields(strings.ToLower(n.Attr("sandbox"))) {
+							if tok == "allow-same-origin" {
+								sandboxed = false
+							}
+						}
+					}
+					windowOrigin := frameOrigin
+					if sandboxed {
+						windowOrigin = "null"
+					}
+					win.Set("origin", windowOrigin)
+					loc.Set("origin", windowOrigin)
 					loc.DefineAccessorProperty("href",
 						vm.ToValue(func(call goja.FunctionCall) goja.Value {
 							raw := js.stripURLChars(n.Attr("src"))
@@ -2442,11 +2463,12 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 								event.SetPrototype(proto)
 							}
 							event.Set("_type", "message")
+							event.Set("type", "message")
 							event.Set("data", msg)
 							event.Set("origin", origin)
-							event.Set("source", win)
+							event.Set("source", global)
 							js.dispatchEventJS(goja.FunctionCall{
-								This:      global,
+								This:      win,
 								Arguments: []goja.Value{event},
 							})
 						})
