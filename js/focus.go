@@ -74,10 +74,11 @@ func isNaturallyFocusable(n *nodes.Node) bool {
 	case "audio", "video":
 		return n.HasAttr("controls")
 	}
-	if ce := strings.ToLower(n.Attr("contenteditable")); ce == "" || ce == "false" {
-		return false
+	if n.HasAttr("contenteditable") {
+		ce := strings.ToLower(strings.TrimSpace(n.Attr("contenteditable")))
+		return ce == "" || ce == "true" || ce == "plaintext-only"
 	}
-	return true
+	return false
 }
 
 func (js *JS) isFocusable(n *nodes.Node) bool {
@@ -146,10 +147,12 @@ func (js *JS) setFocusedNode(n *nodes.Node) {
 	if old != nil {
 		js.QueueJob(func() {
 			js.TriggerEvent(js.wrapNode(old).ToObject(js.Runtime), "blur")
+			js.fireBubblingEvent(old, "focusout")
 		})
 	}
 	js.QueueJob(func() {
 		js.TriggerEvent(js.wrapNode(n).ToObject(js.Runtime), "focus")
+		js.fireBubblingEvent(n, "focusin")
 	})
 }
 
@@ -165,6 +168,7 @@ func (js *JS) clearFocusedNode(n *nodes.Node) {
 	js.activeElement = nil
 	js.QueueJob(func() {
 		js.TriggerEvent(js.wrapNode(old).ToObject(js.Runtime), "blur")
+		js.fireBubblingEvent(old, "focusout")
 	})
 }
 

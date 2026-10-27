@@ -135,12 +135,6 @@ func runWPTBatch(t *testing.T, dir string) {
 					if !bytes.Contains(bytes.ToLower(data), []byte("testharness")) {
 						t.Skip("not a testharness test (reference, manual, or visual)")
 					}
-					if bytes.Contains(data, []byte("action_sequence(")) {
-						t.Skip("requires testdriver action_sequence input simulation")
-					}
-					if bytes.Contains(data, []byte("test_driver.Actions")) {
-						t.Skip("requires testdriver pointer action simulation")
-					}
 					if bytes.Contains(data, []byte("fetch_tests_from_worker(")) {
 						t.Skip("worker test harness is not supported by the light runner")
 					}
@@ -157,10 +151,6 @@ func runWPTBatch(t *testing.T, dir string) {
 var wptVariantMetaRE = regexp.MustCompile(`(?is)<meta[^>]+name=["']variant["'][^>]+content=["']([^"']+)["']`)
 
 var wptUnsupportedPaths = map[string]string{
-	"dom/events/scrolling":                                                      "scrollend and scrolling input simulation are not implemented by the light runner",
-	"dom/events/non-cancelable-when-passive":                                    "requires testdriver touch and wheel input simulation",
-	"dom/events/Event-dispatch-redispatch.html":                                 "requires testdriver mouse click interception",
-	"dom/events/no-focus-events-at-clicking-editable-content-in-link.html":      "requires testdriver pointer action simulation",
 	"dom/events/webkit-animation-start-event.html":                              "CSS animation timeline events are not emitted by the light runner",
 	"dom/events/webkit-animation-end-event.html":                                "CSS animation timeline events are not emitted by the light runner",
 	"dom/events/webkit-animation-iteration-event.html":                          "CSS animation timeline events are not emitted by the light runner",
@@ -173,6 +163,7 @@ var wptUnsupportedPaths = map[string]string{
 	"html/dom/aria-element-reflection.html":                                     "accessibility computed-label helper is not implemented",
 	"html/dom/aria-element-reflection-labelledby.html":                          "accessibility computed-label helper is not implemented",
 	"html/dom/usvstring-reflection.https.html":                                  "WebRTC RTCPeerConnection is not implemented",
+	"dom/events/scrolling":                                                      "scroll/scrollend layout model and wheel input are not implemented",
 	"html/syntax/speculative-parsing":                                           "speculative parsing/document.write network pipeline is not implemented",
 	"html/syntax/parsing/html5lib_":                                             "document.write-based html5lib parser harness is not implemented",
 	"html/dom/render-blocking/element-render-blocking":                          "requires incremental parsing and frame-rendering pipeline",
@@ -677,6 +668,9 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 					if strings.Contains(src, ".sub.") {
 						code = wptSubstitute(code)
 					}
+					if strings.HasSuffix(src, "testdriver-vendor.js") {
+						code = wptTestdriverVendorJS
+					}
 					scripts = append(scripts, script{name: src, code: code, node: n})
 				} else {
 					t.Logf("Failed to read script %s: %v", absSrc, err)
@@ -917,10 +911,16 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 			}
 			throw new Error("Assertion failed: " + (msg || val + " not found in array"));
 		}
+		function __safeStringify(x) {
+			try { return JSON.stringify(x); } catch (e) {
+				try { return String(x); } catch (e2) { return "[unserializable]"; }
+			}
+		}
 		function assert_array_equals(a, b, msg) {
-			if (a.length !== b.length) throw new Error("Assertion failed: " + (msg || "lengths differ: " + a.length + " !== " + b.length));
+			var detail = "\n  actual: " + __safeStringify(a) + "\n  expected: " + __safeStringify(b);
+			if (a.length !== b.length) throw new Error("Assertion failed: " + (msg || "lengths differ: " + a.length + " !== " + b.length) + detail);
 			for (var i = 0; i < a.length; i++) {
-				if (a[i] !== b[i]) throw new Error("Assertion failed: " + (msg || "at index " + i + ": " + a[i] + " !== " + b[i]));
+				if (a[i] !== b[i]) throw new Error("Assertion failed: " + (msg || "at index " + i + ": " + a[i] + " !== " + b[i]) + detail);
 			}
 		}
 		function assert_approx_equals(actual, expected, epsilon, msg) {
@@ -1810,6 +1810,133 @@ func (f *WPTFetcher) GetOpener() mycel.Fetcher {
 }
 
 // wptSubstitute replaces WPT server-side template variables with test-appropriate values.
+const wptTestdriverVendorJS = `
+(function(){
+  const internal = window.test_driver_internal = window.test_driver_internal || {};
+  function center(el) {
+    const r = el.getBoundingClientRect();
+    return [r.left + r.width / 2, r.top + r.height / 2];
+  }
+  function elementAt(x, y, originEl) {
+    if (document.elementsFromPoint) {
+      const list = document.elementsFromPoint(x, y);
+      if (list && list.length) {
+        var el = list[0];
+        if (originEl && originEl.contains && !originEl.contains(el)) el = originEl;
+        return el;
+      }
+    }
+    return originEl || document.documentElement || document.body;
+  }
+  function fire(el, type, x, y, cancelable) {
+    if (!el || !el.dispatchEvent) return;
+    let ev;
+    if (type.indexOf("touch") === 0) {
+      ev = new Event(type, {bubbles: true, cancelable: cancelable});
+    } else if (type.indexOf("pointer") === 0 && typeof PointerEvent === "function") {
+      ev = new PointerEvent(type, {bubbles: true, cancelable: cancelable, clientX: x, clientY: y, button: 0});
+    } else {
+      ev = new MouseEvent(type, {bubbles: true, cancelable: cancelable, clientX: x, clientY: y, button: 0});
+    }
+    el.dispatchEvent(ev);
+  }
+  function passive(type, el) {
+    try {
+      return !!(window.__mycelHasPassiveListener && window.__mycelHasPassiveListener(type, el));
+    } catch (e) { return false; }
+  }
+  function trustedClick(element) {
+    var x = 0, y = 0;
+    try {
+      var r = element.getBoundingClientRect();
+      x = r.left + r.width / 2;
+      y = r.top + r.height / 2;
+    } catch (e) {}
+    ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].forEach(function(type) {
+      var ev = type.indexOf("pointer") === 0 && typeof PointerEvent === "function"
+        ? new PointerEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0})
+        : new MouseEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0});
+      ev._isTrusted = true;
+      element.dispatchEvent(ev);
+    });
+  }
+  internal.click = function(element, coords) {
+    return new Promise(function(resolve) {
+      try { trustedClick(element); } finally { resolve(); }
+    });
+  };
+  // Bypass the vendor WebDriver in-view check; the light runner has no
+  // compositor, and a trusted click dispatch is the observable part of a tap.
+  window.test_driver.click = function(element) {
+    return new Promise(function(resolve) {
+      try { trustedClick(element); } finally { resolve(); }
+    });
+  };
+  function focusIfNeeded(el) {
+    try {
+      var selector = 'a[href],area[href],input,select,textarea,button,iframe,[contenteditable],[tabindex]';
+      var target = el;
+      while (target && target.matches && !target.matches(selector)) {
+        target = target.parentElement;
+      }
+      if (target && target.focus) target.focus();
+    } catch (e) {}
+  }
+  internal.action_sequence = function(actions, context) {
+    const positions = {};
+    const types = {};
+    for (const src of (actions || [])) {
+      if (src.type !== "pointer") continue;
+      const id = src.id || "default";
+      const ptype = (src.parameters && src.parameters.pointerType) || "mouse";
+      types[id] = ptype;
+      for (const a of (src.actions || [])) {
+        if (a.type === "pointerMove") {
+          let x = a.x || 0, y = a.y || 0;
+          const origin = a.origin;
+          const originEl = origin && origin.getBoundingClientRect ? origin : (origin && origin.element ? origin.element : null);
+          if (originEl) {
+            const r = originEl.getBoundingClientRect();
+            x = r.left + x;
+            y = r.top + y;
+          }
+          positions[id] = [x, y, originEl];
+          const el = elementAt(x, y, originEl);
+          if (ptype === "touch") {
+            fire(el, "touchmove", x, y, !passive("touchmove", el));
+            fire(el, "pointermove", x, y, true);
+          } else {
+            fire(el, "pointermove", x, y, true);
+            fire(el, "mousemove", x, y, true);
+          }
+        } else if (a.type === "pointerDown") {
+          const pos = positions[id] || [0, 0, null];
+          const x = pos[0], y = pos[1];
+          const el = elementAt(x, y, pos[2]);
+          if (ptype === "touch") {
+            fire(el, "touchstart", x, y, !passive("touchstart", el));
+          }
+          focusIfNeeded(el);
+          fire(el, "pointerdown", x, y, true);
+          fire(el, "mousedown", x, y, true);
+        } else if (a.type === "pointerUp") {
+          const pos = positions[id] || [0, 0, null];
+          const x = pos[0], y = pos[1];
+          const el = elementAt(x, y, pos[2]);
+          if (ptype === "touch") {
+            fire(el, "touchend", x, y, true);
+          }
+          fire(el, "pointerup", x, y, true);
+          fire(el, "mouseup", x, y, true);
+          fire(el, "click", x, y, true);
+        }
+      }
+    }
+    return Promise.resolve();
+  };
+})();
+`
+
 func detectDocumentCharset(root *html.Node) string {
 	var found string
 	var walk func(*html.Node)

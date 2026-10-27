@@ -790,6 +790,37 @@ func (js *JS) setupBridge() {
 	}
 	window.Set("location", location)
 
+	window.Set("__mycelHasPassiveListener", func(call goja.FunctionCall) goja.Value {
+		typ := call.Argument(0).String()
+		hasPassive := func(obj *goja.Object) bool {
+			if obj == nil {
+				return false
+			}
+			js.mu.Lock()
+			defer js.mu.Unlock()
+			byType := js.listeners[obj]
+			for _, l := range byType[typ] {
+				if l.Passive {
+					return true
+				}
+			}
+			return false
+		}
+		if n := js.unwrapNode(call.Argument(1)); n != nil {
+			for cur := n; cur != nil; cur = cur.ParentNode() {
+				if hasPassive(js.wrapNode(cur).ToObject(vm)) {
+					return vm.ToValue(true)
+				}
+			}
+		}
+		if doc := vm.Get("document"); doc != nil && !goja.IsUndefined(doc) && !goja.IsNull(doc) {
+			if hasPassive(doc.ToObject(vm)) {
+				return vm.ToValue(true)
+			}
+		}
+		return vm.ToValue(hasPassive(vm.GlobalObject()))
+	})
+
 	// performance
 	performance := vm.NewObject()
 	performance.Set("now", func(call goja.FunctionCall) goja.Value {
