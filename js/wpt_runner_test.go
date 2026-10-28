@@ -600,6 +600,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 	}
 	s.Width = style.WindowWidth
 	s.Height = style.WindowHeight
+	s.captureInitialRenderBlockLinks()
 	s.Runtime.RunString(`
 		window.onerror = function(msg, url, line, col, error) {
 			console.log("JS ERROR: " + msg + " at " + url + ":" + line + ":" + col);
@@ -607,7 +608,10 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		};
 	`)
 	lowerData := bytes.ToLower(data)
-	s.renderBlockingTest = bytes.Contains(lowerData, []byte("rel=expect")) || bytes.Contains(lowerData, []byte("rel='expect'")) || bytes.Contains(lowerData, []byte(`rel="expect"`))
+	s.renderBlockingTest = bytes.Contains(lowerData, []byte("rel=expect")) ||
+		bytes.Contains(lowerData, []byte("rel='expect'")) ||
+		bytes.Contains(lowerData, []byte(`rel="expect"`)) ||
+		(bytes.Contains(lowerData, []byte("blocking")) && bytes.Contains(lowerData, []byte("render")))
 	scriptNode := func(h *html.Node) *nodes.Node {
 		if h == nil {
 			return nil
@@ -1166,6 +1170,15 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 					s.scriptStack = append(s.scriptStack, sn)
 				}
 				pushed = true
+			}
+			snForPos := scriptNode(sc.node)
+			if snForPos != nil {
+				s.currentScriptNode = snForPos
+				s.lastParserScriptNode = snForPos
+				defer func() { s.currentScriptNode = nil }()
+			}
+			if snForPos != nil && nodeInsideHead(snForPos) {
+				defer s.captureInitialRenderBlockLinks()
 			}
 			if pushed {
 				defer func() { s.scriptStack = s.scriptStack[:len(s.scriptStack)-1] }()

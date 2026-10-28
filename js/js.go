@@ -54,7 +54,12 @@ type JS struct {
 	elementRendered           func(*nodes.Node) bool
 	parseVisibilityActive     bool
 	parseVisibilityBoundary   *nodes.Node
+	parseVisibilityExtra      *nodes.Node
+	currentScriptNode         *nodes.Node
+	lastParserScriptNode      *nodes.Node
 	renderBlockingTest        bool
+	initialBlockTargets       map[*nodes.Node]string
+	initialBlockTargetNodes   map[*nodes.Node]*nodes.Node
 	OnSubmit                  func(form, submitter *nodes.Node)
 	Width                     int
 	Height                    int

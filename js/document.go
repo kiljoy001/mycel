@@ -2581,31 +2581,62 @@ func (js *JS) parseVisible(n *nodes.Node) bool {
 		return true
 	}
 	b := js.parseVisibilityBoundary
-	if n == b || b.Contains(n) {
+	if n == b || b.Contains(n) || (js.parseVisibilityExtra != nil && n == js.parseVisibilityExtra) {
 		return true
 	}
 	return compareBoundaryPoint(n, 0, b, 0) <= 0
 }
 
-// parseVisibilityLimit returns the earliest element the parser has reached for
-// render-blocking tests. Links with rel=expect and blocking=render hold the
-// parser at their target element.
-func (js *JS) parseVisibilityLimit() *nodes.Node {
-	root := js.Root
-	if root == nil {
+func (js *JS) findAnchorTarget(root *nodes.Node, name string) *nodes.Node {
+	if root == nil || name == "" {
 		return nil
 	}
-	var earliest *nodes.Node
+	if n := js.findByID(root, name); n != nil {
+		return n
+	}
+	var found *nodes.Node
+	var walk func(*nodes.Node)
+	walk = func(n *nodes.Node) {
+		if found != nil {
+			return
+		}
+		if n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "a") && n.Attr("name") == name {
+			found = n
+			return
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	return found
+}
+
+// captureInitialRenderBlockLinks records head link elements that were
+// render-blocking when parsing started. Later mutations can only disable
+// blocking; they cannot make a new link block rendering.
+func (js *JS) captureInitialRenderBlockLinks() {
+	js.initialBlockTargets = make(map[*nodes.Node]string)
+	js.initialBlockTargetNodes = make(map[*nodes.Node]*nodes.Node)
+	root := js.Root
+	if root == nil {
+		return
+	}
+	docURL := js.fallbackDocumentURL(root)
 	var walk func(*nodes.Node)
 	walk = func(n *nodes.Node) {
 		if n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "link") {
+			if !nodeInsideHead(n) {
+				walkChildren(n, walk)
+				return
+			}
 			rel := strings.ToLower(n.Attr("rel"))
 			blocking := strings.ToLower(n.Attr("blocking"))
-			href := strings.TrimSpace(n.Attr("href"))
-			if strings.Contains(rel, "expect") && strings.Contains(blocking, "render") && strings.HasPrefix(href, "#") {
-				if target := js.findByID(root, strings.TrimPrefix(href, "#")); target != nil {
-					if earliest == nil || compareBoundaryPoint(target, 0, earliest, 0) < 0 {
-						earliest = target
+			if strings.Contains(rel, "expect") && strings.Contains(blocking, "render") && js.mediaMatches(n.Attr("media")) {
+				if id, ok := js.renderBlockTargetID(n, docURL); ok {
+					js.initialBlockTargets[n] = id
+					if target := js.findAnchorTarget(root, id); target != nil {
+						js.initialBlockTargetNodes[n] = target
 					}
 				}
 			}
@@ -2615,11 +2646,159 @@ func (js *JS) parseVisibilityLimit() *nodes.Node {
 		}
 	}
 	walk(root)
-	if earliest != nil {
+}
+
+func walkChildren(n *nodes.Node, walk func(*nodes.Node)) {
+	for _, c := range n.Children {
+		walk(c)
+	}
+}
+
+func nodeInsideHead(n *nodes.Node) bool {
+	for p := n.ParentNode(); p != nil; p = p.ParentNode() {
+		if p.Type() == html.ElementNode && strings.EqualFold(p.Data(), "head") {
+			return true
+		}
+		if p.Type() == html.ElementNode && strings.EqualFold(p.Data(), "body") {
+			return false
+		}
+	}
+	return false
+}
+
+func (js *JS) renderBlockTargetID(link *nodes.Node, docURL *url.URL) (string, bool) {
+	raw := strings.TrimSpace(link.Attr("href"))
+	if raw == "" {
+		return "", false
+	}
+	resolved, err := js.resolveURLForNode(link, raw)
+	if err != nil || resolved == nil {
+		return "", false
+	}
+	if docURL != nil {
+		a, b := *resolved, *docURL
+		a.Fragment, b.Fragment = "", ""
+		if a.String() != b.String() {
+			return "", false
+		}
+	}
+	frag := resolved.Fragment
+	if decoded, err := url.PathUnescape(frag); err == nil {
+		frag = decoded
+	}
+	if frag == "" {
+		return "", false
+	}
+	return frag, true
+}
+
+func (js *JS) mediaMatches(query string) bool {
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q == "" || q == "all" || q == "screen" {
+		return true
+	}
+	w, h := js.Width, js.Height
+	if w <= 0 {
+		w = 1280
+	}
+	if h <= 0 {
+		h = 720
+	}
+	for _, part := range strings.Split(q, " and ") {
+		part = strings.TrimSpace(strings.Trim(part, "()"))
+		kv := strings.SplitN(part, ":", 2)
+		if len(kv) != 2 {
+			continue
+		}
+		key := strings.TrimSpace(kv[0])
+		val := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(kv[1]), "="))
+		val = strings.TrimSpace(val)
+		n, err := strconv.ParseFloat(strings.TrimSuffix(strings.TrimSuffix(val, "px"), "em"), 64)
+		if err != nil {
+			continue
+		}
+		switch key {
+		case "min-width":
+			if float64(w) < n {
+				return false
+			}
+		case "max-width":
+			if float64(w) > n {
+				return false
+			}
+		case "min-height":
+			if float64(h) < n {
+				return false
+			}
+		case "max-height":
+			if float64(h) > n {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// parseVisibilityLimit returns the earliest element the parser has reached for
+// render-blocking tests, or nil when rendering is not held at a target.
+func (js *JS) parseVisibilityLimit() *nodes.Node {
+	root := js.Root
+	if root == nil {
+		return nil
+	}
+	var earliest *nodes.Node
+	active := false
+	for link, id := range js.initialBlockTargets {
+		if link == nil || root.Find("body") == nil {
+			continue
+		}
+		rel := strings.ToLower(link.Attr("rel"))
+		blocking := strings.ToLower(link.Attr("blocking"))
+		if !link.ParentNode().Contains(link) || !strings.Contains(rel, "expect") || !strings.Contains(blocking, "render") {
+			continue
+		}
+		if !js.mediaMatches(link.Attr("media")) {
+			continue
+		}
+		docURL := js.fallbackDocumentURL(root)
+		if curID, ok := js.renderBlockTargetID(link, docURL); !ok || curID != id {
+			continue
+		}
+		active = true
+		target := js.initialBlockTargetNodes[link]
+		dynamic := false
+		if target == nil || target.ParentNode() == nil {
+			target = js.findAnchorTarget(root, id)
+			if target != nil {
+				if js.initialBlockTargetNodes[link] == nil {
+					dynamic = true
+				}
+				js.initialBlockTargetNodes[link] = target
+			}
+		}
+		if target == nil {
+			if js.initialBlockTargetNodes[link] == nil {
+				// A target that never existed blocks the whole document.
+				return nil
+			}
+			continue
+		}
+		limit := target
+		if dynamic {
+			js.parseVisibilityExtra = target
+			if js.lastParserScriptNode != nil {
+				limit = js.lastParserScriptNode
+			} else if js.currentScriptNode != nil {
+				limit = js.currentScriptNode
+			}
+		}
+		if earliest == nil || compareBoundaryPoint(limit, 0, earliest, 0) < 0 {
+			earliest = limit
+		}
+	}
+	if active && earliest != nil {
 		return earliest
 	}
-	// No active blocking element: rendering can happen after the first body
-	// child has been parsed.
 	if body := root.Find("body"); body != nil {
 		for _, c := range body.Children {
 			if c.Type() == html.ElementNode {
