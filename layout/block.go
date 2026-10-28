@@ -38,9 +38,91 @@ func (s *marginStrut) addStrut(o marginStrut) {
 func (s marginStrut) value() float64 { return s.pos + s.neg }
 func (s marginStrut) isZero() bool   { return s.pos == 0 && s.neg == 0 }
 
+type exclusion struct {
+	top, bottom float64
+	left, right float64
+}
+
+// exclusionSpace is the float exclusion space of a block formatting context.
+type exclusionSpace struct {
+	items []exclusion
+}
+
+func (e *exclusionSpace) at(y float64) (left, right float64) {
+	if e == nil {
+		return 0, 0
+	}
+	for _, it := range e.items {
+		if y >= it.top && y < it.bottom {
+			left += it.left
+			right += it.right
+		}
+	}
+	return left, right
+}
+
+func (e *exclusionSpace) add(it exclusion) {
+	if e != nil {
+		e.items = append(e.items, it)
+	}
+}
+
+func (e *exclusionSpace) bottom() float64 {
+	b := 0.0
+	if e == nil {
+		return 0
+	}
+	for _, it := range e.items {
+		if it.bottom > b {
+			b = it.bottom
+		}
+	}
+	return b
+}
+
+// clearY moves y below the floats selected by clear.
+func (e *exclusionSpace) clearY(y float64, clear string) float64 {
+	if e == nil || clear == "" || clear == "none" {
+		return y
+	}
+	for _, it := range e.items {
+		use := false
+		switch clear {
+		case "both":
+			use = true
+		case "left":
+			use = it.left > 0
+		case "right":
+			use = it.right > 0
+		}
+		if use && it.bottom > y {
+			y = it.bottom
+		}
+	}
+	return y
+}
+
+// nextY returns the next y at which the horizontal exclusions change.
+func (e *exclusionSpace) nextY(y float64) float64 {
+	if e == nil {
+		return y
+	}
+	best := 0.0
+	for _, it := range e.items {
+		if it.bottom > y && (best == 0 || it.bottom < best) {
+			best = it.bottom
+		}
+	}
+	if best == 0 {
+		return y
+	}
+	return best
+}
+
 type layoutContext struct {
-	measurer Measurer
-	viewport image.Point
+	measurer   Measurer
+	viewport   image.Point
+	exclusions *exclusionSpace
 }
 
 // blockMetrics is the result of laying out one block box. Top and bottom are
@@ -52,7 +134,8 @@ type blockMetrics struct {
 }
 
 func (c *layoutContext) layoutRoot(b *Box, viewport image.Point) {
-	metrics := c.layoutBlock(b, float64(viewport.X))
+	c.exclusions = &exclusionSpace{}
+	metrics := c.layoutBlock(b, float64(viewport.X), 0)
 	c.place(b, 0, 0)
 	// Margins of the root element do not collapse with the viewport, so the
 	// exported top strut offsets the whole document.
@@ -84,7 +167,7 @@ func (c *layoutContext) positionOutOfFlow(b *Box, viewport image.Rectangle) {
 			cbW := float64(cbRect.Dx())
 			cbH := float64(cbRect.Dy())
 			resetGeometry(ch)
-			c.layoutBlock(ch, cbW)
+			c.layoutBlock(ch, cbW, 0)
 			c.place(ch, 0, 0)
 			x, y := staticX, staticY
 			if v, ok := explicitLength(ch.Node, "left", cbW); ok {
@@ -134,7 +217,7 @@ func resetGeometry(b *Box) {
 
 // layoutBlock resolves b's box and lays out its contents relative to its own
 // border-box origin (0,0). The caller places it with place().
-func (c *layoutContext) layoutBlock(b *Box, cbW float64) blockMetrics {
+func (c *layoutContext) layoutBlock(b *Box, cbW, contentY float64) blockMetrics {
 	if b == nil {
 		return blockMetrics{selfCollapsing: true}
 	}
@@ -175,7 +258,7 @@ func (c *layoutContext) layoutBlock(b *Box, cbW float64) blockMetrics {
 	}
 
 	if !hasBlockChild {
-		usedH := c.layoutInline(b, contentW)
+		usedH := c.layoutInline(b, contentW, contentY+b.Border[Top]+b.Padding[Top])
 		contentH := usedH
 		if b.Node != nil && isReplaced(b.Node) && b.IntrinsicH > 0 {
 			contentH = b.IntrinsicH
@@ -235,7 +318,53 @@ func (c *layoutContext) layoutBlock(b *Box, cbW float64) blockMetrics {
 			continue
 		}
 		abs := ch.Style.Position == "absolute" || ch.Style.Position == "fixed"
-		metrics := c.layoutBlock(ch, contentW)
+		floating := ch.Style.Float == "left" || ch.Style.Float == "right"
+		childContentY := contentY + flowY + ch.Border[Top] + ch.Padding[Top]
+		if floating {
+			left, right := c.exclusions.at(contentY + flowY)
+			avail := contentW - left - right
+			if avail < 0 {
+				avail = 0
+			}
+			if !ch.WidthSet {
+				w := c.maxContentWidth(ch)
+				if w > avail {
+					w = avail
+				}
+				ch.WidthSet = true
+				ch.Width = w
+			}
+			c.layoutBlockIsolated(ch, contentW, childContentY)
+			x := left
+			if ch.Style.Float == "right" {
+				x = contentW - right - ch.borderW
+			}
+			c.place(ch, x, flowY)
+			leftIntr, rightIntr := ch.borderW+ch.Margin[Left]+ch.Margin[Right], 0.0
+			if ch.Style.Float == "right" {
+				leftIntr, rightIntr = 0, ch.borderW+ch.Margin[Left]+ch.Margin[Right]
+			}
+			c.exclusions.add(exclusion{
+				top:    contentY + flowY,
+				bottom: contentY + flowY + ch.borderH + ch.Margin[Top] + ch.Margin[Bottom],
+				left:   leftIntr,
+				right:  rightIntr,
+			})
+			continue
+		}
+		// Clearance for clear:left/right/both.
+		clear := ""
+		if ch.Node != nil {
+			clear = strings.ToLower(strings.TrimSpace(ch.Node.Css("clear")))
+		}
+		cleared := false
+		if clear != "" && clear != "none" {
+			if ny := c.exclusions.clearY(contentY+flowY, clear); ny > contentY+flowY {
+				flowY = ny - contentY
+				cleared = true
+			}
+		}
+		metrics := c.layoutBlockIsolated(ch, contentW, childContentY)
 		if abs {
 			// Out of flow. Resolve inset offsets against this box's content
 			// box; fall back to the static position.
@@ -264,7 +393,7 @@ func (c *layoutContext) layoutBlock(b *Box, cbW float64) blockMetrics {
 			continue
 		}
 		childTop := metrics.top
-		if !firstPlaced && canCollapseTop {
+		if !firstPlaced && canCollapseTop && !cleared {
 			// The first child's top margin collapses with the parent's.
 			exportedTop.addStrut(childTop)
 			c.place(ch, 0, 0)
@@ -317,6 +446,11 @@ func (c *layoutContext) layoutBlock(b *Box, cbW float64) blockMetrics {
 			contentH = b.Style.MaxHeight
 		}
 	}
+	if bfcRoot {
+		if fb := c.exclusions.bottom() - contentY; fb > contentH {
+			contentH = fb
+		}
+	}
 	if contentH < 0 {
 		contentH = 0
 	}
@@ -351,6 +485,19 @@ func (c *layoutContext) place(b *Box, x, y float64) {
 			ch.translate(int(math.Round(dx)), int(math.Round(dy)))
 		}
 	}
+}
+
+// layoutBlockIsolated lays out a box that establishes its own formatting
+// context, isolating its float exclusions from the parent.
+func (c *layoutContext) layoutBlockIsolated(b *Box, cbW, contentY float64) blockMetrics {
+	if b == nil || !isBFCRoot(b) {
+		return c.layoutBlock(b, cbW, contentY)
+	}
+	saved := c.exclusions
+	c.exclusions = &exclusionSpace{}
+	m := c.layoutBlock(b, cbW, contentY)
+	c.exclusions = saved
+	return m
 }
 
 // isBFCRoot reports whether b establishes a block formatting context, which

@@ -91,7 +91,7 @@ func (c *layoutContext) collectInline(b *Box, avail float64, owners []*Box, out 
 			}
 			ch.WidthSet = true
 			ch.Width = w
-			c.layoutBlock(ch, w)
+			c.layoutBlockIsolated(ch, w, 0)
 			c.place(ch, 0, 0)
 			bw := ch.borderW
 			bh := ch.borderH
@@ -113,7 +113,7 @@ func (c *layoutContext) collectInline(b *Box, avail float64, owners []*Box, out 
 			}
 			ch.WidthSet = true
 			ch.Width = w
-			c.layoutBlock(ch, w)
+			c.layoutBlockIsolated(ch, w, 0)
 			c.place(ch, 0, 0)
 			bh := ch.borderH
 			*out = append(*out, inlineToken{
@@ -242,7 +242,7 @@ func appendTextTokens(c *layoutContext, ch *Box, ts textStyle, owners []*Box, ou
 }
 
 // layoutInline lays out b's inline content and returns the used height.
-func (c *layoutContext) layoutInline(b *Box, width float64) float64 {
+func (c *layoutContext) layoutInline(b *Box, width, contentY float64) float64 {
 	var tokens []inlineToken
 	c.collectInline(b, width, nil, &tokens)
 	if len(tokens) == 0 {
@@ -276,12 +276,21 @@ func (c *layoutContext) layoutInline(b *Box, width float64) float64 {
 	x := 0.0
 	firstLine := true
 	y := 0.0
-	avail := func() float64 {
-		a := width
+	avail := func(yy float64) (float64, float64) {
+		left, right := 0.0, 0.0
+		if c.exclusions != nil {
+			left, right = c.exclusions.at(contentY + yy)
+		}
+		a := width - left - right
+		extra := left
 		if firstLine {
 			a -= indent
+			extra += indent
 		}
-		return a
+		if a < 0 {
+			a = 0
+		}
+		return a, extra
 	}
 
 	flush := func() {
@@ -338,20 +347,18 @@ func (c *layoutContext) layoutInline(b *Box, width float64) float64 {
 		if lineH <= 0 {
 			lineH = 16
 		}
-		offset := 0.0
+		lineAvail, lineIndent := avail(y)
+		offset := lineIndent
 		if width > 0 {
 			switch align {
 			case "center":
-				offset = (width - lineW) / 2
+				offset += (lineAvail - lineW) / 2
 			case "right", "end":
-				offset = width - lineW
+				offset += lineAvail - lineW
 			}
 		}
 		if offset < 0 {
 			offset = 0
-		}
-		if firstLine {
-			offset += indent
 		}
 		baseline := y + lineAscent
 		for _, p := range pieces {
@@ -422,7 +429,7 @@ func (c *layoutContext) layoutInline(b *Box, width float64) float64 {
 		case tokBreak:
 			flush()
 		case tokAtomic:
-			if !lineStart && width > 0 && lineW+tk.atomicW > avail() {
+			if a, _ := avail(y); !lineStart && width > 0 && lineW+tk.atomicW > a {
 				flush()
 			}
 			atomics = append(atomics, i)
@@ -434,7 +441,7 @@ func (c *layoutContext) layoutInline(b *Box, width float64) float64 {
 			if lineStart && !preserveSpaces {
 				continue
 			}
-			if width > 0 && lineW+tk.width > avail() && !nowrap {
+			if a, _ := avail(y); width > 0 && lineW+tk.width > a && !nowrap {
 				flush()
 				if !preserveSpaces {
 					continue
@@ -445,17 +452,18 @@ func (c *layoutContext) layoutInline(b *Box, width float64) float64 {
 			lineW += tk.width
 			lineStart = false
 		case tokWord:
-			if width > 0 && lineW+tk.width > avail() && !lineStart && !nowrap {
+			if a, _ := avail(y); width > 0 && lineW+tk.width > a && !lineStart && !nowrap {
 				flush()
 			}
 			// A word that cannot fit on a line by itself is broken at
 			// character boundaries when the style allows it.
-			if width > 0 && lineW+tk.width > avail() && lineStart && tk.breakable {
+			if a, _ := avail(y); width > 0 && lineW+tk.width > a && lineStart && tk.breakable {
 				remaining := *tk
 				for len(remaining.runes) > 0 {
 					w := 0.0
 					n := 0
-					for n < len(remaining.runes) && w+remaining.widths[n] <= avail()-lineW {
+					a, _ := avail(y)
+					for n < len(remaining.runes) && w+remaining.widths[n] <= a-lineW {
 						w += remaining.widths[n]
 						n++
 					}

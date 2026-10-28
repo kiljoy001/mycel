@@ -523,3 +523,67 @@ func TestRelativeOffsetDoesNotAffectFlow(t *testing.T) {
 		t.Errorf("b.y = %d, want 10 (relative offset must not affect flow)", got)
 	}
 }
+
+func TestFloatLeftAndRight(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=box><div id=l></div><div id=r></div></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#box { overflow: hidden; width: 100px; }
+		#l { float: left; width: 30px; height: 20px; }
+		#r { float: right; width: 40px; height: 50px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	box := byID(t, root, "box")
+	l := byID(t, root, "l")
+	r := byID(t, root, "r")
+	if got := l.Rect().Min.X; got != box.Rect().Min.X {
+		t.Errorf("left float x = %d, want %d", got, box.Rect().Min.X)
+	}
+	if got, want := r.Rect().Min.X, box.Rect().Min.X+100-40; got != want {
+		t.Errorf("right float x = %d, want %d", got, want)
+	}
+	// The BFC root contains its floats: the taller float is 50px.
+	if got := box.Rect().Dy(); got != 50 {
+		t.Errorf("box.h = %d, want 50", got)
+	}
+}
+
+func TestFloatShortensLineBoxes(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=f></div><p id=p>aaaa aaaa</p></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		body { width: 100px; }
+		#f { float: left; width: 40px; height: 20px; }
+		#p { margin: 0; font-size: 10px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	p := byID(t, root, "p")
+	text := p.Children[0]
+	if len(text.LayoutFragments) != 2 {
+		t.Fatalf("fragments = %d, want 2", len(text.LayoutFragments))
+	}
+	if got := text.LayoutFragments[0].Dx(); got != 40 {
+		t.Errorf("first line width = %d, want 40", got)
+	}
+	if got := text.LayoutFragments[0].Min.X; got != 40 {
+		t.Errorf("first line x = %d, want 40", got)
+	}
+	if got := text.LayoutFragments[1].Dx(); got != 40 {
+		t.Errorf("second line width = %d, want 40", got)
+	}
+}
+
+func TestClearMovesBelowFloat(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=f></div><div id=c></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		body { width: 100px; }
+		#f { float: left; width: 40px; height: 30px; }
+		#c { clear: left; height: 10px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	c := byID(t, root, "c")
+	if got := c.Rect().Min.Y; got != 30 {
+		t.Errorf("cleared box y = %d, want 30", got)
+	}
+}

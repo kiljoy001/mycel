@@ -296,11 +296,6 @@ func CanLayout(root *nodes.Node) bool {
 				return
 			}
 			// Features still owned by the legacy engine.
-			switch strings.ToLower(strings.TrimSpace(n.Css("float"))) {
-			case "left", "right", "inline-start", "inline-end":
-				ok = false
-				return
-			}
 			if strings.EqualFold(strings.TrimSpace(n.Css("position")), "sticky") {
 				ok = false
 				return
