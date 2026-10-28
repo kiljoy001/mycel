@@ -75,9 +75,11 @@ type Box struct {
 	WidthSet, HeightSet bool
 	Width, Height       float64
 
-	// Collapsed margin tracked by the block formatting context.
-	collapsedTop    float64
-	collapsedBottom float64
+	// Used box dimensions (border-box width/height and content-box height).
+	borderW  float64
+	borderH  float64
+	contentW float64
+	contentH float64
 }
 
 // Style is the subset of computed style the layout engine consumes.
@@ -612,20 +614,12 @@ func resolveEdges(b *Box, cb float64) {
 	if n == nil {
 		return
 	}
-	if v, ok := explicitLength(n, "margin-top", cb); ok {
-		b.Margin[Top] = v
-	} else if isAuto(n.Css("margin-top")) {
-		b.Margin[Top] = 0
-	}
-	if v, ok := explicitLength(n, "margin-right", cb); ok {
-		b.Margin[Right] = v
-	}
-	if v, ok := explicitLength(n, "margin-bottom", cb); ok {
-		b.Margin[Bottom] = v
-	}
-	if v, ok := explicitLength(n, "margin-left", cb); ok {
-		b.Margin[Left] = v
-	}
+	// Margins may be negative; sideLength keeps the sign and resolves
+	// percentages against the containing block width.
+	b.Margin[Top] = sideLength(n, "margin-top", cb)
+	b.Margin[Right] = sideLength(n, "margin-right", cb)
+	b.Margin[Bottom] = sideLength(n, "margin-bottom", cb)
+	b.Margin[Left] = sideLength(n, "margin-left", cb)
 	for i, side := range []string{"top", "right", "bottom", "left"} {
 		b.Padding[i] = sideLength(n, "padding-"+side, cb)
 		b.Border[i] = borderWidth(n, side)
@@ -686,16 +680,6 @@ func (b *Box) translate(dx, dy int) {
 	for _, c := range b.Children {
 		c.translate(dx, dy)
 	}
-}
-
-func (b *Box) setBorderBox(x, y int, w, h float64) {
-	b.Rect = image.Rect(x, y, x+int(math.Round(w)), y+int(math.Round(h)))
-	b.Content = image.Rect(
-		b.Rect.Min.X+int(math.Round(b.Border[Left]+b.Padding[Left])),
-		b.Rect.Min.Y+int(math.Round(b.Border[Top]+b.Padding[Top])),
-		b.Rect.Max.X-int(math.Round(b.Border[Right]+b.Padding[Right])),
-		b.Rect.Max.Y-int(math.Round(b.Border[Bottom]+b.Padding[Bottom])),
-	)
 }
 
 func (b *Box) borderWidth() float64 {

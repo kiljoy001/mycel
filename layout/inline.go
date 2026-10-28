@@ -77,9 +77,10 @@ func (c *layoutContext) collectInline(b *Box, avail float64, owners []*Box, out 
 			}
 			ch.WidthSet = true
 			ch.Width = w
-			c.layoutBlock(ch, w, 0, 0)
-			bw := float64(ch.Rect.Dx())
-			bh := float64(ch.Rect.Dy())
+			c.layoutBlock(ch, w)
+			c.place(ch, 0, 0)
+			bw := ch.borderW
+			bh := ch.borderH
 			lh := bh
 			*out = append(*out, inlineItem{
 				box: ch, width: bw, height: bh, lineH: lh,
@@ -102,7 +103,8 @@ func (c *layoutContext) collectInline(b *Box, avail float64, owners []*Box, out 
 			}
 			ch.WidthSet = true
 			ch.Width = w
-			c.layoutBlock(ch, w, 0, 0)
+			c.layoutBlock(ch, w)
+			c.place(ch, 0, 0)
 			*out = append(*out, inlineItem{
 				box: ch, width: float64(ch.Rect.Dx()), height: float64(ch.Rect.Dy()), lineH: float64(ch.Rect.Dy()),
 				owners:   append(append([]*Box(nil), owners...), ch),

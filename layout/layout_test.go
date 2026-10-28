@@ -239,3 +239,72 @@ func TestCanLayout(t *testing.T) {
 		t.Error("table document should not use the box-tree engine yet")
 	}
 }
+
+func TestMarginStrutThroughEmptyBlock(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=a></div><div id=empty></div><div id=c></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { padding: 0; }
+		#a { height: 10px; margin: 0 0 10px; }
+		#empty { margin: -5px 0 20px; }
+		#c { height: 10px; margin: 0; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	a := byID(t, root, "a")
+	c := byID(t, root, "c")
+	// 10 and 20 are the positive margins, -5 the negative one: 20 - 5 = 15.
+	if got := c.Rect().Min.Y; got != a.Rect().Min.Y+a.Rect().Dy()+15 {
+		t.Errorf("c.y = %d, want gap 15 after a", got)
+	}
+}
+
+func TestParentChildMarginCollapse(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=outer><div id=inner></div></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { padding: 0; }
+		#outer { margin-top: 20px; }
+		#inner { height: 10px; margin-top: 30px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	outer := byID(t, root, "outer")
+	inner := byID(t, root, "inner")
+	// Collapsed margin is max(20,30) = 30, not 50.
+	if got := outer.Rect().Min.Y; got != 30 {
+		t.Errorf("outer.y = %d, want 30", got)
+	}
+	if got := inner.Rect().Min.Y; got != outer.Rect().Min.Y {
+		t.Errorf("inner.y = %d, want %d (collapsed with parent)", got, outer.Rect().Min.Y)
+	}
+}
+
+func TestBFCContainsChildMargins(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=outer><div id=inner></div></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { padding: 0; }
+		#outer { overflow: hidden; }
+		#inner { height: 10px; margin: 15px 0; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	outer := byID(t, root, "outer")
+	inner := byID(t, root, "inner")
+	if got := inner.Rect().Min.Y - outer.Rect().Min.Y; got != 15 {
+		t.Errorf("inner offset = %d, want 15", got)
+	}
+	if got := outer.Rect().Dy(); got != 40 {
+		t.Errorf("outer.h = %d, want 40 (15 + 10 + 15)", got)
+	}
+}
+
+func TestNegativeSiblingMargins(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=a></div><div id=b></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { padding: 0; }
+		#a { height: 10px; margin-bottom: 10px; }
+		#b { height: 10px; margin-top: -4px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	a := byID(t, root, "a")
+	b := byID(t, root, "b")
+	if got := b.Rect().Min.Y; got != a.Rect().Max.Y+6 {
+		t.Errorf("b.y = %d, want gap 6", got)
+	}
+}
