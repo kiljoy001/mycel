@@ -587,3 +587,84 @@ func TestClearMovesBelowFloat(t *testing.T) {
 		t.Errorf("cleared box y = %d, want 30", got)
 	}
 }
+
+func TestRTLDefaultAlignment(t *testing.T) {
+	root := nodeTree(t, `<html><body><p id=p>אבג</p></body></html>`, `
+		* { margin: 0; padding: 0; }
+		#p { margin: 0; width: 100px; font-size: 10px; direction: rtl; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	p := byID(t, root, "p")
+	text := p.Children[0]
+	if len(text.LayoutFragments) == 0 {
+		t.Fatal("no fragment")
+	}
+	if got := text.LayoutFragments[0].Min.X; got != 70 {
+		t.Errorf("rtl text x = %d, want 70 (right aligned)", got)
+	}
+}
+
+func TestRTLWordOrder(t *testing.T) {
+	root := nodeTree(t, `<html><body><p id=p>אב גד</p></body></html>`, `
+		* { margin: 0; padding: 0; }
+		#p { margin: 0; width: 100px; font-size: 10px; direction: rtl; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	p := byID(t, root, "p")
+	text := p.Children[0]
+	if len(text.LayoutFragments) != 1 {
+		t.Fatalf("fragments = %d, want 1 line fragment", len(text.LayoutFragments))
+	}
+	// "אב גד" is 50px wide and right-aligned in 100px.
+	if got := text.LayoutFragments[0].Min.X; got != 50 {
+		t.Errorf("line x = %d, want 50", got)
+	}
+	if got := text.LayoutFragments[0].Dx(); got != 50 {
+		t.Errorf("line width = %d, want 50", got)
+	}
+}
+
+func TestHitTestAndCaret(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=a><p id=p>abcd</p></div></body></html>`, `
+		html, body, #a, #p { margin: 0; padding: 0; }
+		#p { width: 100px; font-size: 10px; }
+	`)
+	res := LayoutDocument(root, image.Pt(800, 600))
+	if res == nil {
+		t.Fatal("no layout")
+	}
+	// The text is the deepest box at (25, 10).
+	if hit := HitTest(res.Root, 25, 10); hit == nil || hit.Node == nil || hit.Node.Data() != "abcd" {
+		t.Fatalf("hit = %+v, want text node", hit)
+	}
+	n, off, ok := CaretHit(res.Root, 24, 10)
+	if !ok || n.Data() != "abcd" {
+		t.Fatalf("caret node = %v, ok=%v", n, ok)
+	}
+	if off != 2 {
+		t.Errorf("caret offset = %d, want 2 (one char per 10px)", off)
+	}
+}
+
+func TestHitTestPrefersLaterSibling(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=back></div><div id=front></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#back, #front { position: absolute; left: 0; top: 0; width: 50px; height: 50px; }
+		#back { z-index: 1; }
+		#front { z-index: 0; }
+	`)
+	res := LayoutDocument(root, image.Pt(800, 600))
+	if res == nil {
+		t.Fatal("no layout")
+	}
+	hit := HitTest(res.Root, 10, 10)
+	if hit == nil || hit.Node == nil {
+		t.Fatal("no hit")
+	}
+	// z-index is not implemented yet, so document order decides: the later
+	// sibling (#front) is on top.
+	if hit.Node.Attr("id") != "front" {
+		t.Errorf("hit id = %q, want front", hit.Node.Attr("id"))
+	}
+}

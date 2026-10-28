@@ -23,8 +23,21 @@ func (s SimpleRect) Rect() image.Rectangle {
 	return s.r
 }
 
+var (
+	lastBoxTree *layout.Box
+	lastBoxRoot *nodes.Node
+)
+
 func init() {
+	js.TextHitHook = func(root *nodes.Node, x, y float64) (*nodes.Node, int, bool) {
+		if lastBoxTree == nil || lastBoxRoot != root {
+			return nil, 0, false
+		}
+		return layout.CaretHit(lastBoxTree, x, y)
+	}
 	js.LayoutHook = func(root *nodes.Node) {
+		lastBoxTree = nil
+		lastBoxRoot = nil
 		// The box-tree engine handles pure block/inline documents with real
 		// margin collapsing and line boxes. Flex/grid/table content still goes
 		// through the Yoga-backed engine until those formatting contexts are
@@ -35,6 +48,8 @@ func init() {
 				measurer = layout.HarnessMeasurer{}
 			}
 			if res := layout.LayoutDocumentWith(root, image.Pt(style.WindowWidth, style.WindowHeight), measurer); res != nil {
+				lastBoxTree = res.Root
+				lastBoxRoot = root
 				return
 			}
 		}

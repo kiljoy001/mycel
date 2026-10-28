@@ -107,6 +107,7 @@ type Style struct {
 	VerticalAlign                                        string
 	WordBreak                                            string
 	OverflowWrap                                         string
+	Direction                                            string
 	LetterSpacing                                        float64
 	WordSpacing                                          float64
 }
@@ -380,6 +381,8 @@ func build(n *nodes.Node) *Box {
 			// their intrinsic size.
 			box.Kind = Block
 		}
+		// Replaced element contents are not rendered as child boxes.
+		return box
 	} else if st.InlineLevel {
 		if display == "inline-block" || display == "inline-flex" || display == "inline-grid" {
 			box.Kind = InlineBlock
@@ -496,6 +499,10 @@ func styleFor(n *nodes.Node) Style {
 	st.VerticalAlign = strings.ToLower(strings.TrimSpace(n.Css("vertical-align")))
 	if st.VerticalAlign == "" {
 		st.VerticalAlign = "baseline"
+	}
+	st.Direction = strings.ToLower(strings.TrimSpace(n.Css("direction")))
+	if st.Direction == "" {
+		st.Direction = "ltr"
 	}
 	st.WordBreak = strings.ToLower(strings.TrimSpace(n.Css("word-break")))
 	st.OverflowWrap = strings.ToLower(strings.TrimSpace(n.Css("overflow-wrap")))

@@ -3,10 +3,12 @@ package layout
 import (
 	"image"
 	"math"
+	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/psilva261/mycel/nodes"
+	"golang.org/x/text/unicode/bidi"
 )
 
 // inlineTokenKind classifies an entry in the flattened inline stream.
@@ -46,6 +48,7 @@ type textStyle struct {
 	overflowBreak bool
 	letterSpacing float64
 	wordSpacing   float64
+	direction     string
 }
 
 func (c *layoutContext) collectInline(b *Box, avail float64, owners []*Box, out *[]inlineToken) {
@@ -131,6 +134,7 @@ func textStyleFor(n *nodes.Node, parent *Box) textStyle {
 		ts.whiteSpace = parent.Style.WhiteSpace
 		ts.letterSpacing = parent.Style.LetterSpacing
 		ts.wordSpacing = parent.Style.WordSpacing
+		ts.direction = parent.Style.Direction
 		switch parent.Style.WordBreak {
 		case "break-all", "break-word":
 			ts.breakAny = true
@@ -183,6 +187,11 @@ func appendTextTokens(c *layoutContext, ch *Box, ts textStyle, owners []*Box, ou
 		if len(runes) == 0 {
 			return
 		}
+		base := bidi.LeftToRight
+		if ts.direction == "rtl" {
+			base = bidi.RightToLeft
+		}
+		runes = visualOrderRunes(runes, base)
 		widths := make([]float64, len(runes))
 		w := 0.0
 		for i, r := range runes {
@@ -261,6 +270,10 @@ func (c *layoutContext) layoutInline(b *Box, width, contentY float64) float64 {
 	nowrap := whiteSpace == "nowrap" || whiteSpace == "pre"
 	preserveSpaces := whiteSpace == "pre" || whiteSpace == "pre-wrap" || whiteSpace == "break-spaces"
 	align := b.Style.TextAlign
+	rtl := b.Style.Direction == "rtl"
+	if rtl && (align == "" || align == "start") {
+		align = "right"
+	}
 	indent := c.textIndent(b, width)
 
 	type piece struct {
@@ -361,24 +374,29 @@ func (c *layoutContext) layoutInline(b *Box, width, contentY float64) float64 {
 			offset = 0
 		}
 		baseline := y + lineAscent
+		type frag struct {
+			box    *Box
+			owners []*Box
+			r      image.Rectangle
+		}
+		var frags []frag
+		cum := 0.0
 		for _, p := range pieces {
 			tk := &tokens[p.tok]
 			top := baseline - tk.ascent
 			fragTop := top + tk.fragOff
+			px := p.x
+			if rtl {
+				px = lineW - cum - p.w
+			}
+			cum += p.w
 			r := image.Rect(
-				int(math.Round(offset+p.x)), int(math.Round(fragTop)),
-				int(math.Round(offset+p.x+p.w)), int(math.Round(fragTop+tk.fragH)),
+				int(math.Round(offset+px)), int(math.Round(fragTop)),
+				int(math.Round(offset+px+p.w)), int(math.Round(fragTop+tk.fragH)),
 			)
-			if tk.box != nil {
-				tk.box.Fragments = append(tk.box.Fragments, r)
-			}
-			for _, ow := range tk.owners {
-				if ow == tk.box {
-					continue
-				}
-				ow.Fragments = append(ow.Fragments, r)
-			}
+			frags = append(frags, frag{box: tk.box, owners: tk.owners, r: r})
 		}
+		atomCum := 0.0
 		for k, ai := range atomics {
 			tk := &tokens[ai]
 			top := baseline - tk.ascent
@@ -390,9 +408,14 @@ func (c *layoutContext) layoutInline(b *Box, width, contentY float64) float64 {
 			case "bottom", "text-bottom":
 				top = y + lineH - tk.atomicH
 			}
+			ax := atomX[k]
+			if rtl {
+				ax = lineW - atomCum - tk.atomicW
+			}
+			atomCum += tk.atomicW
 			r := image.Rect(
-				int(math.Round(offset+atomX[k])), int(math.Round(top)),
-				int(math.Round(offset+atomX[k]+tk.atomicW)), int(math.Round(top+tk.atomicH)),
+				int(math.Round(offset+ax)), int(math.Round(top)),
+				int(math.Round(offset+ax+tk.atomicW)), int(math.Round(top+tk.atomicH)),
 			)
 			if tk.box != nil {
 				if tk.box.Kind == Replaced {
@@ -403,14 +426,21 @@ func (c *layoutContext) layoutInline(b *Box, width, contentY float64) float64 {
 					dx := r.Min.X - tk.box.Rect.Min.X
 					dy := int(math.Round(top)) - tk.box.Rect.Min.Y
 					tk.box.translate(dx, dy)
-					tk.box.Fragments = append(tk.box.Fragments, r)
 				}
-				for _, ow := range tk.owners {
-					if ow == tk.box {
-						continue
-					}
-					ow.Fragments = append(ow.Fragments, r)
+			}
+			frags = append(frags, frag{box: tk.box, owners: tk.owners, r: r})
+		}
+		sort.SliceStable(frags, func(i, j int) bool { return frags[i].r.Min.X < frags[j].r.Min.X })
+		for _, f := range frags {
+			if f.box == nil {
+				continue
+			}
+			f.box.Fragments = append(f.box.Fragments, f.r)
+			for _, ow := range f.owners {
+				if ow == f.box {
+					continue
 				}
+				ow.Fragments = append(ow.Fragments, f.r)
 			}
 		}
 		y += lineH

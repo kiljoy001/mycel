@@ -1419,8 +1419,25 @@ func (js *JS) documentViewportSize(doc *nodes.Node) (float64, float64) {
 	return w, h
 }
 
+// TextHitHook lets the layout engine resolve caret positions from box-tree
+// fragments. It is installed by the browser package.
+var TextHitHook func(root *nodes.Node, x, y float64) (*nodes.Node, int, bool)
+
 func (js *JS) findCaretHit(doc *nodes.Node, x, y float64) *caretHit {
 	js.ensureLayout()
+	if TextHitHook != nil {
+		if n, off, ok := TextHitHook(doc, x, y); ok && n != nil {
+			if n.Type() == html.TextNode || isReplacedElementTag(n.Data()) {
+				tag := strings.ToLower(n.Data())
+				if tag == "audio" || tag == "video" {
+					if p := n.ParentNode(); p != nil {
+						return &caretHit{node: p, offset: 0}
+					}
+				}
+				return &caretHit{node: n, offset: off}
+			}
+		}
+	}
 	var best *nodes.Node
 	bestDepth := -1
 	var walk func(n *nodes.Node, depth int)
