@@ -67,6 +67,40 @@ func (js *JS) initAriaElementReflection(proto *goja.Object) {
 	}
 }
 
+// shadowIncludingParent returns the parent in the flattened tree, crossing
+// from a shadow root to its host.
+func shadowIncludingParent(n *nodes.Node) *nodes.Node {
+	if n == nil {
+		return nil
+	}
+	if n.IsShadowRoot() {
+		return n.ShadowHost
+	}
+	return n.ParentNode()
+}
+
+// ariaRefInScope reports whether ref may be observed through an element
+// reference held by target: either both are in the same tree, or ref is a
+// shadow-including ancestor of target.
+func ariaRefInScope(target, ref *nodes.Node) bool {
+	if target == nil || ref == nil {
+		return false
+	}
+	refRoot := nodeTreeRoot(ref)
+	cur := target
+	for cur != nil {
+		root := nodeTreeRoot(cur)
+		if root == refRoot {
+			return true
+		}
+		if !root.IsShadowRoot() {
+			return false
+		}
+		cur = root.ShadowHost
+	}
+	return false
+}
+
 func nodeTreeRoot(n *nodes.Node) *nodes.Node {
 	for n != nil && n.ParentNode() != nil {
 		n = n.ParentNode()
@@ -102,7 +136,7 @@ func findFirstByID(root *nodes.Node, id string) *nodes.Node {
 func (js *JS) ariaSingleGet(n *nodes.Node, attr string) goja.Value {
 	if m, ok := js.ariaSingle[n]; ok {
 		if ref := m[attr]; ref != nil {
-			if nodeTreeRoot(ref) == nodeTreeRoot(n) {
+			if ariaRefInScope(n, ref) {
 				return js.wrapNode(ref)
 			}
 			return goja.Null()
@@ -147,9 +181,8 @@ func (js *JS) ariaListGet(n *nodes.Node, attr string) goja.Value {
 	var els []*nodes.Node
 	if m, ok := js.ariaLists[n]; ok {
 		if refs, ok := m[attr]; ok {
-			root := nodeTreeRoot(n)
 			for _, ref := range refs {
-				if nodeTreeRoot(ref) == root {
+				if ariaRefInScope(n, ref) {
 					els = append(els, ref)
 				}
 			}

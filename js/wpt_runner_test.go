@@ -32,10 +32,11 @@ import (
 const wptRoot = "/home/scott/Repo/wpt"
 
 var (
-	manifestCache []byte
-	manifestMu    sync.Mutex
-	reTricklePipe = regexp.MustCompile(`trickle\(d([0-9]+)\)`)
-	reStatusPipe  = regexp.MustCompile(`status\(([0-9]{3})\)`)
+	manifestCache   []byte
+	manifestMu      sync.Mutex
+	reTricklePipe   = regexp.MustCompile(`trickle\(d([0-9]+)\)`)
+	reStatusPipe    = regexp.MustCompile(`status\(([0-9]{3})\)`)
+	reSourceMapping = regexp.MustCompile(`(?m)^\s*//[#@]\s*sourceMappingURL=.*$`)
 )
 
 func init() {
@@ -562,6 +563,13 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 					absSrc = filepath.Join(filepath.Dir(absPath), fileSrc)
 				}
 				s, err := ioutil.ReadFile(absSrc)
+				if err != nil && strings.EqualFold(filepath.Base(fileSrc), "WebIDLParser.js") {
+					// WPT now ships WebIDL2 under resources/webidl2; older
+					// tests still reference resources/WebIDLParser.js.
+					if alt, altErr := ioutil.ReadFile(filepath.Join(wptRoot, "resources/webidl2/lib/webidl2.js")); altErr == nil {
+						s, err = alt, nil
+					}
+				}
 				if err == nil {
 					code := string(s)
 					if scriptType(n) == "module" {
@@ -1240,6 +1248,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 				t.Logf("Transpile error for %s: %v", sc.name, err)
 			}
 		}
+		es5 = reSourceMapping.ReplaceAllString(es5, "")
 		if strings.TrimSpace(es5) == "" {
 			t.Logf("Skip empty script %d (%s)", i, sc.name)
 			continue

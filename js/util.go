@@ -748,7 +748,7 @@ func matchDirectionSelector(n *nodes.Node, sel string) (bool, bool) {
 			return false, true
 		}
 	}
-	return computedDirection(n) == want, true
+	return htmlDirection(n) == want, true
 }
 
 func viewportMathValue(v string) bool {

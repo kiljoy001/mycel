@@ -2799,8 +2799,11 @@ func (js *JS) cachedRuleList(owner *goja.Object) *goja.Object {
 	return list
 }
 
+// computedDirection returns the CSS direction of n, inheriting through the
+// flattened tree so slotted content follows its slot and shadow trees inherit
+// from their host.
 func computedDirection(n *nodes.Node) string {
-	for cur := n; cur != nil; cur = cur.ParentNode() {
+	for cur := n; cur != nil; cur = directionParentForComputed(cur) {
 		if m := cssmodel.NewMap(cur.DomSubtree); m.Declarations != nil {
 			if d, ok := m.Declarations["direction"]; ok {
 				if v := strings.ToLower(strings.TrimSpace(d.Val)); v == "rtl" || v == "ltr" {
@@ -2813,42 +2816,161 @@ func computedDirection(n *nodes.Node) string {
 			return dir
 		}
 		if dir == "auto" || strings.EqualFold(cur.Data(), "bdi") {
-			if d := firstStrongDirection(cur); d != "" {
+			if d := autoTextDirection(cur); d != "" {
 				return d
 			}
+			return "ltr"
 		}
 	}
 	return "ltr"
 }
 
-func firstStrongDirection(n *nodes.Node) string {
-	var walk func(*nodes.Node) string
-	walk = func(n *nodes.Node) string {
-		if n.Type() == html.TextNode {
-			for _, r := range n.Data() {
-				if isRTLRune(r) {
-					return "rtl"
-				}
-				if unicode.IsLetter(r) {
-					return "ltr"
-				}
-			}
-			return ""
+// htmlDirection implements the HTML directionality algorithm used by :dir().
+// Slotted elements keep the directionality of their light-tree parent.
+func htmlDirection(n *nodes.Node) string {
+	for cur := n; cur != nil; cur = directionParentForHTML(cur) {
+		dir := strings.ToLower(strings.TrimSpace(cur.Attr("dir")))
+		if dir == "rtl" || dir == "ltr" {
+			return dir
 		}
-		if n.Type() == html.ElementNode {
-			switch strings.ToLower(n.Data()) {
-			case "script", "style", "textarea":
-				return ""
+		if dir == "auto" || strings.EqualFold(cur.Data(), "bdi") {
+			if d := autoTextDirection(cur); d != "" {
+				return d
+			}
+			return "ltr"
+		}
+	}
+	return "ltr"
+}
+
+func directionParentForComputed(n *nodes.Node) *nodes.Node {
+	if slot := assignedSlotOf(n); slot != nil {
+		return slot
+	}
+	return directionParentForHTML(n)
+}
+
+func directionParentForHTML(n *nodes.Node) *nodes.Node {
+	p := n.ParentNode()
+	if p == nil {
+		return nil
+	}
+	if p.IsShadowRoot() {
+		return p.ShadowHost
+	}
+	return p
+}
+
+// assignedSlotOf returns the slot in the parent's shadow tree that n is
+// assigned to, if any.
+func assignedSlotOf(n *nodes.Node) *nodes.Node {
+	p := n.ParentNode()
+	if p == nil || p.ShadowRootNode == nil {
+		return nil
+	}
+	name := n.Attr("slot")
+	var found *nodes.Node
+	var walk func(*nodes.Node)
+	walk = func(cur *nodes.Node) {
+		if found != nil {
+			return
+		}
+		if cur.Type() == html.ElementNode && strings.EqualFold(cur.Data(), "slot") && cur.Attr("name") == name {
+			found = cur
+			return
+		}
+		for _, c := range cur.Children {
+			walk(c)
+		}
+	}
+	walk(p.ShadowRootNode)
+	return found
+}
+
+func slotHost(n *nodes.Node) *nodes.Node {
+	for cur := n; cur != nil; cur = cur.ParentNode() {
+		if cur.IsShadowRoot() {
+			return cur.ShadowHost
+		}
+	}
+	return nil
+}
+
+// slotAssignedDirection computes the directionality contributed by a slot's
+// assigned nodes.
+func slotAssignedDirection(slot *nodes.Node) string {
+	host := slotHost(slot)
+	if host == nil {
+		return ""
+	}
+	name := slot.Attr("name")
+	for _, c := range host.Children {
+		if c.Attr("slot") != name {
+			continue
+		}
+		if d := autoTextDirectionNode(c, false); d != "" {
+			return d
+		}
+	}
+	return ""
+}
+
+// autoTextDirection scans the element's contents using the first-strong
+// character algorithm.
+func autoTextDirection(n *nodes.Node) string {
+	return autoTextDirectionNode(n, true)
+}
+
+func autoTextDirectionNode(n *nodes.Node, root bool) string {
+	if n.Type() == html.TextNode {
+		return firstStrongRune(n.Data())
+	}
+	if n.Type() != html.ElementNode {
+		return ""
+	}
+	switch strings.ToLower(n.Data()) {
+	case "script", "style", "textarea", "template", "bdi", "input":
+		return ""
+	}
+	if !root && n.HasAttr("dir") {
+		return ""
+	}
+	if strings.EqualFold(n.Data(), "slot") {
+		if root {
+			if d := slotAssignedDirection(n); d != "" {
+				return d
 			}
 		}
-		for _, c := range n.Children {
-			if d := walk(c); d != "" {
+		host := slotHost(n)
+		if host != nil {
+			if d := strings.ToLower(strings.TrimSpace(host.Attr("dir"))); d == "rtl" || d == "ltr" {
 				return d
 			}
 		}
 		return ""
 	}
-	return walk(n)
+	for _, c := range n.Children {
+		if d := autoTextDirectionNode(c, false); d != "" {
+			return d
+		}
+	}
+	return ""
+}
+
+func firstStrongDirection(n *nodes.Node) string {
+	return autoTextDirection(n)
+}
+
+func firstStrongRune(s string) string {
+	for _, r := range s {
+		if isRTLRune(r) {
+			return "rtl"
+		}
+		if unicode.IsLetter(r) {
+			return "ltr"
+		}
+	}
+	return ""
 }
 
 func isRTLRune(r rune) bool {
