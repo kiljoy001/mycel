@@ -417,6 +417,11 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		}
 		t.Skipf("WPT test not found: %v", absPath)
 	}
+	if !bytes.Contains(bytes.ToLower(data), []byte("testharness")) {
+		// Reference, manual, and visual pages carry no automated testharness
+		// results. They are still visited, but there are no assertions to run.
+		return result
+	}
 
 	style.HTTPContentLanguage = ""
 	lastModifiedHeader := ""
