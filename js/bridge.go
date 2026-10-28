@@ -37,6 +37,7 @@ func (js *JS) setupBridge() {
 	if js.documentURLs != nil && js.Fetcher != nil && js.Fetcher.Origin() != nil {
 		js.documentURLs[js.Root] = cloneURL(js.Fetcher.Origin())
 	}
+
 	doc := js.wrapDocumentNamedAccess(js.wrapNode(js.Root).ToObject(vm))
 	// HTML documents use HTMLDocument as their interface object.
 	if p := js.protos["HTMLDocument"]; p != nil {
@@ -65,6 +66,27 @@ func (js *JS) setupBridge() {
 
 	// Window
 	window := vm.GlobalObject()
+	activeWindow := func(call goja.FunctionCall) goja.Value {
+		js.overrideMu.Lock()
+		win := js.overrideWindow
+		js.overrideMu.Unlock()
+		if win != nil {
+			return win
+		}
+		return goja.Null()
+	}
+	activeDocument := func(call goja.FunctionCall) goja.Value {
+		js.overrideMu.Lock()
+		doc := js.overrideDocument
+		js.overrideMu.Unlock()
+		if doc != nil {
+			return doc
+		}
+		return goja.Null()
+	}
+	window.DefineAccessorProperty("__mycelActiveWindow", vm.ToValue(activeWindow), nil, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	window.DefineAccessorProperty("__mycelActiveDocument", vm.ToValue(activeDocument), nil, goja.FLAG_TRUE, goja.FLAG_FALSE)
+
 	window.Set("document", doc)
 	window.Set("window", window)
 	window.Set("self", window)

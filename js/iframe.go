@@ -152,16 +152,17 @@ func collectIFrameScripts(root *nodes.Node) []*nodes.Node {
 func (js *JS) runScriptInWindow(win, doc *goja.Object, code string) {
 	vm := js.Runtime
 	global := vm.GlobalObject()
-	prevWindow := global.Get("window")
-	prevSelf := global.Get("self")
-	prevDocument := global.Get("document")
 	global.Set("window", win)
 	global.Set("self", win)
 	global.Set("document", doc)
+	js.overrideMu.Lock()
+	prevWin, prevDoc := js.overrideWindow, js.overrideDocument
+	js.overrideWindow, js.overrideDocument = win, doc
+	js.overrideMu.Unlock()
 	defer func() {
-		global.Set("window", prevWindow)
-		global.Set("self", prevSelf)
-		global.Set("document", prevDocument)
+		js.overrideMu.Lock()
+		js.overrideWindow, js.overrideDocument = prevWin, prevDoc
+		js.overrideMu.Unlock()
 	}()
 
 	if _, err := vm.RunString(code); err != nil {

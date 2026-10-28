@@ -37,6 +37,7 @@ var (
 	reTricklePipe   = regexp.MustCompile(`trickle\(d([0-9]+)\)`)
 	reStatusPipe    = regexp.MustCompile(`status\(([0-9]{3})\)`)
 	reSourceMapping = regexp.MustCompile(`(?m)^\s*//[#@]\s*sourceMappingURL=.*$`)
+	reGetTemplate   = regexp.MustCompile(`\{\{GET\[([^\]]+)\]\}\}`)
 )
 
 func init() {
@@ -440,7 +441,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 	}
 	htmlStr := string(data)
 	if strings.Contains(relPath, ".sub.") {
-		htmlStr = wptSubstitute(htmlStr)
+		htmlStr = wptSubstitute(htmlStr, relPath)
 	}
 	doc, err := html.Parse(strings.NewReader(htmlStr))
 	if err != nil {
@@ -576,7 +577,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 						code = bundleModuleScript(code, absSrc)
 					}
 					if strings.Contains(src, ".sub.") {
-						code = wptSubstitute(code)
+						code = wptSubstitute(code, src)
 					}
 					if strings.HasSuffix(src, "testdriver-vendor.js") {
 						code = wptTestdriverVendorJS
@@ -1785,7 +1786,7 @@ func (f *WPTFetcher) Cookie() string   { return "" }
 func (f *WPTFetcher) SetCookie(string) {}
 
 func (f *WPTFetcher) OpenWindow(urlStr string) (mycel.Fetcher, error) {
-	urlStr = wptSubstitute(urlStr)
+	urlStr = wptSubstitute(urlStr, urlStr)
 	u, err := url.Parse(urlStr)
 	if err != nil {
 		return nil, err
@@ -1806,7 +1807,7 @@ func (f *WPTFetcher) OpenWindow(urlStr string) (mycel.Fetcher, error) {
 
 func (f *WPTFetcher) Navigate(urlStr string) {
 	fmt.Printf("DEBUG: WPTFetcher.Navigate: %s\n", urlStr)
-	urlStr = wptSubstitute(urlStr)
+	urlStr = wptSubstitute(urlStr, urlStr)
 	u, err := url.Parse(urlStr)
 	if err != nil {
 		log.Errorf("Navigate parse error: %v", err)
@@ -2172,7 +2173,18 @@ func detectDocumentCharset(root *html.Node) string {
 	return found
 }
 
-func wptSubstitute(code string) string {
+func wptSubstitute(code, rawSrc string) string {
+	if i := strings.Index(rawSrc, "?"); i >= 0 {
+		if q, err := url.ParseQuery(rawSrc[i+1:]); err == nil {
+			code = reGetTemplate.ReplaceAllStringFunc(code, func(m string) string {
+				sub := reGetTemplate.FindStringSubmatch(m)
+				if len(sub) < 2 {
+					return ""
+				}
+				return q.Get(sub[1])
+			})
+		}
+	}
 	replacements := map[string]string{
 		"{{host}}":             "localhost",
 		"{{ports[http][0]}}":   "8888",
@@ -3166,10 +3178,26 @@ const wptBasePolyfillsJS = `
           configurable: !unforgeable
         });
       }
-      defineAttr('window', function() { return g; }, undefined, true);
-      defineAttr('self', function() { return selfBox.value; }, function(v) { selfBox.value = v; }, false);
-      defineAttr('document', function() { return doc; }, undefined, true);
-      defineAttr('location', function() { return loc; }, function(v) {
+      function activeWindow() {
+        var ov = g.__mycelActiveWindow;
+        return ov ? ov : null;
+      }
+      function activeDocument() {
+        var ov = g.__mycelActiveDocument;
+        return ov ? ov : null;
+      }
+      function activeLocation() {
+        var aw = activeWindow();
+        if (aw) {
+          var l = aw.location;
+          if (l) return l;
+        }
+        return loc;
+      }
+      defineAttr('window', function() { return activeWindow() || g; }, undefined, true);
+      defineAttr('self', function() { return activeWindow() || selfBox.value; }, function(v) { selfBox.value = v; }, false);
+      defineAttr('document', function() { return activeDocument() || doc; }, undefined, true);
+      defineAttr('location', function() { return activeLocation(); }, function(v) {
         if (loc && typeof loc === 'object') { loc.href = String(v); }
       }, true);
       defineAttr('name', function() { return nameValue; }, function(v) { nameValue = String(v); }, false);
@@ -3184,11 +3212,11 @@ const wptBasePolyfillsJS = `
       defineAttr('toolbar', function() { return bars.toolbar; }, function(v) { bars.toolbar = v; }, false);
       defineAttr('status', function() { return statusValue; }, function(v) { statusValue = String(v); }, false);
       defineAttr('closed', function() { return false; }, undefined, false);
-      defineAttr('frames', function() { return framesBox.value; }, function(v) { framesBox.value = v; }, false);
+      defineAttr('frames', function() { return activeWindow() || framesBox.value; }, function(v) { framesBox.value = v; }, false);
       defineAttr('length', function() { return lengthBox.value; }, function(v) { lengthBox.value = Number(v) >>> 0; }, false);
       defineAttr('opener', function() { return openerValue; }, function(v) { openerValue = v; }, false);
-      defineAttr('parent', function() { return parentBox.value; }, function(v) { parentBox.value = v; }, false);
-      defineAttr('top', function() { return topBox.value; }, undefined, true);
+      defineAttr('parent', function() { return activeWindow() || parentBox.value; }, function(v) { parentBox.value = v; }, false);
+      defineAttr('top', function() { return activeWindow() || topBox.value; }, undefined, true);
       defineAttr('frameElement', function() { return null; }, undefined, false);
       defineAttr('navigator', function() { return nav; }, undefined, false);
       defineAttr('clientInformation', function() { return clientInfoBox.value; }, function(v) { clientInfoBox.value = v; }, false);

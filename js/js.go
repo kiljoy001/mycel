@@ -60,6 +60,9 @@ type JS struct {
 	renderBlockingTest        bool
 	partialUpdatesTest        bool
 	designModes               map[*nodes.Node]string
+	overrideMu                sync.Mutex
+	overrideWindow            *goja.Object
+	overrideDocument          *goja.Object
 	delayDynamicResources     bool
 	scheduledScriptLoads      map[*nodes.Node]bool
 	executingScheduledScripts map[*nodes.Node]bool
@@ -1011,7 +1014,15 @@ func (js *JS) DispatchMessage(msg interface{}, origin string, source *goja.Objec
 
 func (js *JS) updateLocation(resolvedURL *url.URL) {
 	vm := js.Runtime
-	locVal := vm.Get("location")
+	var locVal goja.Value
+	if js.Document != nil {
+		if v := js.Document.Get("__location"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+			locVal = v
+		}
+	}
+	if locVal == nil {
+		locVal = vm.Get("location")
+	}
 	if locVal == nil {
 		return
 	}

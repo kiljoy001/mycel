@@ -2277,6 +2277,12 @@ func (js *JS) defineDocumentLocation(obj *goja.Object, n *nodes.Node) {
 		if n == nil || n.Type() != html.DocumentNode {
 			panic(vm.NewTypeError("Illegal invocation"))
 		}
+		js.mu.Lock()
+		_, hasURL := js.documentURLs[n]
+		js.mu.Unlock()
+		if n != js.Root && !hasURL {
+			return goja.Null()
+		}
 		if loc := vm.Get("location"); loc != nil && !goja.IsUndefined(loc) && !goja.IsNull(loc) {
 			return loc
 		}

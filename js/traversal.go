@@ -421,12 +421,6 @@ func (js *JS) adjustNodeIterator(it *goja.Object, parent, child *nodes.Node, off
 		return
 	}
 	if child == root || parent == nil || !isInclusiveAncestor(root, parent) {
-		println("DBG adj skip child", child.Data(), "root", root.Data(), "parent", func() string {
-			if parent == nil {
-				return "nil"
-			}
-			return parent.Data()
-		}())
 		return
 	}
 	if !isInclusiveAncestor(child, ref) {
