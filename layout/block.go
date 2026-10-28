@@ -168,9 +168,21 @@ func (c *layoutContext) layoutBlock(b *Box, cbW float64) blockMetrics {
 		abs := ch.Style.Position == "absolute" || ch.Style.Position == "fixed"
 		metrics := c.layoutBlock(ch, contentW)
 		if abs {
-			// Out of flow: laid out but not placed in flow; placed below with
-			// its static position as a first approximation.
-			c.place(ch, 0, flowY)
+			// Out of flow. Resolve inset offsets against this box's content
+			// box; fall back to the static position.
+			dx := 0.0
+			if v, ok := explicitLength(ch.Node, "left", contentW); ok {
+				dx = v
+			} else if v, ok := explicitLength(ch.Node, "right", contentW); ok {
+				dx = contentW - ch.borderW - v
+			}
+			dy := flowY
+			if v, ok := explicitLength(ch.Node, "top", 0); ok {
+				dy = v
+			} else if v, ok := explicitLength(ch.Node, "bottom", 0); ok {
+				dy = flowY - v
+			}
+			c.place(ch, dx, dy)
 			continue
 		}
 		if metrics.selfCollapsing {
@@ -193,6 +205,22 @@ func (c *layoutContext) layoutBlock(b *Box, cbW float64) blockMetrics {
 			flowY += strut.value()
 			strut = marginStrut{}
 			c.place(ch, 0, flowY)
+		}
+		if ch.Style.Position == "relative" {
+			rdx, rdy := 0.0, 0.0
+			if v, ok := explicitLength(ch.Node, "left", contentW); ok {
+				rdx = v
+			} else if v, ok := explicitLength(ch.Node, "right", contentW); ok {
+				rdx = -v
+			}
+			if v, ok := explicitLength(ch.Node, "top", 0); ok {
+				rdy = v
+			} else if v, ok := explicitLength(ch.Node, "bottom", 0); ok {
+				rdy = -v
+			}
+			if rdx != 0 || rdy != 0 {
+				ch.translate(int(math.Round(rdx)), int(math.Round(rdy)))
+			}
 		}
 		flowY += ch.borderH
 		strut = metrics.bottom

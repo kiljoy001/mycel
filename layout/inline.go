@@ -3,65 +3,70 @@ package layout
 import (
 	"image"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/psilva261/mycel/nodes"
 )
 
-// inlineItem is one atomic piece placed into a line box.
-type inlineItem struct {
-	box      *Box
-	text     string
-	width    float64
-	height   float64
-	lineH    float64
-	ascent   float64
-	fragH    float64
-	fragOff  float64
-	valign   string
-	isSpace  bool
-	hardBR   bool
-	owners   []*Box // inline ancestors, innermost last (includes text box)
-	fragment bool   // whether this item produces a fragment for its box
+// inlineTokenKind classifies an entry in the flattened inline stream.
+type inlineTokenKind uint8
+
+const (
+	tokWord inlineTokenKind = iota
+	tokSpace
+	tokAtomic
+	tokBreak
+)
+
+// inlineToken is one unit of the inline stream: a word (with per-rune
+// advances), a run of spaces, an atomic inline (replaced/inline-block), or a
+// forced line break.
+type inlineToken struct {
+	kind      inlineTokenKind
+	box       *Box
+	runes     []rune
+	widths    []float64
+	width     float64
+	lineH     float64
+	ascent    float64
+	fragH     float64
+	fragOff   float64
+	valign    string
+	owners    []*Box
+	atomicW   float64
+	atomicH   float64
+	breakable bool
 }
 
-// collectInline flattens an inline formatting context rooted at b into items.
-func (c *layoutContext) collectInline(b *Box, avail float64, owners []*Box, out *[]inlineItem) {
+// textStyle holds the inline formatting properties of a text run.
+type textStyle struct {
+	whiteSpace    string
+	breakAny      bool
+	overflowBreak bool
+	letterSpacing float64
+	wordSpacing   float64
+}
+
+func (c *layoutContext) collectInline(b *Box, avail float64, owners []*Box, out *[]inlineToken) {
 	for _, ch := range b.Children {
 		if ch == nil {
 			continue
 		}
 		switch ch.Kind {
 		case Text:
-			lh := c.measurer.LineHeight(ch.Node)
-			ascentFont := c.measurer.Ascent(ch.Node)
-			for _, tok := range textTokens(ch.Text, b.Style.WhiteSpace) {
-				w, h := c.measurer.Measure(tok, ch.Node)
-				if lh <= 0 {
-					lh = h
-				}
-				leading := (lh - h) / 2
-				*out = append(*out, inlineItem{
-					box:      ch,
-					text:     tok,
-					width:    w,
-					height:   lh,
-					lineH:    lh,
-					ascent:   leading + ascentFont,
-					fragH:    h,
-					fragOff:  leading,
-					valign:   b.Style.VerticalAlign,
-					isSpace:  tok == " ",
-					owners:   append(append([]*Box(nil), owners...), ch),
-					fragment: true,
-				})
-			}
+			ts := textStyleFor(ch.Node, b)
+			appendTextTokens(c, ch, ts, owners, out)
 		case Inline:
 			resolveEdges(ch, avail)
 			next := append(append([]*Box(nil), owners...), ch)
 			c.collectInline(ch, avail, next, out)
 		case InlineBlock, Replaced:
 			resolveEdges(ch, avail)
+			va := ch.Style.VerticalAlign
+			if va == "" {
+				va = "baseline"
+			}
 			if ch.Kind == Replaced {
 				w := ch.IntrinsicW + ch.Margin[Left] + ch.Margin[Right]
 				h := ch.IntrinsicH + ch.Margin[Top] + ch.Margin[Bottom]
@@ -69,19 +74,13 @@ func (c *layoutContext) collectInline(b *Box, avail float64, owners []*Box, out 
 				if lh <= 0 {
 					lh = c.measurer.LineHeight(ch.Node)
 				}
-				va := ch.Style.VerticalAlign
-				if va == "" {
-					va = "baseline"
-				}
-				*out = append(*out, inlineItem{
-					box: ch, width: w, height: h, lineH: lh,
-					ascent: h, fragH: h, valign: va,
-					owners:   append(append([]*Box(nil), owners...), ch),
-					fragment: true,
+				*out = append(*out, inlineToken{
+					kind: tokAtomic, box: ch, atomicW: w, atomicH: h,
+					lineH: lh, ascent: h, fragH: h, valign: va,
+					owners: append(append([]*Box(nil), owners...), ch),
 				})
 				continue
 			}
-			// Shrink-to-fit inline-block.
 			maxW := c.maxContentWidth(ch)
 			w := maxW
 			if avail > 0 && w > avail {
@@ -96,25 +95,16 @@ func (c *layoutContext) collectInline(b *Box, avail float64, owners []*Box, out 
 			c.place(ch, 0, 0)
 			bw := ch.borderW
 			bh := ch.borderH
-			lh := bh
-			va := ch.Style.VerticalAlign
-			if va == "" {
-				va = "baseline"
-			}
-			*out = append(*out, inlineItem{
-				box: ch, width: bw, height: bh, lineH: lh,
-				ascent: bh, fragH: bh, valign: va,
-				owners:   append(append([]*Box(nil), owners...), ch),
-				fragment: true,
+			*out = append(*out, inlineToken{
+				kind: tokAtomic, box: ch, atomicW: bw, atomicH: bh,
+				lineH: bh, ascent: bh, fragH: bh, valign: va,
+				owners: append(append([]*Box(nil), owners...), ch),
 			})
 		default:
 			if isBR(ch.Node) {
-				*out = append(*out, inlineItem{hardBR: true})
+				*out = append(*out, inlineToken{kind: tokBreak})
 				continue
 			}
-			// Inline children of an inline formatting context that are not
-			// typed as inline (e.g. a block box inside an inline box) are
-			// treated as inline-block for now.
 			resolveEdges(ch, avail)
 			maxW := c.maxContentWidth(ch)
 			w := maxW
@@ -125,74 +115,215 @@ func (c *layoutContext) collectInline(b *Box, avail float64, owners []*Box, out 
 			ch.Width = w
 			c.layoutBlock(ch, w)
 			c.place(ch, 0, 0)
-			bh := float64(ch.Rect.Dy())
-			*out = append(*out, inlineItem{
-				box: ch, width: float64(ch.Rect.Dx()), height: bh, lineH: bh,
-				ascent: bh, fragH: bh, valign: ch.Style.VerticalAlign,
-				owners:   append(append([]*Box(nil), owners...), ch),
-				fragment: true,
+			bh := ch.borderH
+			*out = append(*out, inlineToken{
+				kind: tokAtomic, box: ch, atomicW: ch.borderW, atomicH: bh,
+				lineH: bh, ascent: bh, fragH: bh, valign: ch.Style.VerticalAlign,
+				owners: append(append([]*Box(nil), owners...), ch),
 			})
 		}
 	}
 }
 
-// layoutInline lays out b's inline content, returning the used height.
-func (c *layoutContext) layoutInline(b *Box, width float64) float64 {
-	var items []inlineItem
-	c.collectInline(b, width, nil, &items)
-	if len(items) == 0 {
+func textStyleFor(n *nodes.Node, parent *Box) textStyle {
+	ts := textStyle{}
+	if parent != nil {
+		ts.whiteSpace = parent.Style.WhiteSpace
+		ts.letterSpacing = parent.Style.LetterSpacing
+		ts.wordSpacing = parent.Style.WordSpacing
+		switch parent.Style.WordBreak {
+		case "break-all", "break-word":
+			ts.breakAny = true
+		}
+		switch parent.Style.OverflowWrap {
+		case "break-word", "anywhere":
+			ts.overflowBreak = true
+		}
+	}
+	if n != nil {
+		if ws := strings.ToLower(strings.TrimSpace(n.Css("white-space"))); ws != "" {
+			ts.whiteSpace = ws
+		}
+	}
+	return ts
+}
+
+func cssPx(n *nodes.Node, prop string) float64 {
+	if n == nil {
 		return 0
 	}
-	nowrap := b.Style.WhiteSpace == "nowrap" || b.Style.WhiteSpace == "pre"
-	align := b.Style.TextAlign
-
-	type placedItem struct {
-		idx  int
-		rect image.Rectangle
+	raw := strings.TrimSpace(n.Css(prop))
+	if raw == "" || raw == "normal" {
+		return 0
 	}
-	var line []placedItem
-	lineW := 0.0
-	lineH := 0.0
-	y := 0.0
+	if f, _, err := parseCSSLength(n, raw); err == nil {
+		return f
+	}
+	return 0
+}
 
-	// Line strut: the containing block's own font and line-height contribute
-	// to every line box.
-	strutH := 0.0
-	strutAscent := 0.0
-	if metricsNode := inlineMetricsNode(b); metricsNode != nil {
+// appendTextTokens splits a text node into word/space tokens with per-rune
+// advances.
+func appendTextTokens(c *layoutContext, ch *Box, ts textStyle, owners []*Box, out *[]inlineToken) {
+	preserve := ts.whiteSpace == "pre" || ts.whiteSpace == "pre-wrap" || ts.whiteSpace == "break-spaces"
+	hardBreaks := preserve || ts.whiteSpace == "pre-line"
+	text := ch.Text
+	if !preserve {
+		text = collapseSpaces(text)
+	}
+	lh := c.measurer.LineHeight(ch.Node)
+	ascentFont := c.measurer.Ascent(ch.Node)
+	_, fontH := c.measurer.Measure("x", ch.Node)
+	if lh <= 0 {
+		lh = fontH
+	}
+	leading := (lh - fontH) / 2
+	allOwners := append(append([]*Box(nil), owners...), ch)
+	emit := func(kind inlineTokenKind, runes []rune) {
+		if len(runes) == 0 {
+			return
+		}
+		widths := make([]float64, len(runes))
+		w := 0.0
+		for i, r := range runes {
+			widths[i] = c.measurer.Advance(r, ch.Node) + ts.letterSpacing
+			if r == ' ' {
+				widths[i] += ts.wordSpacing
+			}
+			w += widths[i]
+		}
+		*out = append(*out, inlineToken{
+			kind: kind, box: ch, runes: runes, widths: widths, width: w,
+			lineH: lh, ascent: leading + ascentFont, fragH: fontH, fragOff: leading,
+			valign: "baseline", owners: allOwners, breakable: ts.breakAny || ts.overflowBreak,
+		})
+	}
+	var word []rune
+	var space []rune
+	flushWord := func() {
+		if len(word) == 0 {
+			return
+		}
+		if ts.breakAny {
+			for _, r := range word {
+				emit(tokWord, []rune{r})
+			}
+		} else {
+			emit(tokWord, append([]rune(nil), word...))
+		}
+		word = word[:0]
+	}
+	flushSpace := func() {
+		if len(space) == 0 {
+			return
+		}
+		emit(tokSpace, append([]rune(nil), space...))
+		space = space[:0]
+	}
+	for _, r := range text {
+		if r == '\n' && hardBreaks {
+			flushWord()
+			flushSpace()
+			*out = append(*out, inlineToken{kind: tokBreak})
+			continue
+		}
+		if isSpace(r) && r != '\n' {
+			flushWord()
+			if preserve || len(space) == 0 {
+				space = append(space, r)
+			}
+			continue
+		}
+		flushSpace()
+		word = append(word, r)
+	}
+	flushWord()
+	flushSpace()
+}
+
+// layoutInline lays out b's inline content and returns the used height.
+func (c *layoutContext) layoutInline(b *Box, width float64) float64 {
+	var tokens []inlineToken
+	c.collectInline(b, width, nil, &tokens)
+	if len(tokens) == 0 {
+		return 0
+	}
+
+	metricsNode := inlineMetricsNode(b)
+	strutH, strutAscent := 0.0, 0.0
+	if metricsNode != nil {
 		strutH = c.measurer.LineHeight(metricsNode)
 		_, fontH := c.measurer.Measure("x", metricsNode)
 		strutAscent = c.measurer.Ascent(metricsNode) + (strutH-fontH)/2
 	}
 
-	flush := func(last bool) {
-		if len(line) == 0 {
-			return
+	whiteSpace := b.Style.WhiteSpace
+	nowrap := whiteSpace == "nowrap" || whiteSpace == "pre"
+	preserveSpaces := whiteSpace == "pre" || whiteSpace == "pre-wrap" || whiteSpace == "break-spaces"
+	align := b.Style.TextAlign
+	indent := c.textIndent(b, width)
+
+	type piece struct {
+		tok        int
+		start, end int
+		x, w       float64
+	}
+	var pieces []piece
+	var atomics []int
+	var atomX []float64
+	lineW := 0.0
+	lineStart := true
+	x := 0.0
+	firstLine := true
+	y := 0.0
+	avail := func() float64 {
+		a := width
+		if firstLine {
+			a -= indent
 		}
-		// Trailing collapsible spaces do not contribute to line width.
-		for len(line) > 0 && items[line[len(line)-1].idx].isSpace {
-			lineW -= items[line[len(line)-1].idx].width
-			line = line[:len(line)-1]
+		return a
+	}
+
+	flush := func() {
+		if !preserveSpaces {
+			// Collapsible trailing spaces do not contribute to the line.
+			for len(pieces) > 0 {
+				last := pieces[len(pieces)-1]
+				if tokens[last.tok].kind != tokSpace {
+					break
+				}
+				lineW -= last.w
+				x -= last.w
+				pieces = pieces[:len(pieces)-1]
+			}
 		}
-		if len(line) == 0 {
-			lineH = 0
+		if len(pieces) == 0 && len(atomics) == 0 {
 			return
 		}
 		lineAscent := strutAscent
 		lineDescent := strutH - strutAscent
-		for _, pi := range line {
-			it := &items[pi.idx]
-			if it.isSpace {
-				continue
-			}
-			switch it.valign {
+		for _, p := range pieces {
+			tk := &tokens[p.tok]
+			switch tk.valign {
 			case "top", "bottom", "middle", "text-top", "text-bottom":
-				// Handled after the line height is known.
 			default:
-				if it.ascent > lineAscent {
-					lineAscent = it.ascent
+				if tk.ascent > lineAscent {
+					lineAscent = tk.ascent
 				}
-				if d := it.height - it.ascent; d > lineDescent {
+				if d := tk.lineH - tk.ascent; d > lineDescent {
+					lineDescent = d
+				}
+			}
+		}
+		for _, ai := range atomics {
+			tk := &tokens[ai]
+			switch tk.valign {
+			case "top", "bottom", "middle", "text-top", "text-bottom":
+			default:
+				if tk.ascent > lineAscent {
+					lineAscent = tk.ascent
+				}
+				if d := tk.lineH - tk.ascent; d > lineDescent {
 					lineDescent = d
 				}
 			}
@@ -203,12 +334,10 @@ func (c *layoutContext) layoutInline(b *Box, width float64) float64 {
 		if lineDescent < 0 {
 			lineDescent = 0
 		}
-		lineH = lineAscent + lineDescent
+		lineH := lineAscent + lineDescent
 		if lineH <= 0 {
 			lineH = 16
 		}
-		baseline := y + lineAscent
-
 		offset := 0.0
 		if width > 0 {
 			switch align {
@@ -221,106 +350,205 @@ func (c *layoutContext) layoutInline(b *Box, width float64) float64 {
 		if offset < 0 {
 			offset = 0
 		}
-		x := offset
-		lineTop := y
-		ownerUnion := make(map[*Box]image.Rectangle)
-		for _, pi := range line {
-			it := &items[pi.idx]
-			top := baseline - it.ascent
-			switch it.valign {
-			case "middle":
-				top = baseline - it.height/2
-			case "top", "text-top":
-				top = lineTop
-			case "bottom", "text-bottom":
-				top = lineTop + lineH - it.height
-			case "sub":
-				top = baseline - it.ascent + it.height*0.2
-			case "super":
-				top = baseline - it.ascent - it.height*0.4
-			}
-			fragTop := top + it.fragOff
+		if firstLine {
+			offset += indent
+		}
+		baseline := y + lineAscent
+		for _, p := range pieces {
+			tk := &tokens[p.tok]
+			top := baseline - tk.ascent
+			fragTop := top + tk.fragOff
 			r := image.Rect(
-				int(math.Round(x)), int(math.Round(fragTop)),
-				int(math.Round(x+it.width)), int(math.Round(fragTop+it.fragH)),
+				int(math.Round(offset+p.x)), int(math.Round(fragTop)),
+				int(math.Round(offset+p.x+p.w)), int(math.Round(fragTop+tk.fragH)),
 			)
-			if it.fragment && it.box != nil {
-				switch it.box.Kind {
-				case Replaced:
-					it.box.Rect = r
-					it.box.Content = r
-					it.box.Fragments = []image.Rectangle{r}
-					it.box.Ascent = it.fragH
-					it.box.translate(0, 0)
-				case InlineBlock, Block, Inline:
-					if it.box.Kind != Inline {
-						dx := r.Min.X - it.box.Rect.Min.X
-						dy := int(math.Round(top)) - it.box.Rect.Min.Y
-						it.box.translate(dx, dy)
-					}
-					it.box.Fragments = append(it.box.Fragments, r)
-				default:
-					it.box.Fragments = append(it.box.Fragments, r)
-				}
+			if tk.box != nil {
+				tk.box.Fragments = append(tk.box.Fragments, r)
 			}
-			for _, ow := range it.owners {
-				if ow == it.box {
+			for _, ow := range tk.owners {
+				if ow == tk.box {
 					continue
 				}
-				if u, ok := ownerUnion[ow]; ok {
-					ownerUnion[ow] = u.Union(r)
-				} else {
-					ownerUnion[ow] = r
-				}
+				ow.Fragments = append(ow.Fragments, r)
 			}
-			x += it.width
 		}
-		for ow, r := range ownerUnion {
-			ow.Fragments = append(ow.Fragments, r)
-			if ow.Ascent == 0 {
-				ow.Ascent = float64(r.Min.Y)
+		for k, ai := range atomics {
+			tk := &tokens[ai]
+			top := baseline - tk.ascent
+			switch tk.valign {
+			case "middle":
+				top = baseline - tk.atomicH/2
+			case "top", "text-top":
+				top = y
+			case "bottom", "text-bottom":
+				top = y + lineH - tk.atomicH
+			}
+			r := image.Rect(
+				int(math.Round(offset+atomX[k])), int(math.Round(top)),
+				int(math.Round(offset+atomX[k]+tk.atomicW)), int(math.Round(top+tk.atomicH)),
+			)
+			if tk.box != nil {
+				if tk.box.Kind == Replaced {
+					tk.box.Rect = r
+					tk.box.Content = r
+					tk.box.Fragments = []image.Rectangle{r}
+				} else {
+					dx := r.Min.X - tk.box.Rect.Min.X
+					dy := int(math.Round(top)) - tk.box.Rect.Min.Y
+					tk.box.translate(dx, dy)
+					tk.box.Fragments = append(tk.box.Fragments, r)
+				}
+				for _, ow := range tk.owners {
+					if ow == tk.box {
+						continue
+					}
+					ow.Fragments = append(ow.Fragments, r)
+				}
 			}
 		}
 		y += lineH
-		line = line[:0]
+		pieces = pieces[:0]
+		atomics = atomics[:0]
+		atomX = atomX[:0]
 		lineW = 0
-		lineH = 0
+		x = 0
+		lineStart = true
+		firstLine = false
 	}
 
-	for i := range items {
-		it := &items[i]
-		if it.hardBR {
-			flush(false)
-			continue
-		}
-		if it.isSpace && len(line) == 0 {
-			continue
-		}
-		if !nowrap && len(line) > 0 && width > 0 && lineW+it.width > width && !it.isSpace {
-			flush(false)
-			if it.isSpace {
+	for i := range tokens {
+		tk := &tokens[i]
+		switch tk.kind {
+		case tokBreak:
+			flush()
+		case tokAtomic:
+			if !lineStart && width > 0 && lineW+tk.atomicW > avail() {
+				flush()
+			}
+			atomics = append(atomics, i)
+			atomX = append(atomX, x)
+			x += tk.atomicW
+			lineW += tk.atomicW
+			lineStart = false
+		case tokSpace:
+			if lineStart && !preserveSpaces {
 				continue
 			}
-		}
-		line = append(line, placedItem{idx: i})
-		lineW += it.width
-		if it.lineH > lineH {
-			lineH = it.lineH
+			if width > 0 && lineW+tk.width > avail() && !nowrap {
+				flush()
+				if !preserveSpaces {
+					continue
+				}
+			}
+			pieces = append(pieces, piece{tok: i, start: 0, end: len(tk.runes), x: x, w: tk.width})
+			x += tk.width
+			lineW += tk.width
+			lineStart = false
+		case tokWord:
+			if width > 0 && lineW+tk.width > avail() && !lineStart && !nowrap {
+				flush()
+			}
+			// A word that cannot fit on a line by itself is broken at
+			// character boundaries when the style allows it.
+			if width > 0 && lineW+tk.width > avail() && lineStart && tk.breakable {
+				remaining := *tk
+				for len(remaining.runes) > 0 {
+					w := 0.0
+					n := 0
+					for n < len(remaining.runes) && w+remaining.widths[n] <= avail()-lineW {
+						w += remaining.widths[n]
+						n++
+					}
+					if n == 0 {
+						n = 1
+						w = remaining.widths[0]
+					}
+					pieces = append(pieces, piece{tok: i, start: 0, end: n, x: x, w: w})
+					x += w
+					lineW += w
+					lineStart = false
+					remaining = sliceToken(remaining, n)
+					if len(remaining.runes) > 0 {
+						flush()
+					}
+				}
+				continue
+			}
+			pieces = append(pieces, piece{tok: i, start: 0, end: len(tk.runes), x: x, w: tk.width})
+			x += tk.width
+			lineW += tk.width
+			lineStart = false
 		}
 	}
-	flush(true)
+	flush()
 
-	// Merge adjacent fragments on the same line.
-	var merge func(*Box)
-	merge = func(bx *Box) {
+	// Derive inline box geometry from their fragments.
+	var finalize func(*Box)
+	finalize = func(bx *Box) {
 		bx.Fragments = mergeFragments(bx.Fragments)
 		for _, ch := range bx.Children {
-			merge(ch)
+			finalize(ch)
 		}
 	}
-	merge(b)
+	finalize(b)
 	finalizeInlineGeometry(b)
 	return y
+}
+
+// sliceToken returns a token containing runes[n:].
+func sliceToken(t inlineToken, n int) inlineToken {
+	if n <= 0 {
+		return t
+	}
+	if n >= len(t.runes) {
+		return inlineToken{kind: t.kind, box: t.box, owners: t.owners}
+	}
+	out := t
+	out.runes = t.runes[n:]
+	out.widths = t.widths[n:]
+	w := 0.0
+	for _, x := range out.widths {
+		w += x
+	}
+	out.width = w
+	return out
+}
+
+// textIndent resolves the first-line text-indent for b.
+func (c *layoutContext) textIndent(b *Box, width float64) float64 {
+	if b == nil || b.Node == nil {
+		return 0
+	}
+	raw := strings.TrimSpace(b.Node.Css("text-indent"))
+	if raw == "" {
+		return 0
+	}
+	if strings.HasSuffix(raw, "%") {
+		if pct, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(raw, "%")), 64); err == nil {
+			return pct * width / 100
+		}
+		return 0
+	}
+	if f, _, err := parseCSSLength(b.Node, raw); err == nil {
+		return f
+	}
+	return 0
+}
+
+// finalizeInlineGeometry derives border/content boxes for inline boxes from
+// their line fragments.
+func finalizeInlineGeometry(b *Box) {
+	for _, ch := range b.Children {
+		finalizeInlineGeometry(ch)
+	}
+	if b.Kind == Inline && len(b.Fragments) > 0 {
+		b.Rect = unionRects(b.Fragments)
+		insetL := int(math.Round(b.Padding[Left] + b.Border[Left]))
+		insetT := int(math.Round(b.Padding[Top] + b.Border[Top]))
+		insetR := int(math.Round(b.Padding[Right] + b.Border[Right]))
+		insetB := int(math.Round(b.Padding[Bottom] + b.Border[Bottom]))
+		b.Content = image.Rect(b.Rect.Min.X+insetL, b.Rect.Min.Y+insetT, b.Rect.Max.X-insetR, b.Rect.Max.Y-insetB)
+	}
 }
 
 // mergeFragments coalesces horizontally adjacent fragments on the same line.
@@ -342,16 +570,20 @@ func mergeFragments(rs []image.Rectangle) []image.Rectangle {
 	return out
 }
 
-// fragmentsFor returns the layout fragments of n, if any.
-func fragmentsFor(n *nodes.Node) []image.Rectangle {
-	if n == nil {
+// inlineMetricsNode returns the node that supplies the line strut metrics for
+// an inline formatting context.
+func inlineMetricsNode(b *Box) *nodes.Node {
+	if b == nil {
 		return nil
 	}
-	return n.LayoutFragments
+	if b.Node != nil {
+		return b.Node
+	}
+	return b.MetricsNode
 }
 
 // textRectsForRange returns the intersection of n's text fragments with the
-// given character range. It is used by Range.getClientRects.
+// given character range.
 func textRectsForRange(n *nodes.Node, start, end int) []image.Rectangle {
 	if n == nil || len(n.LayoutFragments) == 0 {
 		return nil
@@ -369,11 +601,6 @@ func textRectsForRange(n *nodes.Node, start, end int) []image.Rectangle {
 	total := len(runes)
 	var out []image.Rectangle
 	for _, r := range n.LayoutFragments {
-		w := float64(r.Dx())
-		_ = w
-		// Distribute the fragment's width across the characters on that line.
-		// Without per-character advances we approximate proportionally to the
-		// full text length.
 		x0 := r.Min.X + int(math.Round(float64(r.Dx())*float64(start)/float64(total)))
 		x1 := r.Min.X + int(math.Round(float64(r.Dx())*float64(end)/float64(total)))
 		if x1 <= x0 {
@@ -382,38 +609,4 @@ func textRectsForRange(n *nodes.Node, start, end int) []image.Rectangle {
 		out = append(out, image.Rect(x0, r.Min.Y, x1, r.Max.Y))
 	}
 	return out
-}
-
-func trimTrailingSpace(s string) string { return strings.TrimRight(s, " \t\n\r\f") }
-
-// finalizeInlineGeometry derives border/content boxes for inline boxes from
-// their line fragments.
-func finalizeInlineGeometry(b *Box) {
-	for _, ch := range b.Children {
-		finalizeInlineGeometry(ch)
-	}
-	if b.Kind != Inline && b.Kind != Text {
-		return
-	}
-	if len(b.Fragments) == 0 {
-		return
-	}
-	b.Rect = unionRects(b.Fragments)
-	insetL := int(math.Round(b.Padding[Left] + b.Border[Left]))
-	insetT := int(math.Round(b.Padding[Top] + b.Border[Top]))
-	insetR := int(math.Round(b.Padding[Right] + b.Border[Right]))
-	insetB := int(math.Round(b.Padding[Bottom] + b.Border[Bottom]))
-	b.Content = image.Rect(b.Rect.Min.X+insetL, b.Rect.Min.Y+insetT, b.Rect.Max.X-insetR, b.Rect.Max.Y-insetB)
-}
-
-// inlineMetricsNode returns the node that supplies the line strut metrics for
-// an inline formatting context.
-func inlineMetricsNode(b *Box) *nodes.Node {
-	if b == nil {
-		return nil
-	}
-	if b.Node != nil {
-		return b.Node
-	}
-	return b.MetricsNode
 }

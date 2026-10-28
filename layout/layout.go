@@ -103,6 +103,10 @@ type Style struct {
 	Overflow                                             string
 	Float                                                string
 	VerticalAlign                                        string
+	WordBreak                                            string
+	OverflowWrap                                         string
+	LetterSpacing                                        float64
+	WordSpacing                                          float64
 }
 
 // Result is the output of a layout pass.
@@ -115,6 +119,7 @@ type Result struct {
 // uses the computed font when one is available and Ahem-like metrics otherwise.
 type Measurer interface {
 	Measure(text string, n *nodes.Node) (width, height float64)
+	Advance(r rune, n *nodes.Node) float64
 	LineHeight(n *nodes.Node) float64
 	Ascent(n *nodes.Node) float64
 }
@@ -138,6 +143,18 @@ func (DefaultMeasurer) Measure(text string, n *nodes.Node) (float64, float64) {
 	return float64(utf8.RuneCountInString(text)) * 10, 20
 }
 
+// Advance returns the advance width of one rune.
+func (DefaultMeasurer) Advance(r rune, n *nodes.Node) float64 {
+	if n != nil {
+		if f := n.Style().Font(); f != nil {
+			if w := f.RunesWidth([]rune{r}); w > 0 {
+				return float64(w)
+			}
+		}
+	}
+	return 10
+}
+
 // HarnessMeasurer matches the headless test harness metrics: 10px per glyph
 // and a 20px line box, while still honouring an explicit line-height.
 type HarnessMeasurer struct{}
@@ -145,6 +162,11 @@ type HarnessMeasurer struct{}
 // Measure returns the headless advance width and line height of text.
 func (HarnessMeasurer) Measure(text string, n *nodes.Node) (float64, float64) {
 	return float64(utf8.RuneCountInString(text)) * 10, 20
+}
+
+// Advance returns the harness 10px advance for every rune.
+func (HarnessMeasurer) Advance(r rune, n *nodes.Node) float64 {
+	return 10
 }
 
 // Ascent returns 16px of the 20px harness line box.
@@ -475,6 +497,13 @@ func styleFor(n *nodes.Node) Style {
 	if st.VerticalAlign == "" {
 		st.VerticalAlign = "baseline"
 	}
+	st.WordBreak = strings.ToLower(strings.TrimSpace(n.Css("word-break")))
+	st.OverflowWrap = strings.ToLower(strings.TrimSpace(n.Css("overflow-wrap")))
+	if st.OverflowWrap == "" {
+		st.OverflowWrap = strings.ToLower(strings.TrimSpace(n.Css("word-wrap")))
+	}
+	st.LetterSpacing = cssPx(n, "letter-spacing")
+	st.WordSpacing = cssPx(n, "word-spacing")
 	st.FontSize = n.Style().FontSize()
 	if st.FontSize <= 0 {
 		st.FontSize = 16
@@ -822,3 +851,12 @@ func collapseSpaces(s string) string {
 }
 
 func trimSpaceLeft(s string) string { return strings.TrimLeftFunc(s, unicode.IsSpace) }
+
+// parseCSSLength resolves a CSS length against the node's font/viewport
+// context. Percentages are not resolved here.
+func parseCSSLength(n *nodes.Node, raw string) (float64, string, error) {
+	if n == nil {
+		return 0, "", nil
+	}
+	return style.ParseLength(&n.Map, raw)
+}

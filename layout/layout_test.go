@@ -377,3 +377,92 @@ func TestLineHeightStrut(t *testing.T) {
 		t.Errorf("text y = %d, want 10", got)
 	}
 }
+
+func TestTextIndent(t *testing.T) {
+	root := nodeTree(t, `<html><body><p id=p>aaaa aaaa aaaa</p></body></html>`, `
+		* { margin: 0; padding: 0; }
+		#p { margin: 0; width: 100px; font-size: 10px; text-indent: 20px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	p := byID(t, root, "p")
+	text := p.Children[0]
+	if len(text.LayoutFragments) < 2 {
+		t.Fatalf("fragments = %d, want >= 2", len(text.LayoutFragments))
+	}
+	if got := text.LayoutFragments[0].Min.X; got != 20 {
+		t.Errorf("first line x = %d, want 20", got)
+	}
+	if got := text.LayoutFragments[1].Min.X; got != 0 {
+		t.Errorf("second line x = %d, want 0", got)
+	}
+}
+
+func TestLetterSpacing(t *testing.T) {
+	root := nodeTree(t, `<html><body><p id=p>abc</p></body></html>`, `
+		* { margin: 0; padding: 0; }
+		#p { margin: 0; font-size: 10px; letter-spacing: 5px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	p := byID(t, root, "p")
+	text := p.Children[0]
+	if len(text.LayoutFragments) == 0 {
+		t.Fatal("no fragment")
+	}
+	// 3 glyphs * 10px + 3 * 5px letter spacing.
+	if got := text.LayoutFragments[0].Dx(); got != 45 {
+		t.Errorf("text width = %d, want 45", got)
+	}
+}
+
+func TestWordSpacing(t *testing.T) {
+	root := nodeTree(t, `<html><body><p id=p>a a</p></body></html>`, `
+		* { margin: 0; padding: 0; }
+		#p { margin: 0; font-size: 10px; word-spacing: 10px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	p := byID(t, root, "p")
+	text := p.Children[0]
+	if len(text.LayoutFragments) == 0 {
+		t.Fatal("no fragment")
+	}
+	// a(10) + space(10+10) + a(10) = 40.
+	if got := text.LayoutFragments[0].Dx(); got != 40 {
+		t.Errorf("text width = %d, want 40", got)
+	}
+}
+
+func TestOverflowWrapBreakWord(t *testing.T) {
+	root := nodeTree(t, `<html><body><p id=p>aaaaaaaaaa</p></body></html>`, `
+		* { margin: 0; padding: 0; }
+		#p { margin: 0; width: 30px; font-size: 10px; overflow-wrap: break-word; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	p := byID(t, root, "p")
+	text := p.Children[0]
+	if got := len(text.LayoutFragments); got != 4 {
+		t.Fatalf("fragments = %d, want 4", got)
+	}
+	want := []int{30, 30, 30, 10}
+	for i, r := range text.LayoutFragments {
+		if i < len(want) && r.Dx() != want[i] {
+			t.Errorf("fragment %d width = %d, want %d", i, r.Dx(), want[i])
+		}
+	}
+}
+
+func TestWhiteSpacePreNoWrap(t *testing.T) {
+	root := nodeTree(t, `<html><body><p id=p>aa  aa</p></body></html>`, `
+		* { margin: 0; padding: 0; }
+		#p { margin: 0; width: 30px; font-size: 10px; white-space: pre; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	p := byID(t, root, "p")
+	text := p.Children[0]
+	// "aa  aa" = 6 chars * 10 = 60px on one line.
+	if got := len(text.LayoutFragments); got != 1 {
+		t.Fatalf("fragments = %d, want 1", got)
+	}
+	if got := text.LayoutFragments[0].Dx(); got != 60 {
+		t.Errorf("width = %d, want 60", got)
+	}
+}
