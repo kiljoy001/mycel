@@ -58,6 +58,8 @@ type JS struct {
 	currentScriptNode         *nodes.Node
 	lastParserScriptNode      *nodes.Node
 	renderBlockingTest        bool
+	partialUpdatesTest        bool
+	elementStreams            map[*nodes.Node]*elementStreamState
 	initialBlockTargets       map[*nodes.Node]string
 	initialBlockTargetNodes   map[*nodes.Node]*nodes.Node
 	OnSubmit                  func(form, submitter *nodes.Node)

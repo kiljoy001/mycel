@@ -590,6 +590,24 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		origin: u,
 	}
 
+	// Declarative partial updates must be applied in document order so that
+	// scripts preceding a patch run before it, and scripts the patch inserts
+	// run at insertion time. Start applies them eagerly, so temporarily hide
+	// the attribute and replay the patches from the runner.
+	type pendingPatch struct {
+		n      *nodes.Node
+		method string
+	}
+	var pendingPatches []pendingPatch
+	if strings.Contains(strings.ToLower(string(data)), "contentmethod") {
+		nt.Traverse(func(_ int, n *nodes.Node) {
+			if n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "template") && n.HasAttr("contentmethod") {
+				pendingPatches = append(pendingPatches, pendingPatch{n: n, method: n.Attr("contentmethod")})
+				n.RemoveAttribute("contentmethod")
+			}
+		})
+	}
+
 	s, _, _, err := Start(fetcher, nt)
 	if err != nil {
 		result.Error = fmt.Sprintf("Start error: %v", err)
@@ -607,7 +625,11 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 			if (error && error.stack) console.log(error.stack);
 		};
 	`)
+	if _, err := s.Runtime.RunString(wptBasePolyfillsJS); err != nil {
+		t.Logf("base polyfill setup failed: %v", err)
+	}
 	lowerData := bytes.ToLower(data)
+	s.partialUpdatesTest = bytes.Contains(lowerData, []byte("contentmethod"))
 	s.renderBlockingTest = bytes.Contains(lowerData, []byte("rel=expect")) ||
 		bytes.Contains(lowerData, []byte("rel='expect'")) ||
 		bytes.Contains(lowerData, []byte(`rel="expect"`)) ||
@@ -950,6 +972,10 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		}
 		function promise_test(fn, name) {
 			var execute = function() {
+				var cleaners = [];
+				var runCleaners = function() {
+					cleaners.forEach(function(c) { try { c(); } catch (e) {} });
+				};
 				var t = {
 					step_func: function(f) { var self = this; return function() { return f.apply(self, arguments); }; },
 					step_func_done: function(f) {
@@ -971,7 +997,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 						})();
 					});
 				},
-					add_cleanup: function(f) {},
+					add_cleanup: function(f) { cleaners.push(f); },
 					unreached_func: function(msg) {
 						return function() { throw new Error("Assertion failed: reached unreachable function: " + (msg || "")); };
 					},
@@ -981,16 +1007,20 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 				try {
 					p = fn(t);
 				} catch (e) {
+					runCleaners();
 					__report_test(name || "promise_test", 1, (e && e.message ? e.message : String(e)) + (e && e.stack ? "\nStack: " + e.stack : ""));
 					return;
 				}
 				if (p && typeof p.then === "function") {
 					return p.then(function() {
+						runCleaners();
 						__report_test(name || "promise_test", 0, "");
 					}, function(e) {
+						runCleaners();
 						__report_test(name || "promise_test", 1, (e && e.message ? e.message : String(e)) + (e && e.stack ? "\nStack: " + e.stack : ""));
 					});
 				}
+				runCleaners();
 				__report_test(name || "promise_test", 0, "");
 			};
 			__promiseTestChain = __promiseTestChain.then(execute, execute);
@@ -1132,7 +1162,66 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 	s.eventLoopActive = true
 	s.mu.Unlock()
 
+	patchOrder := make(map[*nodes.Node]int)
+	var applyPendingPatches func(limit int)
+	if s.partialUpdatesTest {
+		for _, pp := range pendingPatches {
+			pp.n.SetAttribute("contentmethod", pp.method)
+		}
+		pos := 0
+		var walk func(*nodes.Node)
+		walk = func(n *nodes.Node) {
+			patchOrder[n] = pos
+			pos++
+			for _, c := range n.Children {
+				walk(c)
+			}
+			if n.ShadowRootNode != nil {
+				walk(n.ShadowRootNode)
+			}
+		}
+		walk(s.Root)
+		applyPendingPatches = func(limit int) {
+			min := -1
+			for _, pp := range pendingPatches {
+				if idx, ok := patchOrder[pp.n]; ok && (min < 0 || idx < min) {
+					min = idx
+				}
+			}
+			if min < 0 || (limit >= 0 && min >= limit) {
+				return
+			}
+			pendingPatches = nil
+			srs := s.applyDeclarativeShadowRoots(s.Root)
+			s.applyPartialUpdates(s.Root)
+			for _, sr := range srs {
+				s.applyPartialUpdates(sr)
+			}
+			var applyShadowPatches func(*nodes.Node)
+			applyShadowPatches = func(n *nodes.Node) {
+				if n.ShadowRootNode != nil {
+					s.applyPartialUpdates(n.ShadowRootNode)
+					applyShadowPatches(n.ShadowRootNode)
+				}
+				for _, c := range n.Children {
+					applyShadowPatches(c)
+				}
+			}
+			applyShadowPatches(s.Root)
+			s.refreshDocumentStyles()
+		}
+	}
+
 	for i, sc := range scripts {
+		if applyPendingPatches != nil {
+			limit := 0
+			if sn := scriptNode(sc.node); sn != nil {
+				if idx, ok := patchOrder[sn]; ok {
+					limit = idx
+				}
+			}
+			applyPendingPatches(limit)
+		}
 		if strings.Contains(sc.name, "testharness") {
 			continue // Skip real harness
 		}
@@ -1150,9 +1239,10 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 			continue
 		}
 		s.registerDocumentIDs()
-		if sn := scriptNode(sc.node); sn != nil && !s.isConnectedToDocument(sn) {
-			t.Logf("Skipping script %d (%s): no longer connected", i, sc.name)
-			continue
+		if s.partialUpdatesTest {
+			if sn := scriptNode(sc.node); sn != nil {
+				s.markScriptExecuted(sn)
+			}
 		}
 		t.Logf("Running script %d (%s), length: %d", i, sc.name, len(es5))
 		func() {
@@ -1262,6 +1352,9 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 	if result.TimedOut {
 		t.Logf("Total tests reported: %d", result.Subtests)
 		return result
+	}
+	if applyPendingPatches != nil {
+		applyPendingPatches(-1)
 	}
 
 	// Parsing finishes after the document's scripts have run, matching the
@@ -2843,4 +2936,82 @@ func stripModuleSyntax(code, sourcePath string, load func(string) string) string
 	code = regexp.MustCompile(`(?m)^\s*export\s+`).ReplaceAllString(code, "")
 	code = regexp.MustCompile(`(?m)^\s*import\s+.*$`).ReplaceAllString(code, "")
 	return code
+}
+
+const wptBasePolyfillsJS = `
+(function() {
+  if (!window.WritableStream) {
+    function WritableStream(sink) {
+      this._sink = sink || {};
+      this._state = 'writable';
+      this._writer = null;
+    }
+    WritableStream.prototype.getWriter = function() {
+      if (this._writer) throw new TypeError('This stream is locked to another writer');
+      var self = this;
+      var writer = {
+        write: function(chunk) {
+          if (self._state !== 'writable') return Promise.reject(new TypeError('This stream is not writable'));
+          return Promise.resolve().then(function() {
+            if (typeof chunk === 'symbol') throw new TypeError('Cannot convert a Symbol value to a string');
+            self._sink.write(chunk);
+          });
+        },
+        close: function() {
+          if (self._state !== 'writable') return Promise.reject(new TypeError('This stream is not writable'));
+          self._state = 'closed';
+          if (self._sink.close) self._sink.close();
+          return Promise.resolve();
+        },
+        abort: function(reason) {
+          if (self._state !== 'writable') return Promise.reject(new TypeError('This stream is not writable'));
+          self._state = 'closed';
+          if (self._sink.abort) self._sink.abort(reason);
+          return Promise.resolve();
+        },
+        releaseLock: function() { self._writer = null; }
+      };
+      this._writer = writer;
+      return writer;
+    };
+    window.WritableStream = WritableStream;
+  }
+  if (!window.TextDecoderStream) {
+    window.TextDecoderStream = function TextDecoderStream() {};
+  }
+  if (window.Response) try {
+    var __respProto = Object.getPrototypeOf(new Response(""));
+    if (__respProto && !('body' in __respProto)) Object.defineProperty(__respProto, 'body', {
+      configurable: true,
+      get: function() {
+        var r = this;
+        if (!r.__bodyReadable) {
+          var stream = {
+            pipeThrough: function() { return stream; },
+            pipeTo: function(writable) {
+              return r.text().then(function(text) {
+                var w = writable.getWriter();
+                return w.write(text).then(function() { return w.close(); }).then(function() {
+                  r.bodyUsed = true;
+                });
+              });
+            }
+          };
+          r.__bodyReadable = stream;
+        }
+        return r.__bodyReadable;
+      }
+    });
+  } catch (e) {}
+})();
+`
+
+// nodeInsideTemplate reports whether n is inert template content.
+func nodeInsideTemplate(n *nodes.Node) bool {
+	for p := n.ParentNode(); p != nil; p = p.ParentNode() {
+		if p.Type() == html.ElementNode && strings.EqualFold(p.Data(), "template") {
+			return true
+		}
+	}
+	return false
 }

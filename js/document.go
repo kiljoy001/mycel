@@ -2196,6 +2196,12 @@ func (js *JS) initShadowRootPrototype(createProto func(string, *goja.Object) *go
 			}
 			return js.wrapNode(n.ShadowHost)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	proto.Set("streamHTMLUnsafe", func(call goja.FunctionCall) goja.Value {
+		return js.newHTMLStream(call, false)
+	})
+	proto.Set("streamAppendHTMLUnsafe", func(call goja.FunctionCall) goja.Value {
+		return js.newHTMLStream(call, true)
+	})
 	proto.DefineAccessorProperty("mode",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)

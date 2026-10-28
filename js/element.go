@@ -515,6 +515,13 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		return goja.Undefined()
 	})
 
+	elementProto.Set("streamHTMLUnsafe", func(call goja.FunctionCall) goja.Value {
+		return js.newHTMLStream(call, false)
+	})
+	elementProto.Set("streamAppendHTMLUnsafe", func(call goja.FunctionCall) goja.Value {
+		return js.newHTMLStream(call, true)
+	})
+
 	elementProto.Set("getElementsByTagName", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
 		if n == nil {
