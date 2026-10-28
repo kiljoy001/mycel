@@ -39,14 +39,18 @@ type Node struct {
 	style.Map
 	Hovered bool
 	Rectangular
-	PublicID      string
-	SystemID      string
-	Children      []*Node
-	parent        *Node            `json:"-"`
-	Owner         *Node            `json:"-"`
-	Listener      MutationListener `json:"-"`
-	IsSecondary   bool
-	IsXMLDocument bool
+	// LayoutFragments holds the per-line rectangles produced by the layout
+	// engine. Inline containers have one fragment per line box; block boxes
+	// have a single fragment equal to their border box.
+	LayoutFragments []image.Rectangle
+	PublicID        string
+	SystemID        string
+	Children        []*Node
+	parent          *Node            `json:"-"`
+	Owner           *Node            `json:"-"`
+	Listener        MutationListener `json:"-"`
+	IsSecondary     bool
+	IsXMLDocument   bool
 
 	// Shadow DOM links. ShadowHost is set on a shadow root and points at its
 	// host element; ShadowRootNode is set on the host and points at the root.

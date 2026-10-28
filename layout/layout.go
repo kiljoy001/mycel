@@ -1,0 +1,796 @@
+// Package layout builds a CSS box tree from the styled DOM and computes used
+// geometry for block and inline formatting contexts.
+//
+// It is intentionally independent of the browser's widget toolkit: the same
+// box tree can drive painting, hit testing and the DOM geometry APIs
+// (getBoundingClientRect, offset*, client*, Range fragments).
+package layout
+
+import (
+	"image"
+	"math"
+	"strconv"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/psilva261/mycel/nodes"
+	"github.com/psilva261/mycel/style"
+	"golang.org/x/net/html"
+)
+
+// Kind classifies a box in the layout tree.
+type Kind uint8
+
+const (
+	// Block is a block-level box participating in a block formatting context.
+	Block Kind = iota
+	// Inline is an inline-level box that generates fragments in line boxes.
+	Inline
+	// Text is a text run box.
+	Text
+	// Replaced is a replaced element (img, input, ...).
+	Replaced
+	// AnonymousBlock wraps a run of inline-level children of a block container.
+	AnonymousBlock
+	// InlineBlock is an inline-level box that establishes a block container.
+	InlineBlock
+)
+
+// Side indexes for margin/padding/border arrays.
+const (
+	Top = iota
+	Right
+	Bottom
+	Left
+)
+
+// Box is a node in the layout tree. Boxes are not DOM nodes: anonymous boxes
+// have no Node, and text is represented as its own box.
+type Box struct {
+	Node     *nodes.Node
+	Kind     Kind
+	Text     string
+	Style    Style
+	Children []*Box
+
+	// Margin/padding/border widths in CSS px.
+	Margin  [4]float64
+	Padding [4]float64
+	Border  [4]float64
+
+	// Rect is the border box in viewport coordinates.
+	Rect image.Rectangle
+	// Content is the content box (padding edge) in viewport coordinates.
+	Content image.Rectangle
+	// Fragments are the per-line border boxes for inline-level boxes, or the
+	// single border box for block-level boxes.
+	Fragments []image.Rectangle
+
+	// Intrinsic size for replaced/inline-block boxes.
+	IntrinsicW float64
+	IntrinsicH float64
+
+	// Explicit size flags (auto when false).
+	WidthSet, HeightSet bool
+	Width, Height       float64
+
+	// Collapsed margin tracked by the block formatting context.
+	collapsedTop    float64
+	collapsedBottom float64
+}
+
+// Style is the subset of computed style the layout engine consumes.
+type Style struct {
+	Display                                              string
+	Position                                             string
+	InlineLevel                                          bool
+	BlockLevel                                           bool
+	Width, Height                                        float64
+	WidthAuto, HeightAuto                                bool
+	MinWidth, MaxWidth, MinHeight, MaxHeight             float64
+	HasMinWidth, HasMaxWidth, HasMinHeight, HasMaxHeight bool
+	FontSize                                             float64
+	LineHeight                                           float64
+	TextAlign                                            string
+	WhiteSpace                                           string
+	Overflow                                             string
+	Float                                                string
+}
+
+// Result is the output of a layout pass.
+type Result struct {
+	Root     *Box
+	Viewport image.Point
+}
+
+// Measurer measures text and resolves line heights. The default implementation
+// uses the computed font when one is available and Ahem-like metrics otherwise.
+type Measurer interface {
+	Measure(text string, n *nodes.Node) (width, height float64)
+	LineHeight(n *nodes.Node) float64
+}
+
+// DefaultMeasurer is the standard text measurer.
+type DefaultMeasurer struct{}
+
+// Measure returns the advance width and font height of text.
+func (DefaultMeasurer) Measure(text string, n *nodes.Node) (float64, float64) {
+	if n == nil || text == "" {
+		return 0, 0
+	}
+	m := n.Style()
+	if f := m.Font(); f != nil {
+		if w := float64(f.StringWidth(text)); w > 0 {
+			h := m.FontHeight()
+			if h <= 0 {
+				h = float64(f.Height)
+			}
+			return w, h
+		}
+	}
+	// Headless/Ahem-like fallback: 10px advance, 20px line box. This matches
+	// the metrics the WPT harness calibrates expectations against.
+	return float64(utf8.RuneCountInString(text)) * 10, 20
+}
+
+// HarnessMeasurer matches the headless test harness metrics: 10px per glyph
+// and a 20px line box, while still honouring an explicit line-height.
+type HarnessMeasurer struct{}
+
+// Measure returns the headless advance width and line height of text.
+func (HarnessMeasurer) Measure(text string, n *nodes.Node) (float64, float64) {
+	return float64(utf8.RuneCountInString(text)) * 10, 20
+}
+
+// LineHeight returns 20px unless an explicit line-height is set.
+func (HarnessMeasurer) LineHeight(n *nodes.Node) float64 {
+	if n != nil {
+		m := n.Style()
+		fs := m.FontSize()
+		if fs <= 0 {
+			fs = 16
+		}
+		if mult := m.LineHeight(); mult > 0 {
+			return mult * fs
+		}
+	}
+	return 20
+}
+
+// LineHeight returns the used line height for n.
+func (DefaultMeasurer) LineHeight(n *nodes.Node) float64 {
+	if n == nil {
+		return 0
+	}
+	m := n.Style()
+	fs := m.FontSize()
+	if fs <= 0 {
+		fs = 16
+	}
+	if mult := m.LineHeight(); mult > 0 {
+		return mult * fs
+	}
+	if m.Font() != nil {
+		if h := m.FontHeight(); h > 0 {
+			return h
+		}
+	}
+	return 20
+}
+
+// LayoutDocument builds and lays out the box tree for root.
+func LayoutDocument(root *nodes.Node, viewport image.Point) *Result {
+	return LayoutDocumentWith(root, viewport, DefaultMeasurer{})
+}
+
+// LayoutDocumentWith lays out root using the supplied text measurer.
+func LayoutDocumentWith(root *nodes.Node, viewport image.Point, m Measurer) *Result {
+	if root == nil {
+		return nil
+	}
+	if viewport.X <= 0 {
+		viewport.X = style.WindowWidth
+	}
+	if viewport.Y <= 0 {
+		viewport.Y = style.WindowHeight
+	}
+	box := Build(root)
+	if box == nil {
+		return nil
+	}
+	ctx := &layoutContext{measurer: m, viewport: viewport}
+	ctx.layoutRoot(box, viewport)
+	Apply(box)
+	return &Result{Root: box, Viewport: viewport}
+}
+
+// CanLayout reports whether the document only contains formatting contexts the
+// box-tree engine implements (block and inline). Flex, grid and table layout
+// are still handled by the legacy engine.
+func CanLayout(root *nodes.Node) bool {
+	if root == nil {
+		return false
+	}
+	ok := true
+	var walk func(*nodes.Node)
+	walk = func(n *nodes.Node) {
+		if !ok || n == nil {
+			return
+		}
+		if n.Type() == html.ElementNode {
+			switch strings.ToLower(n.Data()) {
+			case "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup", "col":
+				ok = false
+				return
+			}
+			d := strings.ToLower(strings.TrimSpace(n.Css("display")))
+			if strings.Contains(d, "flex") || strings.Contains(d, "grid") || d == "table" || strings.HasPrefix(d, "table-") {
+				ok = false
+				return
+			}
+			// Features still owned by the legacy engine.
+			switch strings.ToLower(strings.TrimSpace(n.Css("float"))) {
+			case "left", "right", "inline-start", "inline-end":
+				ok = false
+				return
+			}
+			if strings.EqualFold(strings.TrimSpace(n.Css("position")), "sticky") {
+				ok = false
+				return
+			}
+			for _, prop := range []string{"contain-intrinsic-size", "contain-intrinsic-width", "contain-intrinsic-height", "aspect-ratio", "column-count", "column-width"} {
+				if v := strings.TrimSpace(n.Css(prop)); v != "" && !strings.EqualFold(v, "none") && !strings.EqualFold(v, "auto") && !strings.EqualFold(v, "normal") {
+					ok = false
+					return
+				}
+			}
+			if v := strings.ToLower(strings.TrimSpace(n.Css("contain"))); v != "" && v != "none" {
+				ok = false
+				return
+			}
+			if v := strings.ToLower(strings.TrimSpace(n.Css("content-visibility"))); v != "" && v != "visible" {
+				ok = false
+				return
+			}
+			if v := strings.ToLower(strings.TrimSpace(n.Css("writing-mode"))); v != "" && !strings.HasPrefix(v, "horizontal") {
+				ok = false
+				return
+			}
+		}
+		for _, c := range n.RenderedChildren() {
+			walk(c)
+		}
+		if n.ShadowRootNode != nil {
+			walk(n.ShadowRootNode)
+		}
+	}
+	walk(root)
+	return ok
+}
+
+// Build constructs the box tree for n (which must be a Document or Element).
+func Build(n *nodes.Node) *Box {
+	if n == nil {
+		return nil
+	}
+	return build(n)
+}
+
+func build(n *nodes.Node) *Box {
+	if n == nil {
+		return nil
+	}
+	if n.Type() == html.TextNode {
+		if n.Map.IsDisplayNone() {
+			return nil
+		}
+		text := n.Data()
+		if text == "" {
+			return nil
+		}
+		return &Box{Node: n, Kind: Text, Text: text, Style: styleFor(n)}
+	}
+	if n.Type() != html.ElementNode && n.Type() != html.DocumentNode && n.Type() != html.NodeType(11) {
+		return nil
+	}
+	if n.Type() == html.ElementNode && n.Map.IsDisplayNone() {
+		return nil
+	}
+	st := styleFor(n)
+	display := st.Display
+	if display == "contents" {
+		// Hoist children into the parent; represent with an anonymous block
+		// only when the box tree needs a container.
+		return nil
+	}
+
+	box := &Box{Node: n, Kind: Block, Style: st}
+	box.WidthSet, box.Width = !st.WidthAuto, st.Width
+	box.HeightSet, box.Height = !st.HeightAuto, st.Height
+	if n.Type() == html.DocumentNode || n.Type() == html.NodeType(11) {
+		box.Kind = Block
+	} else if isReplaced(n) {
+		box.IntrinsicW, box.IntrinsicH = replacedIntrinsic(n)
+		if st.InlineLevel {
+			box.Kind = Replaced
+		} else {
+			// Block-level replaced elements participate in block flow with
+			// their intrinsic size.
+			box.Kind = Block
+		}
+	} else if st.InlineLevel {
+		if display == "inline-block" || display == "inline-flex" || display == "inline-grid" {
+			box.Kind = InlineBlock
+		} else {
+			box.Kind = Inline
+		}
+	} else {
+		box.Kind = Block
+	}
+
+	for _, c := range n.RenderedChildren() {
+		if c == nil {
+			continue
+		}
+		if c.Type() == html.ElementNode && c.Map.IsDisplayNone() {
+			continue
+		}
+		if c.Type() == html.ElementNode && strings.EqualFold(strings.TrimSpace(c.Css("display")), "contents") {
+			for _, gc := range c.RenderedChildren() {
+				if cb := build(gc); cb != nil {
+					box.Children = append(box.Children, cb)
+				}
+			}
+			continue
+		}
+		if cb := build(c); cb != nil {
+			box.Children = append(box.Children, cb)
+		}
+	}
+	if box.Kind == Block || box.Kind == AnonymousBlock || box.Kind == InlineBlock {
+		box.Children = wrapInlineRuns(box)
+	}
+	return box
+}
+
+// wrapInlineRuns groups consecutive inline-level children into anonymous block
+// boxes when a block container has a mix of block-level and inline-level
+// children (CSS 2.1 §9.2.1.1).
+func wrapInlineRuns(parent *Box) []*Box {
+	hasBlock, hasInline := false, false
+	for _, c := range parent.Children {
+		if c.isInlineLevel() {
+			hasInline = true
+		} else {
+			hasBlock = true
+		}
+	}
+	if !hasBlock || !hasInline {
+		return parent.Children
+	}
+	out := make([]*Box, 0, len(parent.Children))
+	var run []*Box
+	flush := func() {
+		if len(run) == 0 {
+			return
+		}
+		anon := &Box{Kind: AnonymousBlock, Style: parent.Style}
+		anon.Children = run
+		// Anonymous boxes have no margins/padding/border.
+		out = append(out, anon)
+		run = nil
+	}
+	for _, c := range parent.Children {
+		if c.isInlineLevel() {
+			run = append(run, c)
+			continue
+		}
+		flush()
+		out = append(out, c)
+	}
+	flush()
+	return out
+}
+
+func (b *Box) isInlineLevel() bool {
+	switch b.Kind {
+	case Inline, Text, Replaced, InlineBlock:
+		return true
+	}
+	return false
+}
+
+func styleFor(n *nodes.Node) Style {
+	if n == nil {
+		return Style{Display: "block", InlineLevel: false, BlockLevel: true, WidthAuto: true, HeightAuto: true}
+	}
+	st := Style{WidthAuto: true, HeightAuto: true}
+	display := strings.ToLower(strings.TrimSpace(n.Css("display")))
+	if display == "" {
+		if n.Type() == html.ElementNode || n.Type() == html.DocumentNode || n.Type() == html.NodeType(11) {
+			display = defaultDisplay(n)
+		} else {
+			display = "inline"
+		}
+	}
+	st.Display = display
+	switch display {
+	case "inline", "inline-block", "inline-flex", "inline-grid", "inline-table":
+		st.InlineLevel = true
+	default:
+		st.BlockLevel = !st.InlineLevel
+	}
+	st.Position = strings.ToLower(strings.TrimSpace(n.Css("position")))
+	if st.Position == "" {
+		st.Position = "static"
+	}
+	st.WhiteSpace = strings.ToLower(strings.TrimSpace(n.Css("white-space")))
+	st.TextAlign = strings.ToLower(strings.TrimSpace(n.Css("text-align")))
+	st.Overflow = strings.ToLower(strings.TrimSpace(n.Css("overflow")))
+	st.Float = strings.ToLower(strings.TrimSpace(n.Css("float")))
+	st.FontSize = n.Style().FontSize()
+	if st.FontSize <= 0 {
+		st.FontSize = 16
+	}
+	if w, ok := explicitLength(n, "width", 0); ok {
+		st.Width, st.WidthAuto = w, false
+	}
+	if h, ok := explicitLength(n, "height", 0); ok {
+		st.Height, st.HeightAuto = h, false
+	}
+	if v, ok := explicitLength(n, "min-width", 0); ok {
+		st.MinWidth, st.HasMinWidth = v, true
+	}
+	if v, ok := explicitLength(n, "max-width", 0); ok {
+		st.MaxWidth, st.HasMaxWidth = v, true
+	}
+	if v, ok := explicitLength(n, "min-height", 0); ok {
+		st.MinHeight, st.HasMinHeight = v, true
+	}
+	if v, ok := explicitLength(n, "max-height", 0); ok {
+		st.MaxHeight, st.HasMaxHeight = v, true
+	}
+	return st
+}
+
+func defaultDisplay(n *nodes.Node) string {
+	switch strings.ToLower(n.Data()) {
+	case "html", "body", "div", "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li",
+		"dl", "dt", "dd", "section", "article", "aside", "nav", "header", "footer", "main",
+		"form", "fieldset", "figure", "figcaption", "blockquote", "pre", "hr", "address",
+		"center", "details", "dialog", "summary", "table", "caption", "thead", "tbody",
+		"tfoot", "tr", "td", "th", "colgroup", "col", "legend":
+		return "block"
+	case "script", "style", "template", "noscript", "title", "head", "meta", "link", "base":
+		return "none"
+	case "input", "button", "textarea", "select":
+		return "inline-block"
+	}
+	return "inline"
+}
+
+func isReplaced(n *nodes.Node) bool {
+	if n == nil || n.Type() != html.ElementNode {
+		return false
+	}
+	switch strings.ToLower(n.Data()) {
+	case "img", "input", "button", "select", "textarea", "canvas", "video", "audio",
+		"iframe", "object", "embed", "svg", "meter", "progress":
+		return true
+	}
+	return false
+}
+
+func replacedIntrinsic(n *nodes.Node) (float64, float64) {
+	w, h := 0.0, 0.0
+	if v, ok := explicitLength(n, "width", 0); ok {
+		w = v
+	}
+	if v, ok := explicitLength(n, "height", 0); ok {
+		h = v
+	}
+	tag := strings.ToLower(n.Data())
+	if w <= 0 {
+		if v, err := strconv.ParseFloat(strings.TrimSpace(n.Attr("width")), 64); err == nil {
+			w = v
+		}
+	}
+	if h <= 0 {
+		if v, err := strconv.ParseFloat(strings.TrimSpace(n.Attr("height")), 64); err == nil {
+			h = v
+		}
+	}
+	if w > 0 && h <= 0 {
+		h = w
+	}
+	if h > 0 && w <= 0 {
+		w = h
+	}
+	if w > 0 {
+		return w, h
+	}
+	switch tag {
+	case "img":
+		return 0, 0 // broken/unsized image contributes no intrinsic size
+	case "input":
+		return 160, 24
+	case "button":
+		return 80, 24
+	case "select", "textarea":
+		return 160, 24
+	case "canvas":
+		return 300, 150
+	case "iframe":
+		return 300, 150
+	case "video":
+		return 300, 150
+	}
+	return 0, 0
+}
+
+// explicitLength resolves a length property against an optional containing
+// block size. It reports false for auto/empty values.
+func explicitLength(n *nodes.Node, prop string, cb float64) (float64, bool) {
+	if n == nil {
+		return 0, false
+	}
+	raw := strings.TrimSpace(n.Css(prop))
+	if raw == "" || strings.EqualFold(raw, "auto") || strings.EqualFold(raw, "none") {
+		return 0, false
+	}
+	if strings.HasSuffix(raw, "%") {
+		pct, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(raw, "%")), 64)
+		if err != nil {
+			return 0, false
+		}
+		if cb <= 0 {
+			return 0, false
+		}
+		return pct * cb / 100, true
+	}
+	f, _, err := style.ParseLength(&n.Map, raw)
+	if err != nil || f < 0 {
+		return 0, false
+	}
+	return f, true
+}
+
+// sideLength resolves a margin/padding/border side. Percentages resolve
+// against the containing block width per CSS 2.1.
+func sideLength(n *nodes.Node, prop string, cb float64) float64 {
+	if n == nil {
+		return 0
+	}
+	raw := strings.TrimSpace(n.Css(prop))
+	if raw == "" || strings.EqualFold(raw, "auto") {
+		return 0
+	}
+	if strings.HasSuffix(raw, "%") && cb > 0 {
+		if pct, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(raw, "%")), 64); err == nil {
+			return pct * cb / 100
+		}
+	}
+	if f, _, err := style.ParseLength(&n.Map, raw); err == nil {
+		return f
+	}
+	return 0
+}
+
+// borderWidth resolves a border side width (0 for none/hidden).
+func borderWidth(n *nodes.Node, side string) float64 {
+	if n == nil {
+		return 0
+	}
+	styleVal := strings.ToLower(strings.TrimSpace(n.Css("border-" + side + "-style")))
+	if styleVal == "" {
+		styleVal = strings.ToLower(strings.TrimSpace(n.Css("border-style")))
+	}
+	if styleVal == "" || styleVal == "none" || styleVal == "hidden" {
+		return 0
+	}
+	raw := strings.TrimSpace(n.Css("border-" + side + "-width"))
+	if raw == "" || raw == "medium" {
+		return 3
+	}
+	if raw == "thin" {
+		return 1
+	}
+	if raw == "thick" {
+		return 5
+	}
+	if f, _, err := style.ParseLength(&n.Map, raw); err == nil {
+		return f
+	}
+	return 0
+}
+
+// resolveEdges fills margin/padding/border for b against the containing block
+// width.
+func resolveEdges(b *Box, cb float64) {
+	n := b.Node
+	if n == nil {
+		return
+	}
+	if v, ok := explicitLength(n, "margin-top", cb); ok {
+		b.Margin[Top] = v
+	} else if isAuto(n.Css("margin-top")) {
+		b.Margin[Top] = 0
+	}
+	if v, ok := explicitLength(n, "margin-right", cb); ok {
+		b.Margin[Right] = v
+	}
+	if v, ok := explicitLength(n, "margin-bottom", cb); ok {
+		b.Margin[Bottom] = v
+	}
+	if v, ok := explicitLength(n, "margin-left", cb); ok {
+		b.Margin[Left] = v
+	}
+	for i, side := range []string{"top", "right", "bottom", "left"} {
+		b.Padding[i] = sideLength(n, "padding-"+side, cb)
+		b.Border[i] = borderWidth(n, side)
+	}
+}
+
+func isAuto(v string) bool {
+	v = strings.TrimSpace(v)
+	return v == "" || strings.EqualFold(v, "auto")
+}
+
+// Apply writes the computed geometry back to the DOM nodes so the geometry
+// APIs and hit testing can consume it.
+func Apply(b *Box) {
+	if b == nil {
+		return
+	}
+	if b.Node != nil {
+		rect := b.Rect
+		if b.Node.Type() == html.TextNode && len(b.Fragments) > 0 {
+			rect = unionRects(b.Fragments)
+		}
+		b.Node.Rectangular = rectValue{rect}
+		if len(b.Fragments) > 0 {
+			b.Node.LayoutFragments = append(b.Node.LayoutFragments[:0], b.Fragments...)
+		} else {
+			b.Node.LayoutFragments = nil
+		}
+	}
+	for _, c := range b.Children {
+		Apply(c)
+	}
+}
+
+type rectValue struct {
+	r image.Rectangle
+}
+
+func (r rectValue) Rect() image.Rectangle { return r.r }
+
+func unionRects(rs []image.Rectangle) image.Rectangle {
+	if len(rs) == 0 {
+		return image.Rectangle{}
+	}
+	u := rs[0]
+	for _, r := range rs[1:] {
+		u = u.Union(r)
+	}
+	return u
+}
+
+func (b *Box) translate(dx, dy int) {
+	b.Rect = b.Rect.Add(image.Pt(dx, dy))
+	b.Content = b.Content.Add(image.Pt(dx, dy))
+	for i := range b.Fragments {
+		b.Fragments[i] = b.Fragments[i].Add(image.Pt(dx, dy))
+	}
+	for _, c := range b.Children {
+		c.translate(dx, dy)
+	}
+}
+
+func (b *Box) setBorderBox(x, y int, w, h float64) {
+	b.Rect = image.Rect(x, y, x+int(math.Round(w)), y+int(math.Round(h)))
+	b.Content = image.Rect(
+		b.Rect.Min.X+int(math.Round(b.Border[Left]+b.Padding[Left])),
+		b.Rect.Min.Y+int(math.Round(b.Border[Top]+b.Padding[Top])),
+		b.Rect.Max.X-int(math.Round(b.Border[Right]+b.Padding[Right])),
+		b.Rect.Max.Y-int(math.Round(b.Border[Bottom]+b.Padding[Bottom])),
+	)
+}
+
+func (b *Box) borderWidth() float64 {
+	return b.Margin[Left] + b.Margin[Right] + b.Padding[Left] + b.Padding[Right] + b.Border[Left] + b.Border[Right]
+}
+
+func (b *Box) borderHeight() float64 {
+	return b.Padding[Top] + b.Padding[Bottom] + b.Border[Top] + b.Border[Bottom]
+}
+
+// collapseMargins implements the CSS 2.1 adjoining-margin rule for two
+// margins: the largest positive plus the smallest negative.
+func collapseMargins(a, b float64) float64 {
+	pos := math.Max(0, math.Max(a, b))
+	neg := math.Min(0, math.Min(a, b))
+	return pos + neg
+}
+
+// contentSize returns the max-content and min-content widths of b.
+func (b *Box) contentSize(m Measurer) (minW, maxW float64) {
+	if b.Kind == Text {
+		w, _ := m.Measure(b.Text, b.Node)
+		tokens := strings.Fields(b.Text)
+		longest := 0.0
+		for _, tok := range tokens {
+			if w, _ := m.Measure(tok, b.Node); w > longest {
+				longest = w
+			}
+		}
+		if strings.TrimSpace(b.Text) == "" {
+			return 0, 0
+		}
+		return longest, w
+	}
+	if b.Kind == Replaced && (b.IntrinsicW > 0 || b.IntrinsicH > 0) {
+		return b.IntrinsicW, b.IntrinsicW
+	}
+	if b.Kind == Inline || b.Kind == InlineBlock {
+		sum := 0.0
+		best := 0.0
+		for _, c := range b.Children {
+			mn, mx := c.contentSize(m)
+			sum += mx
+			if mn > best {
+				best = mn
+			}
+		}
+		return best, sum
+	}
+	maxChild := 0.0
+	first := true
+	for _, c := range b.Children {
+		mn, mx := c.contentSize(m)
+		if first || mx > maxChild {
+			maxChild = mx
+		}
+		if mn > maxChild {
+			maxChild = mn
+		}
+		first = false
+	}
+	return maxChild, maxChild
+}
+
+func joinText(a, b string) string {
+	if a == "" {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	return a + " " + b
+}
+
+// isSpace reports whether r is collapsible white space.
+func isSpace(r rune) bool {
+	return r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '\f'
+}
+
+func collapseSpaces(s string) string {
+	var b strings.Builder
+	prevSpace := true
+	for _, r := range s {
+		if isSpace(r) {
+			if prevSpace {
+				continue
+			}
+			b.WriteRune(' ')
+			prevSpace = true
+			continue
+		}
+		b.WriteRune(r)
+		prevSpace = false
+	}
+	return b.String()
+}
+
+func trimSpaceLeft(s string) string { return strings.TrimLeftFunc(s, unicode.IsSpace) }

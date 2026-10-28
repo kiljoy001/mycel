@@ -11,7 +11,11 @@ import (
 
 // EnableHeadlessMode swaps the Label factory with a mock implementation.
 // It returns a cleanup function to restore the original factory.
+// headlessMode records whether geometry should use the harness text metrics.
+var headlessMode bool
+
 func EnableHeadlessMode() func() {
+	headlessMode = true
 	original := NewLabelFunc
 	NewLabelFunc = func(t string, n *nodes.Node) duit.UI {
 		return &MockLabel{
@@ -21,6 +25,7 @@ func EnableHeadlessMode() func() {
 	}
 	return func() {
 		NewLabelFunc = original
+		headlessMode = false
 	}
 }
 

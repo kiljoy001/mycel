@@ -25,6 +25,11 @@ func (js *JS) scrollContentSize(n *nodes.Node) (int, int, bool) {
 	var walk func(*nodes.Node)
 	walk = func(cur *nodes.Node) {
 		for _, c := range cur.Children {
+			if c.Type() != html.ElementNode {
+				// Only element boxes create scrollable overflow; text and
+				// comments are contained by their block.
+				continue
+			}
 			if cw, ch, ok := elementBoxSize(c); ok {
 				for _, d := range parseInlineStyle(c.Attr("style")) {
 					switch d.prop {

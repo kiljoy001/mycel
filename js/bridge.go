@@ -2,6 +2,7 @@ package js
 
 import (
 	"encoding/base64"
+	"math"
 	"net/url"
 	"strconv"
 	"strings"
@@ -1529,7 +1530,7 @@ func (js *JS) findCaretHit(doc *nodes.Node, x, y float64) *caretHit {
 			width := float64(r.Dx())
 			off := 0
 			if width > 0 && len(text) > 0 {
-				off = int((x - float64(r.Min.X)) / (width / float64(len([]rune(text)))))
+				off = int(math.Round((x - float64(r.Min.X)) / (width / float64(len([]rune(text))))))
 			}
 			if off < 0 {
 				off = 0
@@ -1593,7 +1594,7 @@ func (js *JS) documentCaretPosition(call goja.FunctionCall, asRange bool) goja.V
 	obj.Set("offsetNode", js.wrapNode(hit.node))
 	obj.Set("offset", vm.ToValue(hit.offset))
 	obj.Set("getClientRect", func(call goja.FunctionCall) goja.Value {
-		return js.rangeBoundingRect(hit.node, hit.offset)
+		return js.rangeBoundingRectMode(hit.node, hit.offset, true)
 	})
 	return obj
 }
@@ -1614,6 +1615,12 @@ func (js *JS) newRangeFromCaret(container *nodes.Node, offset int) goja.Value {
 }
 
 func (js *JS) rangeBoundingRect(container *nodes.Node, offset int) goja.Value {
+	return js.rangeBoundingRectMode(container, offset, false)
+}
+
+// rangeBoundingRectMode computes a range rect. For a collapsed caret range the
+// rectangle is centred on the line box, matching caretRangeFromPoint.
+func (js *JS) rangeBoundingRectMode(container *nodes.Node, offset int, caret bool) goja.Value {
 	if container == nil {
 		return js.wrapDOMRect(0, 0, 0, 0)
 	}
@@ -1634,6 +1641,9 @@ func (js *JS) rangeBoundingRect(container *nodes.Node, offset int) goja.Value {
 		if len([]rune(text)) > 0 {
 			x += float64(r.Dx()) * float64(offset) / float64(len([]rune(text)))
 		}
+	}
+	if caret {
+		y += h / 2
 	}
 	return js.wrapDOMRect(x, y, 0, h)
 }

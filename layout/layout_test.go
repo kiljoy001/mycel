@@ -1,0 +1,241 @@
+package layout
+
+import (
+	"image"
+	"strings"
+	"testing"
+
+	"github.com/psilva261/mycel/nodes"
+	"github.com/psilva261/mycel/style"
+	"golang.org/x/net/html"
+)
+
+func nodeTree(t *testing.T, htm, extraCSS string) *nodes.Node {
+	t.Helper()
+	doc, err := html.Parse(strings.NewReader(htm))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	nm, err := style.FetchNodeMap(doc, style.AddOnCSS+"\n"+extraCSS)
+	if err != nil {
+		t.Fatalf("FetchNodeMap: %v", err)
+	}
+	return nodes.NewNodeTree(doc, style.Map{}, nm, nil)
+}
+
+func byID(t *testing.T, root *nodes.Node, id string) *nodes.Node {
+	t.Helper()
+	var found *nodes.Node
+	var walk func(*nodes.Node)
+	walk = func(n *nodes.Node) {
+		if found != nil {
+			return
+		}
+		if n.Attr("id") == id {
+			found = n
+			return
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	if found == nil {
+		t.Fatalf("no element with id %q", id)
+	}
+	return found
+}
+
+func layoutOf(t *testing.T, htm, extraCSS string, vp image.Point) *nodes.Node {
+	t.Helper()
+	root := nodeTree(t, htm, extraCSS)
+	LayoutDocument(root, vp)
+	return root
+}
+
+func TestBlockStacking(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=a></div><div id=b></div></body></html>`, `
+		* { margin: 0; padding: 0; }
+		#a, #b { height: 50px; background: red; }
+	`)
+	res := LayoutDocument(root, image.Pt(800, 600))
+	if res == nil {
+		t.Fatal("no layout")
+	}
+	a := byID(t, root, "a")
+	b := byID(t, root, "b")
+	if a.Rect().Min.Y != 0 {
+		t.Errorf("a.y = %d, want 0", a.Rect().Min.Y)
+	}
+	if got := a.Rect().Dy(); got != 50 {
+		t.Errorf("a.h = %d, want 50", got)
+	}
+	if b.Rect().Min.Y != 50 {
+		t.Errorf("b.y = %d, want 50", b.Rect().Min.Y)
+	}
+	if body := root.Find("body"); body != nil {
+		if got := body.Rect().Dy(); got != 100 {
+			t.Errorf("body.h = %d, want 100", got)
+		}
+	}
+}
+
+func TestMarginCollapsing(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=a></div><div id=b></div></body></html>`, `
+		* { padding: 0; }
+		html, body { margin: 0; }
+		#a, #b { height: 10px; margin: 20px 0; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	a := byID(t, root, "a")
+	b := byID(t, root, "b")
+	// a starts after its own 20px top margin.
+	if a.Rect().Min.Y != 20 {
+		t.Errorf("a.y = %d, want 20", a.Rect().Min.Y)
+	}
+	// Adjoining 20px margins collapse to 20px, not 40px.
+	if b.Rect().Min.Y != 50 {
+		t.Errorf("b.y = %d, want 50 (20 + 10 + collapsed 20)", b.Rect().Min.Y)
+	}
+}
+
+func TestInlineLineBoxes(t *testing.T) {
+	root := nodeTree(t, `<html><body><p id=p>aaaa aaaa aaaa aaaa</p></body></html>`, `
+		* { margin: 0; padding: 0; }
+		body { width: 100px; }
+		#p { margin: 0; padding: 0; font-family: ahem; font-size: 10px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	p := byID(t, root, "p")
+	if got := p.Rect().Dy(); got != 40 {
+		t.Errorf("p.h = %d, want 40 (2 lines of 20px)", got)
+	}
+	// The text node should have one fragment per line.
+	var text *nodes.Node
+	for _, c := range p.Children {
+		if c.Type() == html.TextNode {
+			text = c
+		}
+	}
+	if text == nil {
+		t.Fatal("no text node")
+	}
+	if got := len(text.LayoutFragments); got != 2 {
+		t.Errorf("text fragments = %d, want 2", got)
+	}
+	for i, r := range text.LayoutFragments {
+		if r.Min.Y != i*20 {
+			t.Errorf("fragment %d y = %d, want %d", i, r.Min.Y, i*20)
+		}
+		if r.Dx() != 90 {
+			t.Errorf("fragment %d width = %d, want 90", i, r.Dx())
+		}
+	}
+}
+
+func TestInlineBlockShrinkToFit(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=ib>abc</div></body></html>`, `
+		* { margin: 0; padding: 0; }
+		#ib { display: inline-block; font-family: ahem; font-size: 10px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	ib := byID(t, root, "ib")
+	if got := ib.Rect().Dx(); got != 30 {
+		t.Errorf("inline-block width = %d, want 30", got)
+	}
+	if got := ib.Rect().Dy(); got != 20 {
+		t.Errorf("inline-block height = %d, want 20", got)
+	}
+}
+
+func TestTextAlignCenter(t *testing.T) {
+	root := nodeTree(t, `<html><body><p id=p>aa</p></body></html>`, `
+		* { margin: 0; padding: 0; }
+		body { width: 100px; }
+		#p { margin: 0; padding: 0; font-family: ahem; font-size: 10px; line-height: 1; text-align: center; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	p := byID(t, root, "p")
+	var text *nodes.Node
+	for _, c := range p.Children {
+		if c.Type() == html.TextNode {
+			text = c
+		}
+	}
+	if text == nil || len(text.LayoutFragments) == 0 {
+		t.Fatal("no text fragments")
+	}
+	// 20px of text centered in 100px => starts at 40px.
+	if got := text.LayoutFragments[0].Min.X; got != 40 {
+		t.Errorf("text.x = %d, want 40", got)
+	}
+}
+
+func TestAnonymousBlockWrapping(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=d>before<div id=b>x</div>after</div></body></html>`, `
+		* { margin: 0; padding: 0; }
+		#d { width: 200px; font-family: ahem; font-size: 10px; }
+		#b { height: 20px; }
+	`)
+	res := LayoutDocument(root, image.Pt(800, 600))
+	if res == nil {
+		t.Fatal("no layout")
+	}
+	// Find the anonymous block that wraps the inline runs.
+	var anon []*Box
+	var walk func(*Box)
+	walk = func(b *Box) {
+		if b.Kind == AnonymousBlock {
+			anon = append(anon, b)
+		}
+		for _, c := range b.Children {
+			walk(c)
+		}
+	}
+	walk(res.Root)
+	if len(anon) != 2 {
+		t.Fatalf("anonymous blocks = %d, want 2", len(anon))
+	}
+	// "before" is 6 chars * 10px.
+	if got := anon[0].Rect.Dy(); got != 20 {
+		t.Errorf("first anonymous height = %d, want 20", got)
+	}
+}
+
+func TestReplacedImageFromAttributes(t *testing.T) {
+	root := nodeTree(t, `<html><body><img id=i width=40 height=30></body></html>`, `
+		* { margin: 0; padding: 0; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	i := byID(t, root, "i")
+	if got := i.Rect().Dx(); got != 40 {
+		t.Errorf("img width = %d, want 40", got)
+	}
+	if got := i.Rect().Dy(); got != 30 {
+		t.Errorf("img height = %d, want 30", got)
+	}
+}
+
+func TestDisplayNoneExcluded(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=a></div><div id=gone style="display:none">x</div><div id=b></div></body></html>`, `
+		* { margin: 0; padding: 0; }
+		#a, #b { height: 10px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	b := byID(t, root, "b")
+	if got := b.Rect().Min.Y; got != 10 {
+		t.Errorf("b.y = %d, want 10", got)
+	}
+}
+
+func TestCanLayout(t *testing.T) {
+	if root := nodeTree(t, `<html><body><div>x</div></body></html>`, ""); !CanLayout(root) {
+		t.Error("block/inline document should be layoutable")
+	}
+	if root := nodeTree(t, `<html><body><div style="display:flex">x</div></body></html>`, ""); CanLayout(root) {
+		t.Error("flex document should not use the box-tree engine yet")
+	}
+	if root := nodeTree(t, `<html><body><table><tr><td>x</td></tr></table></body></html>`, ""); CanLayout(root) {
+		t.Error("table document should not use the box-tree engine yet")
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/kjk/flex"
 	"github.com/mjl-/duit"
 	"github.com/psilva261/mycel/js"
+	"github.com/psilva261/mycel/layout"
 	"github.com/psilva261/mycel/nodes"
 	"github.com/psilva261/mycel/style"
 	"golang.org/x/net/html"
@@ -24,6 +25,19 @@ func (s SimpleRect) Rect() image.Rectangle {
 
 func init() {
 	js.LayoutHook = func(root *nodes.Node) {
+		// The box-tree engine handles pure block/inline documents with real
+		// margin collapsing and line boxes. Flex/grid/table content still goes
+		// through the Yoga-backed engine until those formatting contexts are
+		// migrated.
+		if layout.CanLayout(root) {
+			var measurer layout.Measurer = layout.DefaultMeasurer{}
+			if headlessMode {
+				measurer = layout.HarnessMeasurer{}
+			}
+			if res := layout.LayoutDocumentWith(root, image.Pt(style.WindowWidth, style.WindowHeight), measurer); res != nil {
+				return
+			}
+		}
 		fRoot := Flexify(root)
 		if fRoot == nil {
 			return

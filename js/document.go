@@ -1368,7 +1368,10 @@ func (js *JS) initRangePrototype(createProto func(string, *goja.Object) *goja.Ob
 		this := call.This.ToObject(vm)
 		container := js.unwrapNode(this.Get("__startContainer"))
 		offset := int(this.Get("__startOffset").ToInteger())
-		return js.rangeBoundingRect(container, offset)
+		endContainer := js.unwrapNode(this.Get("__endContainer"))
+		endOffset := int(this.Get("__endOffset").ToInteger())
+		caret := container == endContainer && offset == endOffset
+		return js.rangeBoundingRectMode(container, offset, caret)
 	})
 
 	rangeProto.Set("toString", func(call goja.FunctionCall) goja.Value {
