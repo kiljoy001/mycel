@@ -58,6 +58,8 @@ type JS struct {
 	currentScriptNode         *nodes.Node
 	lastParserScriptNode      *nodes.Node
 	renderBlockingTest        bool
+	layoutDirty               bool
+	layoutMu                  sync.Mutex
 	partialUpdatesTest        bool
 	designModes               map[*nodes.Node]string
 	overrideMu                sync.Mutex
@@ -217,6 +219,7 @@ func Start(f mycel.Fetcher, nt *nodes.Node, scripts ...string) (js *JS, resHtm s
 		timers:            make(map[int]*time.Timer),
 		Fetcher:           f,
 		ReadyState:        "loading",
+		layoutDirty:       true,
 		localStorage:      make(map[string]string),
 		sessionStorage:    make(map[string]string),
 		executedScripts:   make(map[*nodes.Node]bool),
@@ -360,7 +363,14 @@ func (js *JS) QueueJob(f func()) {
 // markDirty sends a non-blocking signal that the DOM has mutated
 // and the duit UI tree should be re-laid-out. The consumer
 // (browser.go) debounces this to avoid layout storms.
+func (js *JS) markLayoutDirty() {
+	js.layoutMu.Lock()
+	js.layoutDirty = true
+	js.layoutMu.Unlock()
+}
+
 func (js *JS) markDirty() {
+	js.markLayoutDirty()
 	js.stylesDirty = true
 	select {
 	case js.RelayoutChan <- struct{}{}:
@@ -545,6 +555,7 @@ func (js *JS) OnMutation(parent, child *nodes.Node, offset int, removal bool) {
 	}
 	js.maybeRefreshStylesForMutation(child)
 	js.maybeRefreshStylesForMutation(parent)
+	js.markLayoutDirty()
 }
 
 func (js *JS) OnCharacterDataModified(node *nodes.Node) {
@@ -560,6 +571,7 @@ func (js *JS) OnCharacterDataModified(node *nodes.Node) {
 			}
 		}
 	}
+	js.markLayoutDirty()
 }
 
 func (js *JS) isMutationObserversSuppressed() bool {

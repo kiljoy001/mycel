@@ -643,9 +643,17 @@ func (js *JS) utf16ToValue(u16 []uint16) goja.Value {
 }
 
 func (js *JS) ensureLayout() {
-	if LayoutHook != nil && js.Root != nil {
-		LayoutHook(js.Root)
+	if LayoutHook == nil || js.Root == nil {
+		return
 	}
+	js.layoutMu.Lock()
+	dirty := js.layoutDirty
+	js.layoutDirty = false
+	js.layoutMu.Unlock()
+	if !dirty {
+		return
+	}
+	LayoutHook(js.Root)
 }
 
 func cleanParseContext(context *html.Node) *html.Node {

@@ -303,6 +303,7 @@ func (js *JS) handleElementAttributeMutation(n *nodes.Node, attr string) {
 	}
 	tag := strings.ToLower(n.Data())
 	attr = strings.ToLower(attr)
+	js.markLayoutDirty()
 
 	if strings.HasPrefix(attr, "aria-") {
 		if m, ok := js.ariaSingle[n]; ok {

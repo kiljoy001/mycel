@@ -61,6 +61,75 @@ func (c *layoutContext) layoutRoot(b *Box, viewport image.Point) {
 			ch.translate(0, int(math.Round(v)))
 		}
 	}
+	c.positionOutOfFlow(b, image.Rect(0, 0, viewport.X, viewport.Y))
+}
+
+// positionOutOfFlow places absolutely positioned boxes against their nearest
+// positioned ancestor (or the viewport for fixed positioning) after the normal
+// flow has been positioned.
+func (c *layoutContext) positionOutOfFlow(b *Box, viewport image.Rectangle) {
+	if b == nil {
+		return
+	}
+	for _, ch := range b.Children {
+		if ch.Style.Position == "absolute" || ch.Style.Position == "fixed" {
+			staticX, staticY := float64(ch.Rect.Min.X), float64(ch.Rect.Min.Y)
+			cb := c.containingBlockFor(ch)
+			var cbRect image.Rectangle
+			if ch.Style.Position == "fixed" || cb == nil {
+				cbRect = viewport
+			} else {
+				cbRect = cb.Content
+			}
+			cbW := float64(cbRect.Dx())
+			cbH := float64(cbRect.Dy())
+			resetGeometry(ch)
+			c.layoutBlock(ch, cbW)
+			c.place(ch, 0, 0)
+			x, y := staticX, staticY
+			if v, ok := explicitLength(ch.Node, "left", cbW); ok {
+				x = float64(cbRect.Min.X) + v
+			} else if v, ok := explicitLength(ch.Node, "right", cbW); ok {
+				x = float64(cbRect.Max.X) - ch.borderW - v
+			}
+			if v, ok := explicitLength(ch.Node, "top", cbH); ok {
+				y = float64(cbRect.Min.Y) + v
+			} else if v, ok := explicitLength(ch.Node, "bottom", cbH); ok {
+				y = float64(cbRect.Max.Y) - ch.borderH - v
+			}
+			ch.translate(int(math.Round(x))-ch.Rect.Min.X, int(math.Round(y))-ch.Rect.Min.Y)
+			c.positionOutOfFlow(ch, viewport)
+			continue
+		}
+		c.positionOutOfFlow(ch, viewport)
+	}
+}
+
+// containingBlockFor returns the nearest positioned ancestor of b.
+func (c *layoutContext) containingBlockFor(b *Box) *Box {
+	for p := b.Parent; p != nil; p = p.Parent {
+		if p.Style.Position == "relative" || p.Style.Position == "absolute" || p.Style.Position == "sticky" {
+			return p
+		}
+	}
+	return nil
+}
+
+// resetGeometry clears computed geometry below b before a re-layout.
+func resetGeometry(b *Box) {
+	if b == nil {
+		return
+	}
+	b.Rect = image.Rectangle{}
+	b.Content = image.Rectangle{}
+	b.Fragments = nil
+	if b.Node != nil {
+		b.Node.Rectangular = nil
+		b.Node.LayoutFragments = nil
+	}
+	for _, ch := range b.Children {
+		resetGeometry(ch)
+	}
 }
 
 // layoutBlock resolves b's box and lays out its contents relative to its own

@@ -466,3 +466,60 @@ func TestWhiteSpacePreNoWrap(t *testing.T) {
 		t.Errorf("width = %d, want 60", got)
 	}
 }
+
+func TestAbsoluteUsesPositionedAncestor(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=cb><div id=mid><div id=abs></div></div></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#cb { position: relative; width: 200px; height: 100px; margin-left: 20px; margin-top: 10px; }
+		#mid { height: 50px; }
+		#abs { position: absolute; left: 30px; top: 40px; width: 10px; height: 10px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	cb := byID(t, root, "cb")
+	abs := byID(t, root, "abs")
+	if got, want := abs.Rect().Min.X, cb.Rect().Min.X+30; got != want {
+		t.Errorf("abs.x = %d, want %d", got, want)
+	}
+	if got, want := abs.Rect().Min.Y, cb.Rect().Min.Y+40; got != want {
+		t.Errorf("abs.y = %d, want %d", got, want)
+	}
+}
+
+func TestFixedUsesViewport(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=abs></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		body { margin-left: 50px; margin-top: 60px; }
+		#abs { position: fixed; left: 5px; top: 7px; width: 10px; height: 10px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	abs := byID(t, root, "abs")
+	if got := abs.Rect().Min.X; got != 5 {
+		t.Errorf("fixed x = %d, want 5", got)
+	}
+	if got := abs.Rect().Min.Y; got != 7 {
+		t.Errorf("fixed y = %d, want 7", got)
+	}
+}
+
+func TestRelativeOffsetDoesNotAffectFlow(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=a></div><div id=b></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#a { height: 10px; position: relative; left: 25px; top: 5px; }
+		#b { height: 10px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	a := byID(t, root, "a")
+	b := byID(t, root, "b")
+	if got := a.Rect().Min.X; got != 25 {
+		t.Errorf("a.x = %d, want 25", got)
+	}
+	if got := a.Rect().Min.Y; got != 5 {
+		t.Errorf("a.y = %d, want 5", got)
+	}
+	if got := b.Rect().Min.Y; got != 10 {
+		t.Errorf("b.y = %d, want 10 (relative offset must not affect flow)", got)
+	}
+}

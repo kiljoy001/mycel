@@ -49,6 +49,8 @@ const (
 // have no Node, and text is represented as its own box.
 type Box struct {
 	Node *nodes.Node
+	// Parent is the containing box in the layout tree.
+	Parent *Box
 	// MetricsNode supplies font metrics for anonymous boxes.
 	MetricsNode *nodes.Node
 	Kind        Kind
@@ -415,6 +417,9 @@ func build(n *nodes.Node) *Box {
 	if box.Kind == Block || box.Kind == AnonymousBlock || box.Kind == InlineBlock {
 		box.Children = wrapInlineRuns(box)
 	}
+	for _, c := range box.Children {
+		c.Parent = box
+	}
 	return box
 }
 
@@ -439,7 +444,7 @@ func wrapInlineRuns(parent *Box) []*Box {
 		if len(run) == 0 {
 			return
 		}
-		anon := &Box{Kind: AnonymousBlock, Style: parent.Style, MetricsNode: parent.Node}
+		anon := &Box{Kind: AnonymousBlock, Style: parent.Style, MetricsNode: parent.Node, Parent: parent}
 		anon.Children = run
 		// Anonymous boxes have no margins/padding/border.
 		out = append(out, anon)
