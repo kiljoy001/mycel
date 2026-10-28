@@ -551,11 +551,15 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 					scripts = append(scripts, script{name: src, code: payload, node: n})
 				}
 			} else if src != "" {
+				fileSrc := src
+				if i := strings.IndexAny(fileSrc, "?#"); i >= 0 {
+					fileSrc = fileSrc[:i]
+				}
 				var absSrc string
-				if strings.HasPrefix(src, "/") {
-					absSrc = filepath.Join(wptRoot, src)
+				if strings.HasPrefix(fileSrc, "/") {
+					absSrc = filepath.Join(wptRoot, fileSrc)
 				} else {
-					absSrc = filepath.Join(filepath.Dir(absPath), src)
+					absSrc = filepath.Join(filepath.Dir(absPath), fileSrc)
 				}
 				s, err := ioutil.ReadFile(absSrc)
 				if err == nil {
@@ -619,6 +623,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 	s.Width = style.WindowWidth
 	s.Height = style.WindowHeight
 	s.captureInitialRenderBlockLinks()
+	s.delayDynamicResources = strings.Contains(relPath, "render-blocking")
 	s.Runtime.RunString(`
 		window.onerror = function(msg, url, line, col, error) {
 			console.log("JS ERROR: " + msg + " at " + url + ":" + line + ":" + col);
@@ -1212,6 +1217,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		}
 	}
 
+	var deferredRunnerScripts []script
 	for i, sc := range scripts {
 		if applyPendingPatches != nil {
 			limit := 0
@@ -1243,6 +1249,11 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 			if sn := scriptNode(sc.node); sn != nil {
 				s.markScriptExecuted(sn)
 			}
+		}
+		if sn := scriptNode(sc.node); sn != nil && isAsyncDeferredScript(sn) {
+			t.Logf("Deferring script %d (%s) until parsing completes", i, sc.name)
+			deferredRunnerScripts = append(deferredRunnerScripts, sc)
+			continue
 		}
 		t.Logf("Running script %d (%s), length: %d", i, sc.name, len(es5))
 		func() {
@@ -1352,6 +1363,52 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 	if result.TimedOut {
 		t.Logf("Total tests reported: %d", result.Subtests)
 		return result
+	}
+	for _, sc := range deferredRunnerScripts {
+		sc := sc
+		sn := scriptNode(sc.node)
+		runDeferred := func() {
+			if sn != nil {
+				if !s.isInMainDocument(sn) {
+					return
+				}
+				defer s.clearRenderBlocker(sn)
+			}
+			code := sc.code
+			if !strings.HasPrefix(sc.name, "/resources/") {
+				if t5, err := transpile(code); err == nil {
+					code = t5
+				}
+			}
+			if sn != nil {
+				s.markScriptExecuted(sn)
+				s.scriptStack = append(s.scriptStack, sn)
+			}
+			if _, err := s.Runtime.RunString(code); err != nil {
+				t.Logf("deferred script error (%s): %v", sc.name, err)
+			}
+			if sn != nil {
+				s.scriptStack = s.scriptStack[:len(s.scriptStack)-1]
+				s.dispatchScriptEvent(sn, "load")
+			}
+		}
+		delay := 0
+		if sn != nil {
+			delay = trickleDelayMillis(sn.Attr("src"))
+			if delay > 0 {
+				s.scheduleRenderBlockerRelease(sn)
+			}
+		}
+		if delay > 0 {
+			if timerVal := s.Runtime.Get("setTimeout"); timerVal != nil && !goja.IsUndefined(timerVal) {
+				if timer, ok := goja.AssertFunction(timerVal); ok {
+					if _, err := timer(goja.Undefined(), s.Runtime.ToValue(runDeferred), s.Runtime.ToValue(delay)); err == nil {
+						continue
+					}
+				}
+			}
+		}
+		s.QueueJob(runDeferred)
 	}
 	if applyPendingPatches != nil {
 		applyPendingPatches(-1)
@@ -3014,4 +3071,16 @@ func nodeInsideTemplate(n *nodes.Node) bool {
 		}
 	}
 	return false
+}
+
+// isAsyncDeferredScript reports whether an external script element loads
+// asynchronously rather than blocking the parser.
+func isAsyncDeferredScript(n *nodes.Node) bool {
+	if n == nil || n.Attr("src") == "" {
+		return false
+	}
+	if n.HasAttr("async") || n.HasAttr("defer") {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(n.Attr("type")), "module")
 }

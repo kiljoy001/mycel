@@ -4354,6 +4354,8 @@ func (js *JS) initBlockingAttributes() {
 					n := js.unwrapNode(call.This)
 					if n != nil {
 						n.SetAttr("blocking", call.Argument(0).String())
+						call.This.ToObject(vm).Set("__blockingList", goja.Undefined())
+						js.handleElementAttributeMutation(n, "blocking")
 					}
 					return goja.Undefined()
 				}), goja.FLAG_TRUE, goja.FLAG_TRUE)

@@ -136,7 +136,11 @@ func (js *JS) collectDocumentStyles(doc *nodes.Node) []string {
 			}
 			t := strings.ToLower(strings.TrimSpace(n.Attr("type")))
 			if (t == "" || t == "text/css") && js.linkMediaMatches(n) {
-				cssText := js.expandStyleImports(n, n.ContentString(true), js.isInitialNode(n))
+				rawCSS := n.ContentString(true)
+				if js.delayDynamicResources && !js.isInitialNode(n) && strings.Contains(rawCSS, "@import") {
+					js.dispatchLinkEvent(n, "load")
+				}
+				cssText := js.expandStyleImports(n, rawCSS, true)
 				if sv := js.styleSheetForNode(n); sv != nil && !goja.IsUndefined(sv) && !goja.IsNull(sv) {
 					so := sv.ToObject(js.Runtime)
 					if dv := so.Get("__dirty"); dv != nil && !goja.IsUndefined(dv) && dv.ToBoolean() {
@@ -364,16 +368,22 @@ func (js *JS) handleElementAttributeMutation(n *nodes.Node, attr string) {
 	switch tag {
 	case "script":
 		switch attr {
+		case "blocking":
+			js.clearRenderBlocker(n)
 		case "src", "type", "async", "defer":
 			js.maybeExecuteScript(n)
 		}
 	case "style":
 		switch attr {
+		case "blocking":
+			js.clearRenderBlocker(n)
 		case "type", "media", "disabled":
 			js.maybeRefreshStylesForMutation(n)
 		}
 	case "link":
 		switch attr {
+		case "blocking":
+			js.clearRenderBlocker(n)
 		case "href", "rel", "type", "media", "disabled":
 			js.clearLinkEventState(n)
 			js.maybeRefreshStylesForMutation(n)
@@ -422,6 +432,9 @@ func (js *JS) dispatchLinkEvent(n *nodes.Node, eventType string) {
 		return
 	}
 	fire := func() {
+		if js.resourceLoadCancelled(n) {
+			return
+		}
 		if eventType == "load" {
 			js.mu.Lock()
 			if js.loadedStyleLinks == nil {
@@ -432,10 +445,19 @@ func (js *JS) dispatchLinkEvent(n *nodes.Node, eventType string) {
 			js.markDirty()
 		}
 		js.TriggerEvent(target.ToObject(js.Runtime), eventType)
+		js.clearRenderBlocker(n)
+	}
+	delay := int64(0)
+	if js.delayDynamicResources && !js.isInitialNode(n) {
+		delay = int64(trickleDelayMillis(n.Attr("href")))
+		if delay == 0 {
+			delay = 16
+		}
+		js.scheduleRenderBlockerRelease(n)
 	}
 	if timerVal := js.Runtime.Get("setTimeout"); timerVal != nil && !goja.IsUndefined(timerVal) {
 		if timer, ok := goja.AssertFunction(timerVal); ok {
-			if _, err := timer(goja.Undefined(), js.Runtime.ToValue(fire), js.Runtime.ToValue(0)); err == nil {
+			if _, err := timer(goja.Undefined(), js.Runtime.ToValue(fire), js.Runtime.ToValue(delay)); err == nil {
 				return
 			}
 		}

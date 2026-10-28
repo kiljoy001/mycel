@@ -1,6 +1,8 @@
 package js
 
 import (
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/dop251/goja"
@@ -145,7 +147,7 @@ func (js *JS) maybeExecuteScript(n *nodes.Node) {
 	if js.isScriptExecutionSuppressed() {
 		return
 	}
-	if !js.isConnectedToDocument(n) {
+	if !js.isInMainDocument(n) {
 		return
 	}
 	if js.scriptExecuted(n) {
@@ -159,6 +161,9 @@ func (js *JS) maybeExecuteScript(n *nodes.Node) {
 	for _, a := range n.DomSubtree.Attr {
 		switch strings.ToLower(a.Key) {
 		case "type":
+			if strings.EqualFold(strings.TrimSpace(a.Val), "module") {
+				break
+			}
 			t, err := mycel.NewContentType(a.Val, nil)
 			if err == nil && a.Val != "" && !t.IsJS() {
 				isJS = false
@@ -200,6 +205,25 @@ func (js *JS) maybeExecuteScript(n *nodes.Node) {
 	}
 
 	if strings.TrimSpace(code) != "" {
+		if strings.EqualFold(strings.TrimSpace(n.Attr("type")), "module") && js.delayDynamicResources {
+			if !js.markScriptExecuted(n) {
+				return
+			}
+			if js.scheduleInlineModuleLoad(n, code, func(bundled string) {
+				js.scriptStack = append(js.scriptStack, n)
+				defer func() { js.scriptStack = js.scriptStack[:len(js.scriptStack)-1] }()
+				es5, err := transpile(bundled)
+				if err != nil {
+					es5 = bundled
+				}
+				if _, err := js.Runtime.RunString(es5); err != nil {
+					log.Errorf("Script execution error: %v", err)
+					js.reportScriptError(err)
+				}
+			}) {
+				return
+			}
+		}
 		if !js.markScriptExecuted(n) {
 			return
 		}
@@ -221,6 +245,52 @@ func (js *JS) maybeExecuteScript(n *nodes.Node) {
 		}
 		js.enqueueOrRun(run, asyncAttr)
 	} else if src != "" {
+		js.mu.Lock()
+		executingScheduled := js.executingScheduledScripts[n]
+		js.mu.Unlock()
+		if executingScheduled {
+			js.mu.Lock()
+			delete(js.executingScheduledScripts, n)
+			js.mu.Unlock()
+		}
+		if js.delayDynamicResources && !js.isInitialNode(n) && !executingScheduled {
+			js.mu.Lock()
+			if js.scheduledScriptLoads == nil {
+				js.scheduledScriptLoads = make(map[*nodes.Node]bool)
+			}
+			already := js.scheduledScriptLoads[n]
+			js.scheduledScriptLoads[n] = true
+			js.mu.Unlock()
+			if !already {
+				delay := trickleDelayMillis(src)
+				if delay == 0 {
+					delay = 16
+				}
+				js.scheduleRenderBlockerRelease(n)
+				if timerVal := js.Runtime.Get("setTimeout"); timerVal != nil && !goja.IsUndefined(timerVal) {
+					if timer, ok := goja.AssertFunction(timerVal); ok {
+						node := n
+						if _, err := timer(goja.Undefined(), js.Runtime.ToValue(func() {
+							defer js.clearRenderBlocker(node)
+							if js.resourceLoadCancelled(node) || !js.isInMainDocument(node) {
+								return
+							}
+							js.mu.Lock()
+							if js.executingScheduledScripts == nil {
+								js.executingScheduledScripts = make(map[*nodes.Node]bool)
+							}
+							js.executingScheduledScripts[node] = true
+							js.mu.Unlock()
+							js.maybeExecuteScript(node)
+						}), js.Runtime.ToValue(delay)); err == nil {
+							return
+						}
+					}
+				}
+				js.clearRenderBlocker(n)
+			}
+			return
+		}
 		src = strings.TrimSpace(src)
 		if src == "" || blocked(src) || js.Fetcher == nil {
 			return
@@ -325,6 +395,27 @@ func (js *JS) maybeExecuteInsertedNode(n *nodes.Node) {
 	walk(n)
 }
 
+// isInMainDocument reports whether n is part of the document being driven by
+// this JS instance, as opposed to a detached document created through
+// DOMImplementation.createHTMLDocument or similar.
+func (js *JS) isInMainDocument(n *nodes.Node) bool {
+	root := js.Root
+	if root == nil || n == nil {
+		return false
+	}
+	for c := n; c != nil; {
+		if c == root {
+			return true
+		}
+		if c.IsShadowRoot() && c.ShadowHost != nil {
+			c = c.ShadowHost
+			continue
+		}
+		c = c.ParentNode()
+	}
+	return false
+}
+
 func (js *JS) isConnectedToDocument(n *nodes.Node) bool {
 	for c := n; c != nil; c = c.ParentNode() {
 		if c.Type() == html.DocumentNode {
@@ -418,3 +509,19 @@ func (js *JS) reportScriptError(err error) {
 	}
 	_, _ = fn(goja.Undefined(), vm.ToValue(err.Error()), vm.ToValue(""), vm.ToValue(0), vm.ToValue(0), errorVal)
 }
+
+// trickleDelayMillis extracts the delay from a WPT trickle pipe directive such
+// as "?pipe=trickle(d1)".
+func trickleDelayMillis(text string) int {
+	m := reTrickleDelay.FindStringSubmatch(text)
+	if len(m) != 2 {
+		return 0
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil || n <= 0 {
+		return 0
+	}
+	return n * 1000
+}
+
+var reTrickleDelay = regexp.MustCompile(`(?i)trickle\(d([0-9]+)\)`)

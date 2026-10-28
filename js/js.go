@@ -59,6 +59,12 @@ type JS struct {
 	lastParserScriptNode      *nodes.Node
 	renderBlockingTest        bool
 	partialUpdatesTest        bool
+	delayDynamicResources     bool
+	scheduledScriptLoads      map[*nodes.Node]bool
+	executingScheduledScripts map[*nodes.Node]bool
+	pendingRenderBlockers     int
+	renderBlockerNodes        map[*nodes.Node]bool
+	cancelledResourceLoads    map[*nodes.Node]bool
 	elementStreams            map[*nodes.Node]*elementStreamState
 	initialBlockTargets       map[*nodes.Node]string
 	initialBlockTargetNodes   map[*nodes.Node]*nodes.Node
@@ -162,6 +168,9 @@ func (js *JS) CompleteLoading() {
 	// Soon after, complete
 	go func() {
 		time.Sleep(100 * time.Millisecond) // Give it some time
+		for js.hasPendingRenderBlockers() {
+			time.Sleep(5 * time.Millisecond)
+		}
 		js.mu.Lock()
 		js.ReadyState = "complete"
 		js.mu.Unlock()
@@ -525,7 +534,9 @@ func (js *JS) OnMutation(parent, child *nodes.Node, offset int, removal bool) {
 	// mutation can change the visible (in-scope) members.
 	js.ariaListCache = nil
 
-	if !removal {
+	if removal {
+		js.cancelResourceLoads(child)
+	} else {
 		js.maybeExecuteInsertedNode(child)
 	}
 	js.maybeRefreshStylesForMutation(child)
