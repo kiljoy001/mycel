@@ -52,6 +52,9 @@ type JS struct {
 	reportingError            bool
 	firstPaintTime            float64
 	elementRendered           func(*nodes.Node) bool
+	parseVisibilityActive     bool
+	parseVisibilityBoundary   *nodes.Node
+	renderBlockingTest        bool
 	OnSubmit                  func(form, submitter *nodes.Node)
 	Width                     int
 	Height                    int

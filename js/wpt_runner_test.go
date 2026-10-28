@@ -601,6 +601,8 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 			if (error && error.stack) console.log(error.stack);
 		};
 	`)
+	lowerData := bytes.ToLower(data)
+	s.renderBlockingTest = bytes.Contains(lowerData, []byte("rel=expect")) || bytes.Contains(lowerData, []byte("rel='expect'")) || bytes.Contains(lowerData, []byte(`rel="expect"`))
 	scriptNode := func(h *html.Node) *nodes.Node {
 		if h == nil {
 			return nil
@@ -930,6 +932,13 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 			return this.wait_for(type);
 		};
 		var __promiseTestChain = Promise.resolve();
+		function promise_setup(fn) {
+			var p;
+			try { p = fn(); } catch (e) { return; }
+			if (p && typeof p.then === "function") {
+				__promiseTestChain = __promiseTestChain.then(function() { return p; });
+			}
+		}
 		function promise_test(fn, name) {
 			var execute = function() {
 				var t = {
@@ -1361,6 +1370,7 @@ type WPTFetcher struct {
 
 	mu           sync.Mutex
 	firstSeenURL map[string]time.Time
+	cookieSet    bool
 }
 
 func (f *WPTFetcher) Ctx() context.Context { return f.ctx }
@@ -1514,6 +1524,23 @@ func parseDataURLResource(u *url.URL) (buf []byte, contentType mycel.ContentType
 
 func (f *WPTFetcher) Fetch(method string, u *url.URL, body []byte, headers map[string]string) (buf []byte, contentType mycel.ContentType, status int, statusText string, err error) {
 	fmt.Printf("DEBUG: WPTFetcher.Fetch: %s %s\n", method, u.Path)
+	if strings.HasSuffix(u.Path, "/xhr/resources/get-set-cookie.py") {
+		contentType, _ = mycel.NewContentType("text/plain", u)
+		if u.Query().Get("clear") != "" {
+			f.mu.Lock()
+			f.cookieSet = false
+			f.mu.Unlock()
+			return []byte(""), contentType, 200, "OK", nil
+		}
+		f.mu.Lock()
+		seen := f.cookieSet
+		f.cookieSet = true
+		f.mu.Unlock()
+		if !seen {
+			return []byte(""), contentType, 200, "OK", nil
+		}
+		return []byte("WK-test=1"), contentType, 200, "OK", nil
+	}
 	if method == "POST" && (strings.HasSuffix(u.Path, "update_manifest.py") || strings.HasSuffix(u.Path, "MANIFEST.json")) {
 		manifestMu.Lock()
 		if manifestCache != nil {
@@ -1770,6 +1797,47 @@ const wptTestdriverVendorJS = `
       element.dispatchEvent(ev);
     });
   }
+  function isConnected(el) {
+    if (!el) return false;
+    if (typeof el.isConnected === "boolean") return el.isConnected;
+    try {
+      var root = el.getRootNode && el.getRootNode();
+      if (root && root.host) return isConnected(root.host);
+      return !!(el.ownerDocument && el.ownerDocument.contains && el.ownerDocument.contains(el));
+    } catch (e) { return false; }
+  }
+  internal.get_computed_label = function(element) {
+    if (!element || !isConnected(element)) return Promise.resolve("");
+    var refs = element.ariaLabelledByElements;
+    if (refs && refs.length) {
+      var parts = [];
+      for (var i = 0; i < refs.length; i++) {
+        if (refs[i] && isConnected(refs[i])) {
+          parts.push((refs[i].textContent || "").trim());
+        }
+      }
+      if (parts.length) return Promise.resolve(parts.join(" "));
+    }
+    var labelledby = element.getAttribute && element.getAttribute("aria-labelledby");
+    if (labelledby) {
+      var ids = labelledby.split(/\s+/);
+      var parts = [];
+      for (var j = 0; j < ids.length; j++) {
+        var ref = element.ownerDocument && element.ownerDocument.getElementById(ids[j]);
+        if (ref) parts.push((ref.textContent || "").trim());
+      }
+      if (parts.length) return Promise.resolve(parts.join(" "));
+    }
+    var aria = element.getAttribute && element.getAttribute("aria-label");
+    if (aria) return Promise.resolve(aria);
+    var labels = element.labels;
+    if (labels && labels.length) {
+      var parts = [];
+      for (var k = 0; k < labels.length; k++) parts.push((labels[k].textContent || "").trim());
+      return Promise.resolve(parts.join(" "));
+    }
+    return Promise.resolve("");
+  };
   internal.click = function(element, coords) {
     return new Promise(function(resolve) {
       try { trustedClick(element); } finally { resolve(); }

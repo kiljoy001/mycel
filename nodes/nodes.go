@@ -1301,7 +1301,11 @@ func FromHTML(h *html.Node) *Node {
 	n.Wrappable = h.Type == html.TextNode || h.Data == "span"
 
 	for c := h.FirstChild; c != nil; c = c.NextSibling {
-		n.AppendChild(FromHTML(c))
+		child := FromHTML(c)
+		if child != nil {
+			child.parent = n
+			n.Children = append(n.Children, child)
+		}
 	}
 	return n
 }

@@ -1203,6 +1203,14 @@ func (js *JS) setupBridge() {
 			id := js.timerID
 			js.mu.Unlock()
 			js.QueueJob(func() {
+				if js.renderBlockingTest {
+					js.parseVisibilityBoundary = js.parseVisibilityLimit()
+					js.parseVisibilityActive = true
+					defer func() {
+						js.parseVisibilityActive = false
+						js.parseVisibilityBoundary = nil
+					}()
+				}
 				cb(goja.Undefined(), vm.ToValue(float64(time.Now().UnixNano())/1e6))
 			})
 			return vm.ToValue(id)

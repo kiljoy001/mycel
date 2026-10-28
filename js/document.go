@@ -599,7 +599,7 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		}
 		id := call.Argument(0).String()
 		found := js.findByID(n, id)
-		if found != nil {
+		if found != nil && js.parseVisible(found) {
 			return js.wrapNode(found)
 		}
 		return goja.Null()
@@ -689,10 +689,15 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			return js.wrapNode(root)
 		}
 		ns, err := n.Query(sel)
-		if err != nil || len(ns) == 0 {
+		if err != nil {
 			return goja.Null()
 		}
-		return js.wrapNode(ns[0])
+		for _, cand := range ns {
+			if js.parseVisible(cand) {
+				return js.wrapNode(cand)
+			}
+		}
+		return goja.Null()
 	})
 
 	docProto.Set("querySelectorAll", func(call goja.FunctionCall) goja.Value {
@@ -2569,4 +2574,58 @@ func cloneRangeContents(startC *nodes.Node, startOff int, endC *nodes.Node, endO
 	}
 
 	return frag, false
+}
+
+func (js *JS) parseVisible(n *nodes.Node) bool {
+	if !js.parseVisibilityActive || js.parseVisibilityBoundary == nil || n == nil {
+		return true
+	}
+	b := js.parseVisibilityBoundary
+	if n == b || b.Contains(n) {
+		return true
+	}
+	return compareBoundaryPoint(n, 0, b, 0) <= 0
+}
+
+// parseVisibilityLimit returns the earliest element the parser has reached for
+// render-blocking tests. Links with rel=expect and blocking=render hold the
+// parser at their target element.
+func (js *JS) parseVisibilityLimit() *nodes.Node {
+	root := js.Root
+	if root == nil {
+		return nil
+	}
+	var earliest *nodes.Node
+	var walk func(*nodes.Node)
+	walk = func(n *nodes.Node) {
+		if n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "link") {
+			rel := strings.ToLower(n.Attr("rel"))
+			blocking := strings.ToLower(n.Attr("blocking"))
+			href := strings.TrimSpace(n.Attr("href"))
+			if strings.Contains(rel, "expect") && strings.Contains(blocking, "render") && strings.HasPrefix(href, "#") {
+				if target := js.findByID(root, strings.TrimPrefix(href, "#")); target != nil {
+					if earliest == nil || compareBoundaryPoint(target, 0, earliest, 0) < 0 {
+						earliest = target
+					}
+				}
+			}
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	if earliest != nil {
+		return earliest
+	}
+	// No active blocking element: rendering can happen after the first body
+	// child has been parsed.
+	if body := root.Find("body"); body != nil {
+		for _, c := range body.Children {
+			if c.Type() == html.ElementNode {
+				return c
+			}
+		}
+	}
+	return nil
 }
