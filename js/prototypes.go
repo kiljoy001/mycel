@@ -38,6 +38,7 @@ func (js *JS) initPrototypes() {
 					}
 					instance.Set("__node", vm.ToValue(n))
 					js.nodeCache[n] = instance
+					js.defineDocumentLocation(instance, n)
 					if name == "Document" || name == "XMLDocument" {
 						instance.Set("_isXMLDocument", true)
 					}
@@ -78,6 +79,7 @@ func (js *JS) initPrototypes() {
 	js.initFormValidation()
 	js.initBlockingAttributes()
 	js.initDocumentPrototype(createProto)
+	js.initDocumentExtras()
 	js.initDocumentFragmentPrototype(createProto)
 	js.initShadowRootPrototype(createProto)
 	js.initCharacterDataPrototype(createProto)

@@ -376,6 +376,7 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 			} else {
 				obj.SetPrototype(js.protos["Document"])
 			}
+			js.defineDocumentLocation(obj, n)
 		}
 	case n.Type() == html.NodeType(12):
 		obj.SetPrototype(js.protos["CDATASection"])
@@ -2265,4 +2266,43 @@ func (js *JS) handleSubtreeAdoption(root *nodes.Node, oldDoc *nodes.Node) {
 	}
 	walk(root)
 	js.refreshDocumentStyles()
+}
+
+// defineDocumentLocation installs the [LegacyUnforgeable] location attribute as
+// an own accessor on a Document instance.
+func (js *JS) defineDocumentLocation(obj *goja.Object, n *nodes.Node) {
+	vm := js.Runtime
+	getter := func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil || n.Type() != html.DocumentNode {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		if loc := vm.Get("location"); loc != nil && !goja.IsUndefined(loc) && !goja.IsNull(loc) {
+			return loc
+		}
+		return goja.Null()
+	}
+	setter := func(call goja.FunctionCall) goja.Value {
+		d := js.unwrapNode(call.This)
+		if d == nil || d.Type() != html.DocumentNode {
+			panic(vm.NewTypeError("Illegal invocation"))
+		}
+		loc := vm.Get("location")
+		if loc == nil || goja.IsUndefined(loc) || goja.IsNull(loc) {
+			return goja.Undefined()
+		}
+		loc.ToObject(vm).Set("href", toUSVString(call.Argument(0).String()))
+		return goja.Undefined()
+	}
+	getterVal := vm.ToValue(getter)
+	getterObj := getterVal.ToObject(vm)
+	getterObj.DefineDataProperty("name", vm.ToValue("get location"), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	getterObj.DefineDataProperty("length", vm.ToValue(0), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	setterVal := vm.ToValue(setter)
+	setterObj := setterVal.ToObject(vm)
+	setterObj.DefineDataProperty("name", vm.ToValue("set location"), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	setterObj.DefineDataProperty("length", vm.ToValue(1), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	if err := obj.DefineAccessorProperty("location", getterVal, setterVal, goja.FLAG_FALSE, goja.FLAG_TRUE); err != nil {
+		return
+	}
 }

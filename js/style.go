@@ -2928,9 +2928,16 @@ func autoTextDirectionNode(n *nodes.Node, root bool) string {
 	if n.Type() != html.ElementNode {
 		return ""
 	}
-	switch strings.ToLower(n.Data()) {
-	case "script", "style", "textarea", "template", "bdi", "input":
-		return ""
+	tag := strings.ToLower(n.Data())
+	if tag == "bdi" {
+		if !root {
+			return ""
+		}
+	} else {
+		switch tag {
+		case "script", "style", "textarea", "template", "input":
+			return ""
+		}
 	}
 	if !root && n.HasAttr("dir") {
 		return ""

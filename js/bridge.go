@@ -322,6 +322,37 @@ func (js *JS) setupBridge() {
 	}
 	window.Set("CSS", vm.Get("CSS"))
 
+	// Model Window as the global platform object: the global object is an
+	// instance of the Window interface, so its prototype is Window.prototype
+	// and its class string is [object Window].
+	windowPropertiesProto := vm.NewObject()
+	if et := js.protos["EventTarget"]; et != nil {
+		windowPropertiesProto.SetPrototype(et)
+	}
+	symToStringTag := vm.Get("Symbol").ToObject(vm).Get("toStringTag")
+	if sym, ok := symToStringTag.(*goja.Symbol); ok {
+		windowPropertiesProto.SetSymbol(sym, vm.ToValue("WindowProperties"))
+	}
+	windowProtoTarget := vm.NewObject()
+	windowProtoTarget.SetPrototype(windowPropertiesProto)
+	windowCtorValue, _ := vm.RunString("(function Window() { throw new TypeError('Illegal constructor'); })")
+	windowCtor := windowCtorValue.ToObject(vm)
+	windowProtoTarget.DefineDataProperty("constructor", windowCtor, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	windowProto := windowProtoTarget
+	makeProxyVal, _ := vm.RunString("(function(t) { return new Proxy(t, { setPrototypeOf: function(target, value) { return Object.getPrototypeOf(target) === value; } }); })")
+	if makeProxy, ok := goja.AssertFunction(makeProxyVal); ok {
+		if pv, err := makeProxy(goja.Undefined(), windowProtoTarget); err == nil {
+			windowProto = pv.ToObject(vm)
+		}
+	}
+	windowCtor.DefineDataProperty("prototype", windowProto, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE)
+	windowCtor.SetPrototype(vm.Get("EventTarget").ToObject(vm))
+	window.DefineDataProperty("Window", windowCtor, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	window.SetPrototype(windowProto)
+	if sym, ok := symToStringTag.(*goja.Symbol); ok {
+		window.SetSymbol(sym, vm.ToValue("Window"))
+	}
+
 	window.Set("Event", vm.Get("Event"))
 	window.Set("CustomEvent", vm.Get("CustomEvent"))
 	window.Set("UIEvent", vm.Get("UIEvent"))
@@ -784,7 +815,6 @@ func (js *JS) setupBridge() {
 	vm.Set("location", location)
 	window.Set("origin", location.Get("origin"))
 	window.Set("self", window)
-	doc.Set("location", location)
 	if js.Document != nil {
 		js.Document.Set("__location", location)
 	}

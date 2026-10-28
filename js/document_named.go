@@ -187,6 +187,13 @@ func (js *JS) wrapDocumentNamedAccess(target *goja.Object) *goja.Object {
 	proxyCtor, _ := goja.AssertConstructor(vm.Get("Proxy"))
 	handler := vm.NewObject()
 
+	locationValue := func() goja.Value {
+		if loc := vm.Get("location"); loc != nil && !goja.IsUndefined(loc) && !goja.IsNull(loc) {
+			return loc
+		}
+		return goja.Null()
+	}
+
 	handler.Set("get", func(call goja.FunctionCall) goja.Value {
 		t := call.Argument(0).ToObject(vm)
 		propVal := call.Argument(1)
@@ -194,6 +201,9 @@ func (js *JS) wrapDocumentNamedAccess(target *goja.Object) *goja.Object {
 			return t.GetSymbol(sym)
 		}
 		prop := propVal.String()
+		if prop == "location" {
+			return locationValue()
+		}
 		if val := t.Get(prop); val != nil && !goja.IsUndefined(val) {
 			return val
 		}
@@ -207,6 +217,9 @@ func (js *JS) wrapDocumentNamedAccess(target *goja.Object) *goja.Object {
 			return vm.ToValue(t.GetSymbol(sym) != nil)
 		}
 		prop := propVal.String()
+		if prop == "location" {
+			return vm.ToValue(true)
+		}
 		if val := t.Get(prop); val != nil && !goja.IsUndefined(val) {
 			return vm.ToValue(true)
 		}
@@ -221,6 +234,10 @@ func (js *JS) wrapDocumentNamedAccess(target *goja.Object) *goja.Object {
 			seen[k] = true
 			keys = append(keys, vm.ToValue(k))
 		}
+		if !seen["location"] {
+			seen["location"] = true
+			keys = append(keys, vm.ToValue("location"))
+		}
 		for _, k := range js.documentNamedNames() {
 			if !seen[k] {
 				seen[k] = true
@@ -233,6 +250,14 @@ func (js *JS) wrapDocumentNamedAccess(target *goja.Object) *goja.Object {
 	handler.Set("getOwnPropertyDescriptor", func(call goja.FunctionCall) goja.Value {
 		t := call.Argument(0).ToObject(vm)
 		prop := call.Argument(1).String()
+		if prop == "location" {
+			desc := vm.NewObject()
+			getter := vm.ToValue(func(goja.FunctionCall) goja.Value { return locationValue() })
+			desc.Set("get", getter)
+			desc.Set("enumerable", true)
+			desc.Set("configurable", false)
+			return desc
+		}
 		if v := js.documentNamedLookup(prop); v != nil && !goja.IsUndefined(v) {
 			desc := vm.NewObject()
 			desc.Set("value", v)
@@ -247,9 +272,31 @@ func (js *JS) wrapDocumentNamedAccess(target *goja.Object) *goja.Object {
 		if desc == nil {
 			return goja.Undefined()
 		}
+		if prop == "location" {
+			// The [LegacyUnforgeable] location attribute must appear
+			// non-configurable. goja cannot report a non-configurable accessor
+			// through a proxy trap, so the target keeps it configurable and the
+			// trap reports it as unforgeable.
+			d := desc.ToObject(vm)
+			mirrored := vm.NewObject()
+			mirrored.Set("get", d.Get("get"))
+			if set := d.Get("set"); set != nil && !goja.IsUndefined(set) {
+				mirrored.Set("set", set)
+			}
+			mirrored.Set("enumerable", true)
+			mirrored.Set("configurable", false)
+			return mirrored
+		}
 		return desc
 	})
 
+	// The proxy reports the unforgeable location attribute itself; goja cannot
+	// mirror a non-configurable accessor from the target.
+	if gopd, ok := goja.AssertFunction(vm.Get("Object").ToObject(vm).Get("getOwnPropertyDescriptor")); ok {
+		if d, err := gopd(goja.Undefined(), target, vm.ToValue("location")); err == nil && d != nil && !goja.IsUndefined(d) && !goja.IsNull(d) {
+			target.Delete("location")
+		}
+	}
 	p, err := proxyCtor(nil, target, handler)
 	if err != nil {
 		return target

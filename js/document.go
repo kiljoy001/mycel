@@ -648,6 +648,12 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		if n == nil {
 			panic(vm.NewTypeError("Value of 'this' is not a Document"))
 		}
+		if len(call.Arguments) == 0 {
+			panic(vm.NewTypeError("getElementsByName: 1 argument required"))
+		}
+		if len(call.Arguments) == 0 {
+			panic(vm.NewTypeError("getElementsByName: 1 argument required"))
+		}
 		name := call.Argument(0).String()
 		return js.wrapLiveFilteredNodeList(n, func(c *nodes.Node) bool {
 			return c.Type() == html.ElementNode && htmlElementNS(c) && c.Attr("name") == name

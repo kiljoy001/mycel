@@ -20,6 +20,7 @@ type elementStreamState struct {
 	appendMode bool
 	runScripts bool
 	executed   int
+	sanitizer  *streamSanitizer
 }
 
 // streamRunScripts reports whether the options object passed to a stream
@@ -47,7 +48,18 @@ func (js *JS) newHTMLStream(call goja.FunctionCall, appendMode bool) goja.Value 
 	if arg := call.Argument(0); (arg == nil || goja.IsUndefined(arg)) && js.trustedTypesRequired() {
 		panic(vm.NewTypeError("This document requires 'TrustedHTML' assignment"))
 	}
-	st := &elementStreamState{runScripts: streamRunScripts(vm, call.Argument(0)), appendMode: appendMode}
+	opts := call.Argument(0)
+	var sanitizerValue goja.Value
+	if opts != nil && !goja.IsUndefined(opts) && !goja.IsNull(opts) {
+		if o, ok := opts.(*goja.Object); ok {
+			sanitizerValue = o.Get("sanitizer")
+		}
+	}
+	st := &elementStreamState{
+		runScripts: streamRunScripts(vm, opts),
+		appendMode: appendMode,
+		sanitizer:  sanitizerConfigFromValue(vm, sanitizerValue),
+	}
 	if appendMode {
 		st.base = append([]*nodes.Node(nil), n.Children...)
 		if len(st.base) > 0 {
@@ -114,6 +126,9 @@ func (js *JS) applyStreamBuffer(n *nodes.Node, st *elementStreamState) {
 	staging.SetOwner(n.OwnerDocument())
 	if err := staging.SetInnerHTML(buf); err != nil {
 		return
+	}
+	if st.sanitizer != nil {
+		st.sanitizer.sanitize(staging)
 	}
 	parsed := append([]*nodes.Node(nil), staging.Children...)
 	parsed = trimIncompleteScripts(parsed, buf)

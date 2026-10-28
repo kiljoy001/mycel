@@ -208,6 +208,9 @@ func (js *JS) initEditingCommands() {
 		return
 	}
 	doc.Set("execCommand", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			panic(vm.NewTypeError("execCommand: 1 argument required"))
+		}
 		cmd := strings.ToLower(call.Argument(0).String())
 		value := ""
 		if len(call.Arguments) > 2 {
@@ -236,6 +239,9 @@ func (js *JS) initEditingCommands() {
 		return vm.ToValue(false)
 	})
 	doc.Set("queryCommandSupported", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			panic(vm.NewTypeError("queryCommandSupported: 1 argument required"))
+		}
 		switch strings.ToLower(call.Argument(0).String()) {
 		case "inserttext", "delete", "forwarddelete", "selectall":
 			return vm.ToValue(true)
@@ -243,12 +249,21 @@ func (js *JS) initEditingCommands() {
 		return vm.ToValue(false)
 	})
 	doc.Set("queryCommandEnabled", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			panic(vm.NewTypeError("queryCommandEnabled: 1 argument required"))
+		}
 		return vm.ToValue(true)
 	})
 	doc.Set("queryCommandState", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			panic(vm.NewTypeError("queryCommandState: 1 argument required"))
+		}
 		return vm.ToValue(false)
 	})
 	doc.Set("queryCommandValue", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			panic(vm.NewTypeError("queryCommandValue: 1 argument required"))
+		}
 		return vm.ToValue("")
 	})
 }

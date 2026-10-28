@@ -59,6 +59,7 @@ type JS struct {
 	lastParserScriptNode      *nodes.Node
 	renderBlockingTest        bool
 	partialUpdatesTest        bool
+	designModes               map[*nodes.Node]string
 	delayDynamicResources     bool
 	scheduledScriptLoads      map[*nodes.Node]bool
 	executingScheduledScripts map[*nodes.Node]bool

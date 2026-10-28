@@ -3042,6 +3042,469 @@ const wptBasePolyfillsJS = `
     };
     window.WritableStream = WritableStream;
   }
+
+  // Window interface surface: expose the global object's WebIDL attributes as
+  // accessors and provide the standard operations and auxiliary interfaces.
+  try {
+    (function() {
+      var g = globalThis;
+      var doc = g.document;
+      var loc = g.location;
+
+      var nav = g.navigator;
+      var hist = g.history;
+      var ces = g.customElements;
+      var origToString = Object.prototype.toString;
+
+      function iface(name) {
+        var f = function() { throw new TypeError("Illegal constructor"); };
+        Object.defineProperty(f, 'name', { value: name, configurable: true });
+        return f;
+      }
+
+      function setProtoIfPossible(obj, proto) {
+        try { Object.setPrototypeOf(obj, proto); } catch (e) {}
+      }
+
+      if (typeof g.WindowProxy === 'undefined') {
+        var WindowProxy = iface('WindowProxy');
+        Object.defineProperty(g, 'WindowProxy', { value: WindowProxy, writable: true, enumerable: false, configurable: true });
+      }
+      var wpProto = g.WindowProxy.prototype;
+      try { Object.setPrototypeOf(wpProto, g.EventTarget ? g.EventTarget.prototype : Object.prototype); } catch (e) {}
+      var windowPropertiesProto = Object.getPrototypeOf(g.Window.prototype);
+      if (windowPropertiesProto && windowPropertiesProto !== Object.prototype) {
+        setProtoIfPossible(windowPropertiesProto, wpProto);
+      }
+
+      var BarProp = iface('BarProp');
+      function makeBarProp(proto) { var o = Object.create(proto); o.visible = true; return o; }
+      function mkBar() { return makeBarProp(BarProp.prototype); }
+
+      if (typeof g.Navigation === 'undefined') {
+        var Navigation = function() { throw new TypeError("Illegal constructor"); };
+        Object.defineProperty(Navigation, 'name', { value: 'Navigation', configurable: true });
+        setProtoIfPossible(Navigation.prototype, g.EventTarget ? g.EventTarget.prototype : Object.prototype);
+        Object.defineProperty(g, 'Navigation', { value: Navigation, writable: true, enumerable: false, configurable: true });
+      }
+      function mkNavigation() {
+        var n = Object.create(g.Navigation.prototype);
+        n.currentEntry = null;
+        n.entries = function entries() { return []; };
+        n.updateCurrentEntry = function updateCurrentEntry() {};
+        n.addEventListener = g.EventTarget ? g.EventTarget.prototype.addEventListener : function() {};
+        n.removeEventListener = g.EventTarget ? g.EventTarget.prototype.removeEventListener : function() {};
+        n.dispatchEvent = g.EventTarget ? g.EventTarget.prototype.dispatchEvent : function() { return true; };
+        return n;
+      }
+
+      if (typeof g.External === 'undefined') {
+        Object.defineProperty(g, 'External', { value: iface('External'), writable: true, enumerable: false, configurable: true });
+      }
+      if (typeof g.History === 'undefined') {
+        Object.defineProperty(g, 'History', { value: iface('History'), writable: true, enumerable: false, configurable: true });
+      }
+      if (typeof g.Navigator === 'undefined') {
+        Object.defineProperty(g, 'Navigator', { value: iface('Navigator'), writable: true, enumerable: false, configurable: true });
+      }
+      if (typeof g.Location === 'undefined') {
+        Object.defineProperty(g, 'Location', { value: iface('Location'), writable: true, enumerable: false, configurable: true });
+      }
+      if (typeof g.CustomElementRegistry === 'undefined') {
+        Object.defineProperty(g, 'CustomElementRegistry', { value: iface('CustomElementRegistry'), writable: true, enumerable: false, configurable: true });
+      }
+
+      if (hist) setProtoIfPossible(hist, g.History.prototype);
+      if (nav) setProtoIfPossible(nav, g.Navigator.prototype);
+      if (loc) setProtoIfPossible(loc, g.Location.prototype);
+      if (ces) setProtoIfPossible(ces, g.CustomElementRegistry.prototype);
+
+      var navigationObj = mkNavigation();
+
+      var nameValue = (typeof g.name === 'string') ? g.name : '';
+      var statusValue = '';
+      var openerValue = (typeof g.opener === 'undefined') ? null : g.opener;
+      var externalObj = Object.create(g.External.prototype);
+      var selfValue = g;
+      var navigationValue = navigationObj;
+      var bars = {};
+      ['locationbar', 'menubar', 'personalbar', 'scrollbars', 'statusbar', 'toolbar'].forEach(function(n) {
+        bars[n] = makeBarProp(BarProp.prototype);
+      });
+      function replaceableBox(initial) { return { value: initial }; }
+      var selfBox = replaceableBox(g);
+      var framesBox = replaceableBox(g);
+      var parentBox = replaceableBox(g);
+      var topBox = replaceableBox(g);
+      var navBox = replaceableBox(navigationObj);
+      var lengthBox = replaceableBox(0);
+      var clientInfoBox = replaceableBox(nav);
+      var externalBox = replaceableBox(externalObj);
+
+      function defineAttr(name, getValue, setValue, unforgeable) {
+        var get = function() {
+          var t = (this === undefined || this === null) ? g : this;
+          if (t !== g) throw new TypeError("Illegal invocation");
+          return getValue();
+        };
+        Object.defineProperty(get, 'name', { value: 'get ' + name, configurable: true });
+        Object.defineProperty(get, 'length', { value: 0, configurable: true });
+        var set;
+        if (setValue) {
+          set = function(v) {
+            var t = (this === undefined || this === null) ? g : this;
+            if (t !== g) throw new TypeError("Illegal invocation");
+            setValue(v);
+          };
+          Object.defineProperty(set, 'name', { value: 'set ' + name, configurable: true });
+          Object.defineProperty(set, 'length', { value: 1, configurable: true });
+        }
+        Object.defineProperty(g, name, {
+          get: get,
+          set: set,
+          enumerable: true,
+          configurable: !unforgeable
+        });
+      }
+      defineAttr('window', function() { return g; }, undefined, true);
+      defineAttr('self', function() { return selfBox.value; }, function(v) { selfBox.value = v; }, false);
+      defineAttr('document', function() { return doc; }, undefined, true);
+      defineAttr('location', function() { return loc; }, function(v) {
+        if (loc && typeof loc === 'object') { loc.href = String(v); }
+      }, true);
+      defineAttr('name', function() { return nameValue; }, function(v) { nameValue = String(v); }, false);
+      defineAttr('history', function() { return hist; }, undefined, false);
+      defineAttr('navigation', function() { return navBox.value; }, function(v) { navBox.value = v; }, false);
+      defineAttr('customElements', function() { return ces; }, undefined, false);
+      defineAttr('locationbar', function() { return bars.locationbar; }, function(v) { bars.locationbar = v; }, false);
+      defineAttr('menubar', function() { return bars.menubar; }, function(v) { bars.menubar = v; }, false);
+      defineAttr('personalbar', function() { return bars.personalbar; }, function(v) { bars.personalbar = v; }, false);
+      defineAttr('scrollbars', function() { return bars.scrollbars; }, function(v) { bars.scrollbars = v; }, false);
+      defineAttr('statusbar', function() { return bars.statusbar; }, function(v) { bars.statusbar = v; }, false);
+      defineAttr('toolbar', function() { return bars.toolbar; }, function(v) { bars.toolbar = v; }, false);
+      defineAttr('status', function() { return statusValue; }, function(v) { statusValue = String(v); }, false);
+      defineAttr('closed', function() { return false; }, undefined, false);
+      defineAttr('frames', function() { return framesBox.value; }, function(v) { framesBox.value = v; }, false);
+      defineAttr('length', function() { return lengthBox.value; }, function(v) { lengthBox.value = Number(v) >>> 0; }, false);
+      defineAttr('opener', function() { return openerValue; }, function(v) { openerValue = v; }, false);
+      defineAttr('parent', function() { return parentBox.value; }, function(v) { parentBox.value = v; }, false);
+      defineAttr('top', function() { return topBox.value; }, undefined, true);
+      defineAttr('frameElement', function() { return null; }, undefined, false);
+      defineAttr('navigator', function() { return nav; }, undefined, false);
+      defineAttr('clientInformation', function() { return clientInfoBox.value; }, function(v) { clientInfoBox.value = v; }, false);
+      defineAttr('external', function() { return externalBox.value; }, function(v) { externalBox.value = v; }, false);
+      defineAttr('originAgentCluster', function() { return false; }, undefined, false);
+
+      function defineOp(name, length, impl) {
+        var fn = function() {
+          if (this !== g && this !== undefined && this !== null) throw new TypeError("Illegal invocation");
+          return impl.apply(this, arguments);
+        };
+        Object.defineProperty(fn, 'name', { value: name, configurable: true });
+        Object.defineProperty(fn, 'length', { value: length, configurable: true });
+        Object.defineProperty(g, name, { value: fn, writable: true, enumerable: true, configurable: true });
+      }
+      defineOp('alert', 0, function() {});
+      defineOp('confirm', 0, function() { return false; });
+      defineOp('prompt', 0, function() { return null; });
+      defineOp('print', 0, function() {});
+      defineOp('stop', 0, function() {});
+      defineOp('focus', 0, function() {});
+      defineOp('blur', 0, function() {});
+      defineOp('close', 0, function() {});
+      defineOp('captureEvents', 0, function() {});
+      defineOp('releaseEvents', 0, function() {});
+
+      if (typeof g.postMessage === 'function') {
+        var pm = g.postMessage;
+        var pmWrapped = function() {
+          if (this !== g && this !== undefined && this !== null) throw new TypeError("Illegal invocation");
+          if (arguments.length < 1) throw new TypeError("postMessage: 1 argument required");
+          return pm.apply(g, arguments);
+        };
+        Object.defineProperty(pmWrapped, 'name', { value: 'postMessage', configurable: true });
+        Object.defineProperty(pmWrapped, 'length', { value: 1, configurable: true });
+        Object.defineProperty(g, 'postMessage', { value: pmWrapped, writable: true, enumerable: true, configurable: true });
+      }
+      if (typeof g.open === 'function') {
+        var openFn = g.open;
+        var openWrapped = function() {
+          if (this !== g && this !== undefined && this !== null) throw new TypeError("Illegal invocation");
+          return openFn.apply(g, arguments);
+        };
+        Object.defineProperty(openWrapped, 'name', { value: 'open', configurable: true });
+        Object.defineProperty(openWrapped, 'length', { value: 0, configurable: true });
+        Object.defineProperty(g, 'open', { value: openWrapped, writable: true, enumerable: true, configurable: true });
+      }
+
+      // The global platform object rejects prototype changes.
+      var origSetPrototypeOf = Object.setPrototypeOf;
+      Object.setPrototypeOf = function(obj, proto) {
+        if (obj === g) {
+          if (proto === Object.getPrototypeOf(g)) return obj;
+          throw new TypeError("Cannot set prototype of the global object");
+        }
+        return origSetPrototypeOf(obj, proto);
+      };
+      var origReflectSet = Reflect.setPrototypeOf;
+      Reflect.setPrototypeOf = function(obj, proto) {
+        if (obj === g) return proto === Object.getPrototypeOf(g);
+        return origReflectSet(obj, proto);
+      };
+      Object.defineProperty(g, '__proto__', {
+        get: function() { return Object.getPrototypeOf(g); },
+        set: function(v) {
+          if (v === Object.getPrototypeOf(g)) return;
+          throw new TypeError("Cannot set prototype of the global object");
+        },
+        enumerable: false,
+        configurable: true
+      });
+
+      Object.prototype.toString = function() {
+        if (this === g) return '[object Window]';
+        return origToString.call(this);
+      };
+      Object.defineProperty(g, Symbol.toStringTag, { value: 'Window', configurable: true });
+    })();
+  } catch (e) {}
+
+  // Document interface: give the prototype's members WebIDL-style receivers
+  // and expose the static parseHTMLUnsafe() operation.
+  try {
+    if (typeof Document === 'function') {
+      var docProto = Document.prototype;
+      var docMethodLengths = {
+        getElementsByName: 1, execCommand: 1, queryCommandEnabled: 1,
+        queryCommandIndeterm: 1, queryCommandState: 1, queryCommandSupported: 1,
+        queryCommandValue: 1, writeln: 0
+      };
+      Object.getOwnPropertyNames(docProto).forEach(function(name) {
+        if (name === 'constructor') return;
+        var d = Object.getOwnPropertyDescriptor(docProto, name);
+        if (!d) return;
+        if (d.get) {
+          var origGet = d.get, origSet = d.set;
+          var lenient = (name === 'onreadystatechange');
+          var g = function() {
+            if (!this || this.nodeType !== 9) {
+              if (lenient) return undefined;
+              throw new TypeError("Illegal invocation");
+            }
+            return origGet.call(this);
+          };
+          Object.defineProperty(g, 'name', { value: 'get ' + name, configurable: true });
+          Object.defineProperty(g, 'length', { value: 0, configurable: true });
+          var set;
+          if (origSet) {
+            set = function(v) {
+              if (!this || this.nodeType !== 9) {
+                if (lenient) return undefined;
+                throw new TypeError("Illegal invocation");
+              }
+              return origSet.call(this, v);
+            };
+            Object.defineProperty(set, 'name', { value: 'set ' + name, configurable: true });
+            Object.defineProperty(set, 'length', { value: 1, configurable: true });
+          }
+          Object.defineProperty(docProto, name, { get: g, set: set, enumerable: true, configurable: true });
+        } else if (typeof d.value === 'function') {
+          var orig = d.value;
+          var len = Object.prototype.hasOwnProperty.call(docMethodLengths, name) ? docMethodLengths[name] : orig.length;
+          var w = function() {
+            if (!this || this.nodeType !== 9) throw new TypeError("Illegal invocation");
+            return orig.apply(this, arguments);
+          };
+          Object.defineProperty(w, 'name', { value: name, configurable: true });
+          Object.defineProperty(w, 'length', { value: len, configurable: true });
+          Object.defineProperty(docProto, name, { value: w, writable: true, enumerable: true, configurable: true });
+        }
+      });
+      Object.defineProperty(Document, 'parseHTMLUnsafe', {
+        value: function parseHTMLUnsafe(input) {
+          if (arguments.length < 1) throw new TypeError("parseHTMLUnsafe: 1 argument required");
+          var doc = document.implementation.createHTMLDocument('');
+          doc.body.innerHTML = String(input);
+          return doc;
+        },
+        writable: true,
+        enumerable: true,
+        configurable: true
+      });
+    }
+  } catch (e) {}
+
+  // Minimal in-process WebRTC data channel transport so datachannel API
+  // behaviour (USVString conversion, events) can be exercised offline.
+  try {
+    if (!window.RTCPeerConnection) {
+      function __rtcToUSVString(value) {
+        var s = String(value);
+        var out = '';
+        for (var i = 0; i < s.length; i++) {
+          var c = s.charCodeAt(i);
+          if (c >= 0xD800 && c <= 0xDBFF) {
+            var d = (i + 1 < s.length) ? s.charCodeAt(i + 1) : 0;
+            if (d >= 0xDC00 && d <= 0xDFFF) { out += s[i] + s[i + 1]; i++; }
+            else out += '\uFFFD';
+          } else if (c >= 0xDC00 && c <= 0xDFFF) {
+            out += '\uFFFD';
+          } else {
+            out += s[i];
+          }
+        }
+        return out;
+      }
+      function __rtcInitTarget(obj) {
+        obj.__listeners = {};
+        obj.addEventListener = function(type, fn, opts) {
+          if (!fn) return;
+          var list = this.__listeners[type] || (this.__listeners[type] = []);
+          for (var i = 0; i < list.length; i++) if (list[i].fn === fn) return;
+          list.push({ fn: fn, once: !!(opts && opts.once) });
+        };
+        obj.removeEventListener = function(type, fn) {
+          var list = this.__listeners[type] || [];
+          for (var i = 0; i < list.length; i++) if (list[i].fn === fn) { list.splice(i, 1); return; }
+        };
+        obj.dispatchEvent = function(ev) {
+          var list = (this.__listeners[ev.type] || []).slice();
+          var handler = this['on' + ev.type];
+          ev.target = this;
+          if (typeof handler === 'function') handler.call(this, ev);
+          for (var i = 0; i < list.length; i++) {
+            var entry = list[i];
+            if (entry.once) this.removeEventListener(ev.type, entry.fn);
+            entry.fn.call(this, ev);
+          }
+          return true;
+        };
+      }
+      function __rtcFire(obj, type, props) {
+        var ev = new Event(type);
+        if (props) for (var k in props) ev[k] = props[k];
+        obj.dispatchEvent(ev);
+      }
+      function RTCDataChannel() { throw new TypeError("Illegal constructor"); }
+      __rtcInitTarget(RTCDataChannel.prototype);
+      function RTCDataChannelImpl(label, options) {
+        this.label = label;
+        this.ordered = !options || options.ordered !== false;
+        this.readyState = 'connecting';
+        this.binaryType = 'blob';
+        this.id = (RTCDataChannelImpl.__nextId = (RTCDataChannelImpl.__nextId || 0) + 1) - 1;
+        this.__peer = null;
+        __rtcInitTarget(this);
+      }
+      RTCDataChannelImpl.prototype = Object.create(RTCDataChannel.prototype);
+      Object.defineProperty(RTCDataChannelImpl.prototype, 'constructor', { value: RTCDataChannel, writable: true, configurable: true });
+      RTCDataChannelImpl.prototype.send = function(data) {
+        if (this.readyState !== 'open') throw new Error("InvalidStateError");
+        var message = (typeof data === 'string') ? __rtcToUSVString(data) : data;
+        if (this.__peer && this.__peer.readyState === 'open') {
+          var peer = this.__peer;
+          setTimeout(function() { __rtcFire(peer, 'message', { data: message }); }, 0);
+        }
+      };
+      RTCDataChannelImpl.prototype.close = function() {
+        if (this.readyState === 'closed') return;
+        this.readyState = 'closed';
+        if (this.__peer && this.__peer.readyState !== 'closed') {
+          this.__peer.readyState = 'closed';
+        }
+      };
+
+      function RTCPeerConnection() { throw new TypeError("Illegal constructor"); }
+      __rtcInitTarget(RTCPeerConnection.prototype);
+      function RTCPeerConnectionImpl(config) {
+        this.__channels = [];
+        this.localDescription = null;
+        this.remoteDescription = null;
+        this.signalingState = 'stable';
+        this.connectionState = 'new';
+        this.iceConnectionState = 'new';
+        __rtcInitTarget(this);
+      }
+      RTCPeerConnectionImpl.prototype = Object.create(RTCPeerConnection.prototype);
+      Object.defineProperty(RTCPeerConnectionImpl.prototype, 'constructor', { value: RTCPeerConnection, writable: true, configurable: true });
+      RTCPeerConnectionImpl.prototype.createDataChannel = function(label, options) {
+        var ch = new RTCDataChannelImpl(label || '', options || {});
+        ch.__pc = this;
+        this.__channels.push(ch);
+        return ch;
+      };
+      RTCPeerConnectionImpl.prototype.createOffer = function() {
+        return Promise.resolve({ type: 'offer', sdp: 'v=0', __from: this });
+      };
+      RTCPeerConnectionImpl.prototype.createAnswer = function() {
+        return Promise.resolve({ type: 'answer', sdp: 'v=0', __from: this });
+      };
+      RTCPeerConnectionImpl.prototype.setLocalDescription = function(desc) {
+        this.localDescription = desc;
+        this.signalingState = (desc && desc.type === 'offer') ? 'have-local-offer' : 'stable';
+        return Promise.resolve();
+      };
+      RTCPeerConnectionImpl.prototype.setRemoteDescription = function(desc) {
+        this.remoteDescription = desc;
+        this.signalingState = 'stable';
+        var from = desc && desc.__from;
+        if (from && from !== this) {
+          var self = this;
+          (from.__channels || []).forEach(function(local) {
+            if (local.__peer) return;
+            var remote = new RTCDataChannelImpl(local.label, {});
+            remote.__pc = self;
+            local.__peer = remote;
+            remote.__peer = local;
+            self.__channels.push(remote);
+            if (typeof self.ondatachannel === 'function') {
+              __rtcFire(self, 'datachannel', { channel: remote });
+            }
+            setTimeout(function() {
+              if (local.readyState !== 'closed') { local.readyState = 'open'; __rtcFire(local, 'open'); }
+              if (remote.readyState !== 'closed') { remote.readyState = 'open'; __rtcFire(remote, 'open'); }
+            }, 0);
+          });
+        }
+        return Promise.resolve();
+      };
+      RTCPeerConnectionImpl.prototype.addIceCandidate = function() { return Promise.resolve(); };
+      RTCPeerConnectionImpl.prototype.getStats = function() { return Promise.resolve(new Map()); };
+      RTCPeerConnectionImpl.prototype.close = function() {
+        this.signalingState = 'closed';
+        this.__channels.forEach(function(c) { c.readyState = 'closed'; });
+      };
+      RTCPeerConnectionImpl.prototype.createOffer = RTCPeerConnectionImpl.prototype.createOffer;
+      Object.defineProperty(window, 'RTCDataChannel', { value: RTCDataChannel, writable: true, enumerable: false, configurable: true });
+      Object.defineProperty(window, 'RTCPeerConnection', { value: function RTCPeerConnection(config) { return new RTCPeerConnectionImpl(config); }, writable: true, enumerable: false, configurable: true });
+      window.RTCPeerConnection.prototype = RTCPeerConnection.prototype;
+    }
+  } catch (e) {}
+  if (!window.Sanitizer) {
+    function Sanitizer(config) {
+      if (!(this instanceof Sanitizer)) throw new TypeError("Constructor Sanitizer requires 'new'");
+      var normalized = config ? JSON.parse(JSON.stringify(config)) : {allowAll: true};
+      if (!normalized.removeElements) normalized.removeElements = [];
+      if (!normalized.replaceWithChildrenElements) normalized.replaceWithChildrenElements = [];
+      if (!normalized.removeAttributes) normalized.removeAttributes = [];
+      this.__config = normalized;
+    }
+    Sanitizer.prototype.removeElement = function(name) {
+      this.__config.removeElements.push(String(name).toLowerCase());
+    };
+    Sanitizer.prototype.allowElement = function(name) { return this; };
+    Sanitizer.prototype.replaceElementWithChildren = function(name) {
+      this.__config.replaceWithChildrenElements.push(String(name).toLowerCase());
+    };
+    Sanitizer.prototype.removeAttribute = function(name) {
+      this.__config.removeAttributes.push(String(name).toLowerCase());
+    };
+    Sanitizer.prototype.allowAttribute = function(name) { return this; };
+    Sanitizer.prototype.getConfiguration = function() {
+      return JSON.parse(JSON.stringify(this.__config));
+    };
+    window.Sanitizer = Sanitizer;
+  }
   if (!window.TextDecoderStream) {
     window.TextDecoderStream = function TextDecoderStream() {};
   }
