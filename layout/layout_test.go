@@ -308,3 +308,72 @@ func TestNegativeSiblingMargins(t *testing.T) {
 		t.Errorf("b.y = %d, want gap 6", got)
 	}
 }
+
+func TestBaselineAlignment(t *testing.T) {
+	root := nodeTree(t, `<html><body><p id=p>a<span id=big>B</span></p></body></html>`, `
+		* { margin: 0; padding: 0; }
+		#p { margin: 0; font-size: 10px; line-height: 20px; }
+		#big { line-height: 40px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	p := byID(t, root, "p")
+	small := p.Children[0]
+	var big *nodes.Node
+	for _, c := range p.Children {
+		if c.Attr("id") == "big" {
+			big = c
+		}
+	}
+	if big == nil || len(big.Children) == 0 {
+		t.Fatal("missing span")
+	}
+	bigText := big.Children[0]
+	if len(small.LayoutFragments) == 0 || len(bigText.LayoutFragments) == 0 {
+		t.Fatal("missing fragments")
+	}
+	smallY := small.LayoutFragments[0].Min.Y
+	bigY := bigText.LayoutFragments[0].Min.Y
+	// The taller line (40px) gives a baseline at 26px: the 10px run starts at
+	// 10px and the 40px run at 0px.
+	if smallY != 10 {
+		t.Errorf("small text y = %d, want 10", smallY)
+	}
+	if bigY != 10 {
+		t.Errorf("big text y = %d, want 10", bigY)
+	}
+	if got := p.Rect().Dy(); got != 40 {
+		t.Errorf("line height = %d, want 40", got)
+	}
+}
+
+func TestVerticalAlignMiddle(t *testing.T) {
+	root := nodeTree(t, `<html><body><p id=p>x<span id=ib></span></p></body></html>`, `
+		* { margin: 0; padding: 0; }
+		#p { margin: 0; font-size: 10px; line-height: 20px; }
+		#ib { display: inline-block; width: 10px; height: 10px; vertical-align: middle; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	ib := byID(t, root, "ib")
+	// Baseline is 16px; a 10px box aligned in the middle starts at 11px.
+	if got := ib.Rect().Min.Y; got != 11 {
+		t.Errorf("middle-aligned inline-block y = %d, want 11", got)
+	}
+}
+
+func TestLineHeightStrut(t *testing.T) {
+	root := nodeTree(t, `<html><body><p id=p>a</p></body></html>`, `
+		* { margin: 0; padding: 0; }
+		#p { margin: 0; font-size: 10px; line-height: 40px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	p := byID(t, root, "p")
+	if got := p.Rect().Dy(); got != 40 {
+		t.Errorf("p.h = %d, want 40 (strut)", got)
+	}
+	if len(p.Children) == 0 || len(p.Children[0].LayoutFragments) == 0 {
+		t.Fatal("missing text fragment")
+	}
+	if got := p.Children[0].LayoutFragments[0].Min.Y; got != 10 {
+		t.Errorf("text y = %d, want 10", got)
+	}
+}

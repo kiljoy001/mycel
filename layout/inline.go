@@ -15,6 +15,10 @@ type inlineItem struct {
 	width    float64
 	height   float64
 	lineH    float64
+	ascent   float64
+	fragH    float64
+	fragOff  float64
+	valign   string
 	isSpace  bool
 	hardBR   bool
 	owners   []*Box // inline ancestors, innermost last (includes text box)
@@ -30,17 +34,23 @@ func (c *layoutContext) collectInline(b *Box, avail float64, owners []*Box, out 
 		switch ch.Kind {
 		case Text:
 			lh := c.measurer.LineHeight(ch.Node)
+			ascentFont := c.measurer.Ascent(ch.Node)
 			for _, tok := range textTokens(ch.Text, b.Style.WhiteSpace) {
 				w, h := c.measurer.Measure(tok, ch.Node)
 				if lh <= 0 {
 					lh = h
 				}
+				leading := (lh - h) / 2
 				*out = append(*out, inlineItem{
 					box:      ch,
 					text:     tok,
 					width:    w,
-					height:   h,
+					height:   lh,
 					lineH:    lh,
+					ascent:   leading + ascentFont,
+					fragH:    h,
+					fragOff:  leading,
+					valign:   b.Style.VerticalAlign,
 					isSpace:  tok == " ",
 					owners:   append(append([]*Box(nil), owners...), ch),
 					fragment: true,
@@ -59,8 +69,13 @@ func (c *layoutContext) collectInline(b *Box, avail float64, owners []*Box, out 
 				if lh <= 0 {
 					lh = c.measurer.LineHeight(ch.Node)
 				}
+				va := ch.Style.VerticalAlign
+				if va == "" {
+					va = "baseline"
+				}
 				*out = append(*out, inlineItem{
 					box: ch, width: w, height: h, lineH: lh,
+					ascent: h, fragH: h, valign: va,
 					owners:   append(append([]*Box(nil), owners...), ch),
 					fragment: true,
 				})
@@ -82,8 +97,13 @@ func (c *layoutContext) collectInline(b *Box, avail float64, owners []*Box, out 
 			bw := ch.borderW
 			bh := ch.borderH
 			lh := bh
+			va := ch.Style.VerticalAlign
+			if va == "" {
+				va = "baseline"
+			}
 			*out = append(*out, inlineItem{
 				box: ch, width: bw, height: bh, lineH: lh,
+				ascent: bh, fragH: bh, valign: va,
 				owners:   append(append([]*Box(nil), owners...), ch),
 				fragment: true,
 			})
@@ -105,8 +125,10 @@ func (c *layoutContext) collectInline(b *Box, avail float64, owners []*Box, out 
 			ch.Width = w
 			c.layoutBlock(ch, w)
 			c.place(ch, 0, 0)
+			bh := float64(ch.Rect.Dy())
 			*out = append(*out, inlineItem{
-				box: ch, width: float64(ch.Rect.Dx()), height: float64(ch.Rect.Dy()), lineH: float64(ch.Rect.Dy()),
+				box: ch, width: float64(ch.Rect.Dx()), height: bh, lineH: bh,
+				ascent: bh, fragH: bh, valign: ch.Style.VerticalAlign,
 				owners:   append(append([]*Box(nil), owners...), ch),
 				fragment: true,
 			})
@@ -133,6 +155,16 @@ func (c *layoutContext) layoutInline(b *Box, width float64) float64 {
 	lineH := 0.0
 	y := 0.0
 
+	// Line strut: the containing block's own font and line-height contribute
+	// to every line box.
+	strutH := 0.0
+	strutAscent := 0.0
+	if metricsNode := inlineMetricsNode(b); metricsNode != nil {
+		strutH = c.measurer.LineHeight(metricsNode)
+		_, fontH := c.measurer.Measure("x", metricsNode)
+		strutAscent = c.measurer.Ascent(metricsNode) + (strutH-fontH)/2
+	}
+
 	flush := func(last bool) {
 		if len(line) == 0 {
 			return
@@ -146,9 +178,37 @@ func (c *layoutContext) layoutInline(b *Box, width float64) float64 {
 			lineH = 0
 			return
 		}
+		lineAscent := strutAscent
+		lineDescent := strutH - strutAscent
+		for _, pi := range line {
+			it := &items[pi.idx]
+			if it.isSpace {
+				continue
+			}
+			switch it.valign {
+			case "top", "bottom", "middle", "text-top", "text-bottom":
+				// Handled after the line height is known.
+			default:
+				if it.ascent > lineAscent {
+					lineAscent = it.ascent
+				}
+				if d := it.height - it.ascent; d > lineDescent {
+					lineDescent = d
+				}
+			}
+		}
+		if lineAscent < 0 {
+			lineAscent = 0
+		}
+		if lineDescent < 0 {
+			lineDescent = 0
+		}
+		lineH = lineAscent + lineDescent
 		if lineH <= 0 {
 			lineH = 16
 		}
+		baseline := y + lineAscent
+
 		offset := 0.0
 		if width > 0 {
 			switch align {
@@ -166,11 +226,23 @@ func (c *layoutContext) layoutInline(b *Box, width float64) float64 {
 		ownerUnion := make(map[*Box]image.Rectangle)
 		for _, pi := range line {
 			it := &items[pi.idx]
-			h := it.height
-			top := lineTop + (lineH-h)/2
+			top := baseline - it.ascent
+			switch it.valign {
+			case "middle":
+				top = baseline - it.height/2
+			case "top", "text-top":
+				top = lineTop
+			case "bottom", "text-bottom":
+				top = lineTop + lineH - it.height
+			case "sub":
+				top = baseline - it.ascent + it.height*0.2
+			case "super":
+				top = baseline - it.ascent - it.height*0.4
+			}
+			fragTop := top + it.fragOff
 			r := image.Rect(
-				int(math.Round(x)), int(math.Round(top)),
-				int(math.Round(x+it.width)), int(math.Round(top+h)),
+				int(math.Round(x)), int(math.Round(fragTop)),
+				int(math.Round(x+it.width)), int(math.Round(fragTop+it.fragH)),
 			)
 			if it.fragment && it.box != nil {
 				switch it.box.Kind {
@@ -178,10 +250,12 @@ func (c *layoutContext) layoutInline(b *Box, width float64) float64 {
 					it.box.Rect = r
 					it.box.Content = r
 					it.box.Fragments = []image.Rectangle{r}
+					it.box.Ascent = it.fragH
+					it.box.translate(0, 0)
 				case InlineBlock, Block, Inline:
 					if it.box.Kind != Inline {
 						dx := r.Min.X - it.box.Rect.Min.X
-						dy := r.Min.Y - it.box.Rect.Min.Y
+						dy := int(math.Round(top)) - it.box.Rect.Min.Y
 						it.box.translate(dx, dy)
 					}
 					it.box.Fragments = append(it.box.Fragments, r)
@@ -203,6 +277,9 @@ func (c *layoutContext) layoutInline(b *Box, width float64) float64 {
 		}
 		for ow, r := range ownerUnion {
 			ow.Fragments = append(ow.Fragments, r)
+			if ow.Ascent == 0 {
+				ow.Ascent = float64(r.Min.Y)
+			}
 		}
 		y += lineH
 		line = line[:0]
@@ -327,4 +404,16 @@ func finalizeInlineGeometry(b *Box) {
 	insetR := int(math.Round(b.Padding[Right] + b.Border[Right]))
 	insetB := int(math.Round(b.Padding[Bottom] + b.Border[Bottom]))
 	b.Content = image.Rect(b.Rect.Min.X+insetL, b.Rect.Min.Y+insetT, b.Rect.Max.X-insetR, b.Rect.Max.Y-insetB)
+}
+
+// inlineMetricsNode returns the node that supplies the line strut metrics for
+// an inline formatting context.
+func inlineMetricsNode(b *Box) *nodes.Node {
+	if b == nil {
+		return nil
+	}
+	if b.Node != nil {
+		return b.Node
+	}
+	return b.MetricsNode
 }

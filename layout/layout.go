@@ -48,11 +48,13 @@ const (
 // Box is a node in the layout tree. Boxes are not DOM nodes: anonymous boxes
 // have no Node, and text is represented as its own box.
 type Box struct {
-	Node     *nodes.Node
-	Kind     Kind
-	Text     string
-	Style    Style
-	Children []*Box
+	Node *nodes.Node
+	// MetricsNode supplies font metrics for anonymous boxes.
+	MetricsNode *nodes.Node
+	Kind        Kind
+	Text        string
+	Style       Style
+	Children    []*Box
 
 	// Margin/padding/border widths in CSS px.
 	Margin  [4]float64
@@ -75,6 +77,8 @@ type Box struct {
 	WidthSet, HeightSet bool
 	Width, Height       float64
 
+	// Baseline distance from the border box top (inline-level boxes).
+	Ascent float64
 	// Used box dimensions (border-box width/height and content-box height).
 	borderW  float64
 	borderH  float64
@@ -98,6 +102,7 @@ type Style struct {
 	WhiteSpace                                           string
 	Overflow                                             string
 	Float                                                string
+	VerticalAlign                                        string
 }
 
 // Result is the output of a layout pass.
@@ -111,6 +116,7 @@ type Result struct {
 type Measurer interface {
 	Measure(text string, n *nodes.Node) (width, height float64)
 	LineHeight(n *nodes.Node) float64
+	Ascent(n *nodes.Node) float64
 }
 
 // DefaultMeasurer is the standard text measurer.
@@ -124,11 +130,7 @@ func (DefaultMeasurer) Measure(text string, n *nodes.Node) (float64, float64) {
 	m := n.Style()
 	if f := m.Font(); f != nil {
 		if w := float64(f.StringWidth(text)); w > 0 {
-			h := m.FontHeight()
-			if h <= 0 {
-				h = float64(f.Height)
-			}
-			return w, h
+			return w, float64(f.Height)
 		}
 	}
 	// Headless/Ahem-like fallback: 10px advance, 20px line box. This matches
@@ -145,6 +147,11 @@ func (HarnessMeasurer) Measure(text string, n *nodes.Node) (float64, float64) {
 	return float64(utf8.RuneCountInString(text)) * 10, 20
 }
 
+// Ascent returns 16px of the 20px harness line box.
+func (HarnessMeasurer) Ascent(n *nodes.Node) float64 {
+	return 16
+}
+
 // LineHeight returns 20px unless an explicit line-height is set.
 func (HarnessMeasurer) LineHeight(n *nodes.Node) float64 {
 	if n != nil {
@@ -153,11 +160,44 @@ func (HarnessMeasurer) LineHeight(n *nodes.Node) float64 {
 		if fs <= 0 {
 			fs = 16
 		}
-		if mult := m.LineHeight(); mult > 0 {
-			return mult * fs
+		if lh, ok := computedLineHeight(n, fs); ok {
+			return lh
 		}
 	}
 	return 20
+}
+
+// computedLineHeight resolves the used line-height for n.
+func computedLineHeight(n *nodes.Node, fontSize float64) (float64, bool) {
+	if n == nil {
+		return 0, false
+	}
+	raw := strings.ToLower(strings.TrimSpace(n.Css("line-height")))
+	if raw == "" || raw == "normal" {
+		return 0, false
+	}
+	if f, err := strconv.ParseFloat(raw, 64); err == nil {
+		return f * fontSize, true
+	}
+	if f, _, err := style.ParseLength(&n.Map, raw); err == nil && f > 0 {
+		return f, true
+	}
+	return 0, false
+}
+
+// Ascent returns the distance from the font box top to the baseline.
+func (DefaultMeasurer) Ascent(n *nodes.Node) float64 {
+	if n == nil {
+		return 0
+	}
+	if f := n.Style().Font(); f != nil && f.Ascent > 0 {
+		return float64(f.Ascent)
+	}
+	_, h := DefaultMeasurer{}.Measure("x", n)
+	if h <= 0 {
+		h = 20
+	}
+	return h * 0.8
 }
 
 // LineHeight returns the used line height for n.
@@ -170,8 +210,8 @@ func (DefaultMeasurer) LineHeight(n *nodes.Node) float64 {
 	if fs <= 0 {
 		fs = 16
 	}
-	if mult := m.LineHeight(); mult > 0 {
-		return mult * fs
+	if lh, ok := computedLineHeight(n, fs); ok {
+		return lh
 	}
 	if m.Font() != nil {
 		if h := m.FontHeight(); h > 0 {
@@ -377,7 +417,7 @@ func wrapInlineRuns(parent *Box) []*Box {
 		if len(run) == 0 {
 			return
 		}
-		anon := &Box{Kind: AnonymousBlock, Style: parent.Style}
+		anon := &Box{Kind: AnonymousBlock, Style: parent.Style, MetricsNode: parent.Node}
 		anon.Children = run
 		// Anonymous boxes have no margins/padding/border.
 		out = append(out, anon)
@@ -431,6 +471,10 @@ func styleFor(n *nodes.Node) Style {
 	st.TextAlign = strings.ToLower(strings.TrimSpace(n.Css("text-align")))
 	st.Overflow = strings.ToLower(strings.TrimSpace(n.Css("overflow")))
 	st.Float = strings.ToLower(strings.TrimSpace(n.Css("float")))
+	st.VerticalAlign = strings.ToLower(strings.TrimSpace(n.Css("vertical-align")))
+	if st.VerticalAlign == "" {
+		st.VerticalAlign = "baseline"
+	}
 	st.FontSize = n.Style().FontSize()
 	if st.FontSize <= 0 {
 		st.FontSize = 16
