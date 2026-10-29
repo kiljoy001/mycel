@@ -1297,13 +1297,11 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 				return vm.ToValue(0)
 			}
 			if isReplacedElementTag(n.Data()) && n.Rectangular != nil {
-				if inlineReplacedStatic(n) {
-					if w, _, ok := elementBoxSize(n); ok {
-						return vm.ToValue(w)
-					}
+				pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
+				if pos == "absolute" || pos == "fixed" {
+					r := n.Rectangular.Rect()
+					return vm.ToValue(r.Dx() - cssSidePx(n, "margin-left") - cssSidePx(n, "margin-right"))
 				}
-				r := n.Rectangular.Rect()
-				return vm.ToValue(r.Dx() - cssSidePx(n, "margin-left") - cssSidePx(n, "margin-right"))
 			}
 			if w, _, ok := elementBoxSize(n); ok {
 				return vm.ToValue(w)
@@ -1316,6 +1314,12 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			n := js.unwrapNode(call.This)
 			if n == nil || !js.elementRendered(n) {
 				return vm.ToValue(0)
+			}
+			if isReplacedElementTag(n.Data()) && n.Rectangular != nil {
+				pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
+				if pos == "absolute" || pos == "fixed" {
+					return vm.ToValue(n.Rectangular.Rect().Dy())
+				}
 			}
 			if _, h, ok := elementBoxSize(n); ok {
 				return vm.ToValue(h)

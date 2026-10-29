@@ -627,6 +627,15 @@ func replacedIntrinsic(n *nodes.Node) (float64, float64) {
 			h = v
 		}
 	}
+	if (w > 0) != (h > 0) && tag == "img" {
+		if iw, ih := dataURLImageSize(n.Attr("src")); iw > 0 && ih > 0 {
+			if w > 0 {
+				h = w * ih / iw
+			} else {
+				w = h * iw / ih
+			}
+		}
+	}
 	if w > 0 && h <= 0 {
 		h = w
 	}
