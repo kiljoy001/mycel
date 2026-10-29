@@ -650,6 +650,13 @@ func (js *JS) ensureLayout() {
 	dirty := js.layoutDirty
 	js.layoutDirty = false
 	js.layoutMu.Unlock()
+	// Style mutations mark the document dirty; recompute computed styles
+	// before laying out so geometry sees the new declarations.
+	if js.stylesDirty {
+		js.refreshDocumentStyles()
+		js.stylesDirty = false
+		dirty = true
+	}
 	if !dirty {
 		return
 	}

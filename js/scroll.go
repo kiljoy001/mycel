@@ -1,6 +1,8 @@
 package js
 
 import (
+	"image"
+
 	"github.com/dop251/goja"
 	"github.com/psilva261/mycel/nodes"
 	"github.com/psilva261/mycel/style"
@@ -15,11 +17,15 @@ func (js *JS) scrollContentSize(n *nodes.Node) (int, int, bool) {
 	js.ensureLayout()
 	w, h, ok := elementBoxSize(n)
 	if !ok {
-		return 0, 0, false
+		if n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "html") {
+			w, h, ok = style.WindowWidth, style.WindowHeight, true
+		} else {
+			return 0, 0, false
+		}
 	}
 	var originX, originY int
-	if n.Rectangular != nil {
-		r := n.Rectangular.Rect()
+	if rectOf(n) != nil {
+		r := *rectOf(n)
 		originX, originY = r.Min.X, r.Min.Y
 	}
 	var walk func(*nodes.Node)
@@ -28,6 +34,9 @@ func (js *JS) scrollContentSize(n *nodes.Node) (int, int, bool) {
 			if c.Type() != html.ElementNode {
 				// Only element boxes create scrollable overflow; text and
 				// comments are contained by their block.
+				continue
+			}
+			if c.NonRendered || c.HasAttr("hidden") || strings.EqualFold(strings.TrimSpace(c.Css("display")), "none") {
 				continue
 			}
 			if cw, ch, ok := elementBoxSize(c); ok {
@@ -44,8 +53,7 @@ func (js *JS) scrollContentSize(n *nodes.Node) (int, int, bool) {
 					}
 				}
 				offX, offY := 0, 0
-				if c.Rectangular != nil {
-					r := c.Rectangular.Rect()
+				if r := rectOf(c); r != nil {
 					offX = r.Min.X - originX
 					offY = r.Min.Y - originY
 				}
@@ -60,6 +68,14 @@ func (js *JS) scrollContentSize(n *nodes.Node) (int, int, bool) {
 		}
 	}
 	walk(n)
+	// The scrollable area includes the scroller's own padding.
+	w += n.Map.HorizontalPadding()
+	h += n.Map.VerticalPadding()
+	if cw, ch := js.scrollClientSize(n); cw > w {
+		w = cw
+	} else if ch > h {
+		h = ch
+	}
 	return w, h, true
 }
 
@@ -79,6 +95,9 @@ func (js *JS) setScrollOffset(n *nodes.Node, left, top int) {
 		return
 	}
 	cw, ch := js.scrollClientSize(n)
+	if n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "html") && n.ParentNode() != nil && n.ParentNode().Type() == html.DocumentNode {
+		cw, ch = style.WindowWidth, style.WindowHeight
+	}
 	maxX, maxY := sw-cw, sh-ch
 	if maxX < 0 {
 		maxX = 0
@@ -112,6 +131,7 @@ func (js *JS) setScrollOffset(n *nodes.Node, left, top int) {
 	}
 	n.ScrollLeft = left
 	n.ScrollTop = top
+	js.markLayoutDirty()
 	js.fireScrollEvent(n, "scroll", false)
 	js.QueueJob(func() { js.fireScrollEvent(n, "scrollend", false) })
 }
@@ -202,23 +222,106 @@ func (js *JS) scrollElementIntoView(n *nodes.Node) {
 		return
 	}
 	js.ensureLayout()
+	nrPtr := rectOf(n)
+	if nrPtr == nil {
+		return
+	}
+	nr := *nrPtr
 	for p := n.ParentNode(); p != nil; p = p.ParentNode() {
 		if p.Type() != html.ElementNode {
 			continue
 		}
-		overflow := p.Css("overflow") + p.Css("overflow-y")
-		if overflow == "" {
+		overflow := p.Css("overflow") + p.Css("overflow-x") + p.Css("overflow-y")
+		root := strings.EqualFold(p.Data(), "html")
+		if overflow == "" && !root {
 			continue
 		}
-		if n.Rectangular == nil || p.Rectangular == nil {
+		if p.HasAttr("hidden") {
 			continue
 		}
-		nr := n.Rectangular.Rect()
-		pr := p.Rectangular.Rect()
-		if nr.Min.Y < pr.Min.Y {
-			js.setScrollOffset(p, p.ScrollLeft, p.ScrollTop+(nr.Min.Y-pr.Min.Y))
-		} else if nr.Max.Y > pr.Max.Y {
-			js.setScrollOffset(p, p.ScrollLeft, p.ScrollTop+(nr.Max.Y-pr.Max.Y))
+		if p.Rectangular == nil {
+			continue
+		}
+		view := p.Rectangular.Rect()
+		origin := view.Min
+		if root {
+			view = image.Rect(0, 0, style.WindowWidth, style.WindowHeight)
+			origin = image.Pt(0, 0)
+			for _, c := range p.Children {
+				if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "body") && c.Rectangular != nil {
+					origin = c.Rectangular.Rect().Min
+					break
+				}
+			}
+		}
+		vis := view.Add(image.Pt(p.ScrollLeft, p.ScrollTop))
+		left, top := p.ScrollLeft, p.ScrollTop
+		if nr.Min.Y < vis.Min.Y {
+			top = nr.Min.Y - origin.Y
+		} else if nr.Max.Y > vis.Max.Y {
+			top = nr.Min.Y - origin.Y
+		}
+		if nr.Min.X < vis.Min.X {
+			left = nr.Min.X - origin.X
+		} else if nr.Max.X > vis.Max.X {
+			left = nr.Min.X - origin.X
+		}
+		if left != p.ScrollLeft || top != p.ScrollTop {
+			js.setScrollOffset(p, left, top)
 		}
 	}
+}
+
+// rectOf returns the in-flow rectangle of n, falling back to its laid-out
+// rectangle when no static rectangle is available.
+func rectOf(n *nodes.Node) *image.Rectangle {
+	if n == nil {
+		return nil
+	}
+	if n.HasStaticRect {
+		r := n.StaticRect
+		return &r
+	}
+	if n.Rectangular != nil {
+		r := n.Rectangular.Rect()
+		return &r
+	}
+	return nil
+}
+
+// documentScroller returns the element that scrolls the document viewport.
+func (js *JS) documentScroller() *nodes.Node {
+	if js.Root == nil {
+		return nil
+	}
+	if root := documentRootElement(js.Root); root != nil {
+		return root
+	}
+	return js.Root
+}
+
+// scrollWindow scrolls the document viewport.
+func (js *JS) scrollWindow(call goja.FunctionCall, relative bool) {
+	n := js.documentScroller()
+	if n == nil {
+		return
+	}
+	x, y := n.ScrollLeft, n.ScrollTop
+	if len(call.Arguments) == 1 && call.Argument(0) != nil && !goja.IsUndefined(call.Argument(0)) {
+		opts := call.Argument(0).ToObject(js.Runtime)
+		if v := opts.Get("left"); v != nil && !goja.IsUndefined(v) {
+			x = int(v.ToInteger())
+		}
+		if v := opts.Get("top"); v != nil && !goja.IsUndefined(v) {
+			y = int(v.ToInteger())
+		}
+	} else {
+		x = int(call.Argument(0).ToInteger())
+		y = int(call.Argument(1).ToInteger())
+	}
+	if relative {
+		x += n.ScrollLeft
+		y += n.ScrollTop
+	}
+	js.setScrollOffset(n, x, y)
 }

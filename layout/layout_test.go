@@ -861,3 +861,103 @@ func TestBFCAvoidsFloat(t *testing.T) {
 		t.Errorf("bfc y = %d, want 30", got)
 	}
 }
+
+func TestTransformTranslate(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=t></div><div id=n></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#t { width: 50px; height: 20px; transform: translateX(10px); }
+		#n { width: 50px; height: 20px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	tr := byID(t, root, "t")
+	n := byID(t, root, "n")
+	if got := tr.Rect().Min.X; got != 10 {
+		t.Errorf("translated x = %d, want 10", got)
+	}
+	// Transforms are visual only and must not move the following flow box.
+	if got := n.Rect().Min.Y; got != 20 {
+		t.Errorf("next box y = %d, want 20", got)
+	}
+}
+
+func TestTransformScale(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=s></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#s { width: 50px; height: 50px; transform: scale(2); }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	s := byID(t, root, "s")
+	if got := s.Rect().Min.X; got != -25 {
+		t.Errorf("scaled x = %d, want -25", got)
+	}
+	if got := s.Rect().Dx(); got != 100 {
+		t.Errorf("scaled width = %d, want 100", got)
+	}
+	if got := s.Rect().Dy(); got != 100 {
+		t.Errorf("scaled height = %d, want 100", got)
+	}
+}
+
+func TestTransformRotate(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=r></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#r { width: 100px; height: 50px; transform: rotate(90deg); }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	r := byID(t, root, "r")
+	if got := r.Rect().Dx(); got != 50 {
+		t.Errorf("rotated width = %d, want 50", got)
+	}
+	if got := r.Rect().Dy(); got != 100 {
+		t.Errorf("rotated height = %d, want 100", got)
+	}
+}
+
+func TestStickyPinned(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=sc><div id=spacer></div><div id=s></div><div id=tail></div></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#sc { height: 100px; overflow: auto; }
+		#spacer { height: 40px; }
+		#s { height: 10px; position: sticky; top: 5px; }
+		#tail { height: 200px; }
+	`)
+	sc := byID(t, root, "sc")
+	sc.ScrollTop = 30
+	LayoutDocument(root, image.Pt(800, 600))
+	s := byID(t, root, "s")
+	// Static position is 40; relative to the scrollport that is 40-30 = 10, so
+	// the 5px sticky inset does not yet bite and the layout y stays 40.
+	if got := s.Rect().Min.Y; got != 40 {
+		t.Fatalf("sticky y = %d, want 40", got)
+	}
+	sc.ScrollTop = 60
+	LayoutDocument(root, image.Pt(800, 600))
+	s = byID(t, root, "s")
+	// At scroll 60 the static position relative to the scrollport is -20, so
+	// sticky pins it: layout y = scrollport top + inset + scroll offset = 65,
+	// which renders 5px below the scrollport top.
+	if got := s.Rect().Min.Y; got != 65 {
+		t.Errorf("pinned sticky y = %d, want 65", got)
+	}
+}
+
+func TestInlineBlockSideBySide(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=row><div id=a></div><div id=b></div></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#row { width: 300px; height: 100px; }
+		#a { display: inline-block; width: 100px; height: 100px; }
+		#b { display: inline-block; width: 100px; height: 100px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	a := byID(t, root, "a")
+	b := byID(t, root, "b")
+	t.Logf("a=%v b=%v", a.Rect(), b.Rect())
+	if b.Rect().Min.X != 100 {
+		t.Errorf("b.x = %d, want 100", b.Rect().Min.X)
+	}
+}

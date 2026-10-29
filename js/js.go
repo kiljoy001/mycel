@@ -62,6 +62,7 @@ type JS struct {
 	layoutMu                  sync.Mutex
 	partialUpdatesTest        bool
 	designModes               map[*nodes.Node]string
+	topLayer                  map[*nodes.Node]bool
 	overrideMu                sync.Mutex
 	overrideWindow            *goja.Object
 	overrideDocument          *goja.Object

@@ -1127,9 +1127,32 @@ func (js *JS) setupBridge() {
 	window.Set("clearInterval", vm.Get("clearInterval"))
 	window.Set("queueMicrotask", vm.Get("queueMicrotask"))
 
-	window.Set("scrollTo", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
-	window.Set("scrollBy", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
-	window.Set("scroll", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
+	defineScrollAccessor := func(name string, horizontal bool) {
+		window.DefineAccessorProperty(name,
+			vm.ToValue(func(call goja.FunctionCall) goja.Value {
+				n := js.documentScroller()
+				if n == nil {
+					return vm.ToValue(0)
+				}
+				if horizontal {
+					return vm.ToValue(n.ScrollLeft)
+				}
+				return vm.ToValue(n.ScrollTop)
+			}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	}
+	defineScrollAccessor("scrollX", true)
+	defineScrollAccessor("scrollY", false)
+	defineScrollAccessor("pageXOffset", true)
+	defineScrollAccessor("pageYOffset", false)
+	window.Set("scrollTo", func(call goja.FunctionCall) goja.Value {
+		js.scrollWindow(call, false)
+		return goja.Undefined()
+	})
+	window.Set("scrollBy", func(call goja.FunctionCall) goja.Value {
+		js.scrollWindow(call, true)
+		return goja.Undefined()
+	})
+	window.Set("scroll", window.Get("scrollTo"))
 
 	// jQuery-like $
 	vm.Set("$", func(call goja.FunctionCall) goja.Value {

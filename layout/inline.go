@@ -84,15 +84,22 @@ func (c *layoutContext) collectInline(b *Box, avail float64, owners []*Box, out 
 				})
 				continue
 			}
-			maxW := c.maxContentWidth(ch)
-			w := maxW
-			if avail > 0 && w > avail {
-				w = avail
+			w := 0.0
+			if ch.WidthSet {
+				w = ch.Width
+				if ch.Node != nil && strings.EqualFold(strings.TrimSpace(ch.Node.Css("box-sizing")), "border-box") {
+					w -= ch.Padding[Left] + ch.Padding[Right] + ch.Border[Left] + ch.Border[Right]
+					if w < 0 {
+						w = 0
+					}
+				}
+			} else {
+				w = c.maxContentWidth(ch)
+				if avail > 0 && w > avail {
+					w = avail
+				}
+				ch.WidthSet = true
 			}
-			for i := range ch.Margin {
-				ch.Margin[i] = 0
-			}
-			ch.WidthSet = true
 			ch.Width = w
 			c.layoutBlockIsolated(ch, w, 0)
 			c.place(ch, 0, 0)

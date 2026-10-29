@@ -147,6 +147,19 @@ func (c *layoutContext) layoutRoot(b *Box, viewport image.Point) {
 		}
 	}
 	c.positionOutOfFlow(b, image.Rect(0, 0, viewport.X, viewport.Y))
+	var markStatic func(*Box)
+	markStatic = func(cur *Box) {
+		if cur == nil {
+			return
+		}
+		cur.Static = cur.Rect
+		for _, ch := range cur.Children {
+			markStatic(ch)
+		}
+	}
+	markStatic(b)
+	applySticky(b, image.Rect(0, 0, viewport.X, viewport.Y))
+	applyTransforms(b)
 }
 
 // positionOutOfFlow places absolutely positioned boxes against their
@@ -359,7 +372,17 @@ func (c *layoutContext) layoutBlock(b *Box, cbW, contentY float64) blockMetrics 
 	resolveEdges(b, cbW)
 	if b.Style.HeightStretch {
 		if c.cbHeight > 0 {
-			h := c.cbHeight - b.Padding[Top] - b.Padding[Bottom] - b.Border[Top] - b.Border[Bottom]
+			// Stretch sizing treats block margins as zero when the parent
+			// has no corresponding content edge and is not a BFC.
+			if b.Parent != nil && !isBFCRoot(b.Parent) {
+				if b.Parent.Padding[Top]+b.Parent.Border[Top] == 0 && !hasBlockingSibling(b, true) {
+					b.Margin[Top] = 0
+				}
+				if b.Parent.Padding[Bottom]+b.Parent.Border[Bottom] == 0 && !hasBlockingSibling(b, false) {
+					b.Margin[Bottom] = 0
+				}
+			}
+			h := c.cbHeight - b.Margin[Top] - b.Margin[Bottom] - b.Padding[Top] - b.Padding[Bottom] - b.Border[Top] - b.Border[Bottom]
 			if h < 0 {
 				h = 0
 			}
@@ -761,4 +784,211 @@ func textTokens(text string, whiteSpace string) []string {
 // isBR reports whether n is a forced line break element.
 func isBR(n *nodes.Node) bool {
 	return n != nil && n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "br")
+}
+
+// applySticky adjusts sticky boxes for the current scroll offsets of their
+// nearest scroll container. It runs top-down so nested sticky boxes see their
+// ancestors' adjusted positions.
+func applySticky(b *Box, viewport image.Rectangle) {
+	if b == nil {
+		return
+	}
+	if b.Style.Position == "sticky" {
+		stickyAdjust(b, viewport)
+	}
+	for _, ch := range b.Children {
+		applySticky(ch, viewport)
+	}
+}
+
+func stickyAdjust(b *Box, viewport image.Rectangle) {
+	scrollport := stickyScrollport(b)
+	view := viewport
+	if scrollport != nil {
+		view = scrollport.Content
+	}
+	scrollY, scrollX := 0.0, 0.0
+	if scrollport != nil && scrollport.Node != nil {
+		scrollY = float64(scrollport.Node.ScrollTop)
+		scrollX = float64(scrollport.Node.ScrollLeft)
+	} else if b.Node != nil {
+		if d := b.Node.OwnerDocument(); d != nil {
+			for _, c := range d.Children {
+				if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "html") {
+					scrollY = float64(c.ScrollTop)
+					scrollX = float64(c.ScrollLeft)
+					break
+				}
+			}
+		}
+	}
+
+	// The sticky view rectangle is the scrollport inset by the sticky box's
+	// inset properties and shifted by the current scroll offset.
+	vTop, hasT := insetFor(b, "top", float64(view.Dy()))
+	vBottom, hasB := insetFor(b, "bottom", float64(view.Dy()))
+	vLeft, hasL := insetFor(b, "left", float64(view.Dx()))
+	vRight, hasR := insetFor(b, "right", float64(view.Dx()))
+	if !hasT && !hasB && !hasL && !hasR {
+		return
+	}
+
+	h := float64(b.Rect.Dy())
+	w := float64(b.Rect.Dx())
+	x0, y0 := float64(b.Rect.Min.X), float64(b.Rect.Min.Y)
+	nx, ny := x0, y0
+
+	// Vertical axis.
+	if hasT {
+		start := float64(view.Min.Y) + vTop + scrollY
+		if hasB {
+			end := float64(view.Max.Y) - vBottom + scrollY
+			if end-start < h {
+				// The effective end inset expands so the view rectangle is at
+				// least as large as the box; the start side wins.
+				end = start + h
+			}
+			ny = clampFloat(ny, start, end-h)
+		} else if ny < start {
+			ny = start
+		}
+	} else if hasB {
+		end := float64(view.Max.Y) - vBottom + scrollY
+		if ny+h > end {
+			ny = end - h
+		}
+	}
+
+	// Horizontal axis. In RTL the inline start is the right edge.
+	rtl := b.Style.Direction == "rtl"
+	startInset, hasStart := vLeft, hasL
+	endInset, hasEnd := vRight, hasR
+	if rtl {
+		startInset, hasStart = vRight, hasR
+		endInset, hasEnd = vLeft, hasL
+	}
+	if hasStart {
+		start := float64(view.Min.X) + startInset + scrollX
+		if hasEnd {
+			end := float64(view.Max.X) - endInset + scrollX
+			if end-start < w {
+				end = start + w
+			}
+			nx = clampFloat(nx, start, end-w)
+		} else if nx < start {
+			nx = start
+		}
+	} else if hasEnd {
+		end := float64(view.Max.X) - endInset + scrollX
+		if nx+w > end {
+			nx = end - w
+		}
+	}
+
+	// Keep the margin box inside the containing block's scrollable bounds.
+	if b.Parent != nil {
+		pc := containmentBounds(b.Parent)
+		limTop := float64(pc.Min.Y) + b.Margin[Top]
+		limBottom := float64(pc.Max.Y) - b.Margin[Bottom] - h
+		limLeft := float64(pc.Min.X) + b.Margin[Left]
+		limRight := float64(pc.Max.X) - b.Margin[Right] - w
+		if limTop <= limBottom {
+			ny = clampFloat(ny, limTop, limBottom)
+		} else {
+			ny = limTop
+		}
+		if limLeft <= limRight {
+			nx = clampFloat(nx, limLeft, limRight)
+		} else {
+			nx = limLeft
+		}
+	}
+	if nx != x0 || ny != y0 {
+		b.translate(int(math.Round(nx-x0)), int(math.Round(ny-y0)))
+	}
+}
+
+// hasBlockingSibling reports whether a sibling on the given side prevents the
+// stretch margins from collapsing through the parent's content edge.
+func hasBlockingSibling(b *Box, before bool) bool {
+	if b == nil || b.Parent == nil {
+		return false
+	}
+	kids := b.Parent.Children
+	idx := -1
+	for i, c := range kids {
+		if c == b {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return false
+	}
+	blocks := func(c *Box) bool {
+		if c == nil || c.Style.Position == "absolute" || c.Style.Position == "fixed" {
+			return false
+		}
+		if c.Style.Float != "" && c.Style.Float != "none" {
+			return false
+		}
+		if isBFCRoot(c) {
+			return true
+		}
+		return c.Rect.Dy() > 0 || c.Margin[Top] != 0 || c.Margin[Bottom] != 0 ||
+			c.Padding[Top] != 0 || c.Padding[Bottom] != 0 ||
+			c.Border[Top] != 0 || c.Border[Bottom] != 0
+	}
+	if before {
+		for i := 0; i < idx; i++ {
+			if blocks(kids[i]) {
+				return true
+			}
+		}
+		return false
+	}
+	for i := idx + 1; i < len(kids); i++ {
+		if blocks(kids[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+func clampFloat(v, lo, hi float64) float64 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+// containmentBounds returns the content box of b extended by the scrollable
+// overflow of its descendants.
+func containmentBounds(b *Box) image.Rectangle {
+	r := b.Content
+	var walk func(*Box)
+	walk = func(cur *Box) {
+		for _, c := range cur.Children {
+			if c == nil {
+				continue
+			}
+			r = r.Union(c.Rect)
+			walk(c)
+		}
+	}
+	walk(b)
+	return r
+}
+
+// stickyScrollport returns the nearest ancestor scrolling box.
+func stickyScrollport(b *Box) *Box {
+	for p := b.Parent; p != nil; p = p.Parent {
+		if p.Style.Overflow != "" && p.Style.Overflow != "visible" {
+			return p
+		}
+	}
+	return nil
 }

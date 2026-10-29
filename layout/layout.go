@@ -71,6 +71,9 @@ type Box struct {
 	// single border box for block-level boxes.
 	Fragments []image.Rectangle
 
+	// Static is the in-flow rectangle before sticky positioning and
+	// transforms are applied.
+	Static image.Rectangle
 	// Intrinsic size for replaced/inline-block boxes.
 	IntrinsicW float64
 	IntrinsicH float64
@@ -654,8 +657,8 @@ func explicitLength(n *nodes.Node, prop string, cb float64) (float64, bool) {
 		}
 		return pct * cb / 100, true
 	}
-	f, _, err := style.ParseLength(&n.Map, raw)
-	if err != nil || f < 0 {
+	f, unit, err := style.ParseLength(&n.Map, raw)
+	if err != nil || unit == "" {
 		return 0, false
 	}
 	return f, true
@@ -750,6 +753,10 @@ func Apply(b *Box) {
 			b.Node.LayoutFragments = append(b.Node.LayoutFragments[:0], b.Fragments...)
 		} else {
 			b.Node.LayoutFragments = nil
+		}
+		if b.Static != (image.Rectangle{}) {
+			b.Node.StaticRect = b.Static
+			b.Node.HasStaticRect = true
 		}
 	}
 	for _, c := range b.Children {

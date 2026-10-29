@@ -39,6 +39,11 @@ type Node struct {
 	style.Map
 	Hovered bool
 	Rectangular
+	// StaticRect is the in-flow position of the element before sticky
+	// positioning or transforms are applied. Scrollable overflow and
+	// scrollIntoView use it.
+	StaticRect    image.Rectangle
+	HasStaticRect bool
 	// LayoutFragments holds the per-line rectangles produced by the layout
 	// engine. Inline containers have one fragment per line box; block boxes
 	// have a single fragment equal to their border box.

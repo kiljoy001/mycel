@@ -140,6 +140,11 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 		if strings.HasPrefix(prop, "__") {
 			return obj.Get(prop)
 		}
+		if computed && camelToKebab(prop) == "position" {
+			if n := js.unwrapNode(obj); n != nil && js.topLayer[n] && strings.EqualFold(strings.TrimSpace(n.Css("position")), "sticky") {
+				return vm.ToValue("absolute")
+			}
+		}
 		if isDigits(prop) {
 			idx, _ := strconv.Atoi(prop)
 			if dm := js.styleDeclMap(obj); dm != nil {

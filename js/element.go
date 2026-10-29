@@ -313,6 +313,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			return goja.Undefined()
 		}
 		js.setFocusedNode(n)
+		js.scrollElementIntoView(n)
 		return goja.Undefined()
 	})
 	elementProto.Set("blur", func(call goja.FunctionCall) goja.Value {
@@ -421,9 +422,9 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if n == nil {
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
-		var r image.Rectangle
-		if n.Rectangular != nil && js.elementRendered(n) {
-			r = n.Rectangular.Rect()
+		r := js.viewportRect(n)
+		if !js.elementRendered(n) {
+			r = image.Rectangle{}
 		}
 		if r != (image.Rectangle{}) && isReplacedElementTag(n.Data()) {
 			if w, h, ok := replacedBoundingSize(n); ok {
@@ -440,9 +441,9 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if n == nil {
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
-		var r image.Rectangle
-		if n.Rectangular != nil && js.elementRendered(n) {
-			r = n.Rectangular.Rect()
+		r := js.viewportRect(n)
+		if !js.elementRendered(n) {
+			r = image.Rectangle{}
 		}
 		if r == (image.Rectangle{}) {
 			return vm.ToValue([]goja.Value{})
@@ -1222,6 +1223,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 				if v, ok := js.anchorPosition(n, "top"); ok {
 					return vm.ToValue(v)
 				}
+				if v, ok := offsetFromParent(n, true); ok {
+					return vm.ToValue(v)
+				}
 				if v, ok := absoluteOffsetPosition(n, true); ok {
 					return vm.ToValue(v)
 				}
@@ -1240,6 +1244,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			n := js.unwrapNode(call.This)
 			if n != nil {
 				if v, ok := js.anchorPosition(n, "left"); ok {
+					return vm.ToValue(v)
+				}
+				if v, ok := offsetFromParent(n, false); ok {
 					return vm.ToValue(v)
 				}
 				if v, ok := absoluteOffsetPosition(n, false); ok {
@@ -2820,6 +2827,11 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 				n := js.unwrapNode(call.This)
 				if n != nil {
 					n.SetAttr("open", "open")
+					if js.topLayer == nil {
+						js.topLayer = make(map[*nodes.Node]bool)
+					}
+					js.topLayer[n] = true
+					js.markDirty()
 				}
 				return goja.Undefined()
 			})
@@ -2830,6 +2842,8 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 						n.SetAttr("returnValue", call.Argument(0).String())
 					}
 					n.RemoveAttribute("open")
+					delete(js.topLayer, n)
+					js.markDirty()
 				}
 				return goja.Undefined()
 			})
@@ -4674,4 +4688,31 @@ func offsetFromParent(n *nodes.Node, vertical bool) (int, bool) {
 		return r.Min.Y - (or.Min.Y + edge), true
 	}
 	return r.Min.X - (or.Min.X + edge), true
+}
+
+// viewportRect converts a document-space layout rectangle to viewport
+// coordinates by removing the scroll offsets of its scrolling ancestors.
+func (js *JS) viewportRect(n *nodes.Node) image.Rectangle {
+	if n == nil || n.Rectangular == nil {
+		return image.Rectangle{}
+	}
+	r := n.Rectangular.Rect()
+	pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
+	if pos == "fixed" {
+		for p := n.ParentNode(); p != nil; p = p.ParentNode() {
+			if layout.CreatesContainingBlock(p) {
+				break
+			}
+			if p.Type() == html.DocumentNode {
+				return r
+			}
+		}
+	}
+	for p := n.ParentNode(); p != nil; p = p.ParentNode() {
+		if p.Type() != html.ElementNode {
+			continue
+		}
+		r = r.Sub(image.Pt(p.ScrollLeft, p.ScrollTop))
+	}
+	return r
 }
