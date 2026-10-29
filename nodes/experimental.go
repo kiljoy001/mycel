@@ -42,7 +42,14 @@ func (n *Node) path() (p string, ok bool) {
 	return p, true
 }
 
+func normalizeSelector(s string) string {
+	s = strings.ReplaceAll(s, ":popover-open", "[data-popover-open]")
+	s = strings.ReplaceAll(s, ":modal", "[data-modal]")
+	return s
+}
+
 func (n *Node) Query(s string) (ns []*Node, err error) {
+	s = normalizeSelector(s)
 	cs, err := cascadia.Compile(s)
 	if err != nil {
 		return nil, fmt.Errorf("cssSel compile %v: %w", s, err)
@@ -83,6 +90,7 @@ func (n *Node) Query(s string) (ns []*Node, err error) {
 }
 
 func (n *Node) Matches(s string) (bool, error) {
+	s = normalizeSelector(s)
 	cs, err := cascadia.Compile(s)
 	if err != nil {
 		return false, fmt.Errorf("cssSel compile %v: %w", s, err)

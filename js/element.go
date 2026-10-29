@@ -316,6 +316,23 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		js.scrollElementIntoView(n)
 		return goja.Undefined()
 	})
+	elementProto.Set("showPopover", func(call goja.FunctionCall) goja.Value {
+		js.showPopover(js.unwrapNode(call.This))
+		return goja.Undefined()
+	})
+	elementProto.Set("hidePopover", func(call goja.FunctionCall) goja.Value {
+		js.hidePopover(js.unwrapNode(call.This))
+		return goja.Undefined()
+	})
+	elementProto.Set("togglePopover", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n != nil && js.popoverOpen[n] {
+			js.hidePopover(n)
+			return vm.ToValue(false)
+		}
+		js.showPopover(n)
+		return vm.ToValue(n != nil && js.popoverOpen[n])
+	})
 	elementProto.Set("blur", func(call goja.FunctionCall) goja.Value {
 		js.clearFocusedNode(js.unwrapNode(call.This))
 		return goja.Undefined()
@@ -1279,8 +1296,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			if n == nil || !js.elementRendered(n) {
 				return vm.ToValue(0)
 			}
-			if isReplacedElementTag(n.Data()) && n.Rectangular != nil &&
-				!isKeywordSize(strings.TrimSpace(n.Css("width"))) && !isKeywordSize(strings.TrimSpace(n.Css("height"))) {
+			if isReplacedElementTag(n.Data()) && n.Rectangular != nil {
 				if inlineReplacedStatic(n) {
 					if w, _, ok := elementBoxSize(n); ok {
 						return vm.ToValue(w)
@@ -4765,4 +4781,86 @@ func inlineReplacedStatic(n *nodes.Node) bool {
 		return false
 	}
 	return strings.EqualFold(strings.TrimSpace(n.Css("display")), "inline")
+}
+
+// showPopover opens n as a popover, closing other auto popovers.
+func (js *JS) showPopover(n *nodes.Node) {
+	if n == nil {
+		return
+	}
+	if js.popoverOpen == nil {
+		js.popoverOpen = make(map[*nodes.Node]bool)
+	}
+	if js.popoverClosing == nil {
+		js.popoverClosing = make(map[*nodes.Node]bool)
+	}
+	if js.overlayDelayed == nil {
+		js.overlayDelayed = make(map[*nodes.Node]bool)
+	}
+	if js.stylesDirty {
+		js.refreshDocumentStyles()
+		js.stylesDirty = false
+	}
+	mode := strings.ToLower(strings.TrimSpace(n.Attr("popover")))
+	if mode != "manual" {
+		for other := range js.popoverOpen {
+			if other != n {
+				js.hidePopover(other)
+			}
+		}
+	}
+	js.popoverOpen[n] = true
+	delete(js.popoverClosing, n)
+	if js.topLayer == nil {
+		js.topLayer = make(map[*nodes.Node]bool)
+	}
+	js.topLayer[n] = true
+	n.SetAttr("data-popover-open", "")
+	if hasOverlayTransition(n) {
+		js.overlayDelayed[n] = true
+	} else {
+		delete(js.overlayDelayed, n)
+	}
+	js.markDirty()
+}
+
+// hidePopover closes n if it is open.
+func (js *JS) hidePopover(n *nodes.Node) {
+	if n == nil || !js.popoverOpen[n] {
+		return
+	}
+	delete(js.popoverOpen, n)
+	delete(js.topLayer, n)
+	delete(js.overlayDelayed, n)
+	if js.stylesDirty {
+		js.refreshDocumentStyles()
+		js.stylesDirty = false
+	}
+	n.RemoveAttribute("data-popover-open")
+	if hasOverlayTransition(n) {
+		if js.popoverClosing == nil {
+			js.popoverClosing = make(map[*nodes.Node]bool)
+		}
+		js.popoverClosing[n] = true
+	}
+	js.markDirty()
+}
+
+// hasOverlayTransition reports whether n declares a non-zero overlay
+// transition.
+func hasOverlayTransition(n *nodes.Node) bool {
+	if n == nil {
+		return false
+	}
+	tr := strings.ToLower(n.Css("transition"))
+	if tr == "" {
+		tr = strings.ToLower(n.Map.RawCss("transition"))
+	}
+	if tr == "" {
+		tr = strings.ToLower(n.Css("transition-property")) + " " + strings.ToLower(n.Css("transition-duration"))
+	}
+	if !strings.Contains(tr, "overlay") {
+		return false
+	}
+	return strings.Contains(tr, "s") || strings.Contains(tr, "ms")
 }

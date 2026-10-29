@@ -63,6 +63,9 @@ type JS struct {
 	partialUpdatesTest        bool
 	designModes               map[*nodes.Node]string
 	topLayer                  map[*nodes.Node]bool
+	popoverOpen               map[*nodes.Node]bool
+	popoverClosing            map[*nodes.Node]bool
+	overlayDelayed            map[*nodes.Node]bool
 	overrideMu                sync.Mutex
 	overrideWindow            *goja.Object
 	overrideDocument          *goja.Object

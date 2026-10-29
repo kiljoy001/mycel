@@ -971,7 +971,23 @@ func FetchNodeRules(doc *html.Node, cssText string) (m map[*html.Node][]Rule, rV
 		s.Rules = append(kept, extracted...)
 	}
 	processRule := func(m map[*html.Node][]Rule, r Rule, filter func(*html.Node) bool) (err error) {
+		var mergedSels []Selector
 		for _, sel := range r.Selectors {
+			if n := len(mergedSels); n > 0 && selectorBalance(mergedSels[n-1].Val) > 0 {
+				mergedSels[n-1].Val += "," + sel.Val
+			} else {
+				mergedSels = append(mergedSels, sel)
+			}
+		}
+		var expanded []Selector
+		for _, sel := range mergedSels {
+			for _, v := range expandIsWhere(sel.Val) {
+				ns := sel
+				ns.Val = v
+				expanded = append(expanded, ns)
+			}
+		}
+		for _, sel := range expanded {
 			selVal := sel.Val
 			if selVal == ":root" {
 				for _, d := range r.Declarations {
@@ -5226,4 +5242,110 @@ func hasDefaultNamespaceRule(cssText string) bool {
 func selectorHasExplicitNamespace(sel string) bool {
 	re := regexp.MustCompile(`(?:^|[ >+~,])(?:\*|[A-Za-z_][A-Za-z0-9_-]*)\|`)
 	return re.MatchString(sel)
+}
+
+// expandIsWhere expands :is() and :where() selector lists into plain
+// selector alternatives, since the underlying matcher does not support them.
+func expandIsWhere(sel string) []string {
+	low := strings.ToLower(sel)
+	idx, width := -1, 0
+	for _, name := range []string{":is(", ":where("} {
+		if i := strings.Index(low, name); i >= 0 && (idx < 0 || i < idx) {
+			idx, width = i, len(name)
+		}
+	}
+	if idx < 0 {
+		return []string{sel}
+	}
+	open := idx + width - 1
+	depth := 0
+	closeIdx := -1
+	for i := open; i < len(sel); i++ {
+		switch sel[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				closeIdx = i
+			}
+		}
+		if closeIdx >= 0 {
+			break
+		}
+	}
+	if closeIdx < 0 {
+		return []string{sel}
+	}
+	prefix := sel[:idx]
+	inner := sel[open+1 : closeIdx]
+	suffix := sel[closeIdx+1:]
+	var out []string
+	for _, arg := range splitSelectorArgs(inner) {
+		if strings.TrimSpace(arg) == "" {
+			continue
+		}
+		combined := prefix + arg + suffix
+		out = append(out, expandIsWhere(combined)...)
+	}
+	if len(out) == 0 {
+		return []string{sel}
+	}
+	return out
+}
+
+// splitSelectorArgs splits a selector list on top-level commas.
+func splitSelectorArgs(s string) []string {
+	var out []string
+	depth := 0
+	start := 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == quote && (i == 0 || s[i-1] != '\\') {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}':
+			depth--
+		case ',':
+			if depth == 0 {
+				out = append(out, strings.TrimSpace(s[start:i]))
+				start = i + 1
+			}
+		}
+	}
+	out = append(out, strings.TrimSpace(s[start:]))
+	return out
+}
+
+// selectorBalance returns the number of unclosed parentheses/brackets.
+func selectorBalance(s string) int {
+	depth := 0
+	var quote byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if quote != 0 {
+			if c == quote && (i == 0 || s[i-1] != '\\') {
+				quote = 0
+			}
+			continue
+		}
+		switch c {
+		case '\'', '"':
+			quote = c
+		case '(', '[':
+			depth++
+		case ')', ']':
+			depth--
+		}
+	}
+	return depth
 }

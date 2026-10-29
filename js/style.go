@@ -141,8 +141,16 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 			return obj.Get(prop)
 		}
 		if computed && camelToKebab(prop) == "overlay" {
-			if n := js.unwrapNode(obj); n != nil && js.topLayer[n] {
-				return vm.ToValue("auto")
+			if n := js.unwrapNode(obj); n != nil {
+				if js.topLayer[n] {
+					if js.overlayDelayed[n] {
+						return vm.ToValue("none")
+					}
+					return vm.ToValue("auto")
+				}
+				if js.popoverClosing[n] {
+					return vm.ToValue("auto")
+				}
 			}
 			return vm.ToValue("none")
 		}
