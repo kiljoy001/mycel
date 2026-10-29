@@ -140,6 +140,16 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 		if strings.HasPrefix(prop, "__") {
 			return obj.Get(prop)
 		}
+		if computed && camelToKebab(prop) == "height" {
+			if n := js.unwrapNode(obj); n != nil && n.DomSubtree != nil &&
+				strings.EqualFold(strings.TrimSpace(n.Css("display")), "table") {
+				pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
+				rawH := strings.ToLower(strings.TrimSpace(n.Map.RawCss("height")))
+				if (pos == "absolute" || pos == "fixed") && (rawH == "" || rawH == "auto") && domNodeEmpty(n.DomSubtree) {
+					return vm.ToValue("0px")
+				}
+			}
+		}
 		if computed && camelToKebab(prop) == "overlay" {
 			if n := js.unwrapNode(obj); n != nil {
 				if js.topLayer[n] {
@@ -5274,4 +5284,22 @@ func containingBlockWritingMode(n *nodes.Node) insetWritingMode {
 		}
 	}
 	return m
+}
+
+// domNodeEmpty reports whether an html node has no rendered children.
+func domNodeEmpty(n *html.Node) bool {
+	if n == nil {
+		return true
+	}
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		switch c.Type {
+		case html.ElementNode:
+			return false
+		case html.TextNode:
+			if strings.TrimSpace(c.Data) != "" {
+				return false
+			}
+		}
+	}
+	return true
 }

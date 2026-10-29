@@ -33,10 +33,21 @@ func (js *JS) applyShadowTreeRules(doc, sr *nodes.Node) {
 						applyShadowDecls(host, r.Declarations, false)
 					}
 				case strings.Contains(strings.ToLower(s), "::slotted("):
+					lowS := strings.ToLower(s)
+					pseudo := ""
+					if j := strings.LastIndex(lowS, "::"); j >= 0 {
+						if key, ok := style.NormalizePseudoElement(s[j:]); ok {
+							pseudo = key
+						}
+					}
 					inner := slottedSelector(s)
 					for _, c := range host.Children {
 						if c.Type() == html.ElementNode && simpleSelectorMatches(c, inner) {
-							applyShadowDecls(c, r.Declarations, false)
+							if pseudo != "" {
+								applyShadowPseudoDecls(c, pseudo, r.Declarations)
+							} else {
+								applyShadowDecls(c, r.Declarations, false)
+							}
 						}
 					}
 				}
@@ -229,4 +240,25 @@ func hostPseudoArgMatches(host *nodes.Node, arg string) bool {
 		}
 	}
 	return true
+}
+
+// applyShadowPseudoDecls merges declarations into the pseudo-element style of
+// n, e.g. ::backdrop for a slotted element.
+func applyShadowPseudoDecls(n *nodes.Node, key string, decls []style.Declaration) {
+	if n == nil || key == "" {
+		return
+	}
+	if n.Map.PseudoDeclarations == nil {
+		n.Map.PseudoDeclarations = make(map[string]map[string]style.Declaration)
+	}
+	m := n.Map.PseudoDeclarations[key]
+	if m == nil {
+		m = make(map[string]style.Declaration)
+	}
+	for _, d := range decls {
+		for _, ed := range style.ExpandShorthand(d) {
+			m[ed.Prop] = ed
+		}
+	}
+	n.Map.PseudoDeclarations[key] = m
 }
