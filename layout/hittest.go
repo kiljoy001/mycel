@@ -2,6 +2,9 @@ package layout
 
 import (
 	"math"
+	"sort"
+	"strconv"
+	"strings"
 
 	"github.com/psilva261/mycel/nodes"
 )
@@ -12,8 +15,9 @@ func HitTest(b *Box, x, y float64) *Box {
 	if b == nil {
 		return nil
 	}
-	for i := len(b.Children) - 1; i >= 0; i-- {
-		if hit := HitTest(b.Children[i], x, y); hit != nil {
+	kids := paintOrder(b.Children)
+	for i := len(kids) - 1; i >= 0; i-- {
+		if hit := HitTest(kids[i], x, y); hit != nil {
 			return hit
 		}
 	}
@@ -69,4 +73,41 @@ func CaretHit(b *Box, x, y float64) (*nodes.Node, int, bool) {
 		return hit.Node, 0, true
 	}
 	return nil, 0, false
+}
+
+// paintOrder returns children sorted back-to-front: negative z-index first,
+// then in-flow content, then positioned z-index 0/auto, then positive z-index.
+func paintOrder(children []*Box) []*Box {
+	out := append([]*Box(nil), children...)
+	key := func(b *Box) (int, int) {
+		if b.Style.Position == "static" {
+			return 1, 0
+		}
+		z := 0
+		if b.Node != nil {
+			raw := strings.TrimSpace(b.Node.Css("z-index"))
+			if raw != "" && raw != "auto" {
+				if v, err := strconv.Atoi(raw); err == nil {
+					z = v
+				}
+			}
+		}
+		switch {
+		case z < 0:
+			return 0, z
+		case z == 0:
+			return 2, 0
+		default:
+			return 3, z
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		bi, zi := key(out[i])
+		bj, zj := key(out[j])
+		if bi != bj {
+			return bi < bj
+		}
+		return zi < zj
+	})
+	return out
 }

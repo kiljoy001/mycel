@@ -95,6 +95,8 @@ type Style struct {
 	InlineLevel                                          bool
 	BlockLevel                                           bool
 	Width, Height                                        float64
+	HeightPct                                            float64
+	HeightPctSet                                         bool
 	WidthAuto, HeightAuto                                bool
 	MinWidth, MaxWidth, MinHeight, MaxHeight             float64
 	HasMinWidth, HasMaxWidth, HasMinHeight, HasMaxHeight bool
@@ -293,11 +295,6 @@ func CanLayout(root *nodes.Node) bool {
 			}
 			d := strings.ToLower(strings.TrimSpace(n.Css("display")))
 			if strings.Contains(d, "flex") || strings.Contains(d, "grid") || d == "table" || strings.HasPrefix(d, "table-") {
-				ok = false
-				return
-			}
-			// Features still owned by the legacy engine.
-			if strings.EqualFold(strings.TrimSpace(n.Css("position")), "sticky") {
 				ok = false
 				return
 			}
@@ -520,6 +517,10 @@ func styleFor(n *nodes.Node) Style {
 	}
 	if h, ok := explicitLength(n, "height", 0); ok {
 		st.Height, st.HeightAuto = h, false
+	} else if raw := strings.TrimSpace(n.Css("height")); strings.HasSuffix(raw, "%") {
+		if pct, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(raw, "%")), 64); err == nil {
+			st.HeightPct, st.HeightPctSet = pct/100, true
+		}
 	}
 	if v, ok := explicitLength(n, "min-width", 0); ok {
 		st.MinWidth, st.HasMinWidth = v, true

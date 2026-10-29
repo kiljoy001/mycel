@@ -10,6 +10,7 @@ import (
 	"unsafe"
 
 	"github.com/dop251/goja"
+	"github.com/psilva261/mycel/layout"
 	log "github.com/psilva261/mycel/logger"
 	"github.com/psilva261/mycel/nodes"
 	"github.com/psilva261/mycel/style"
@@ -1221,6 +1222,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 				if v, ok := js.anchorPosition(n, "top"); ok {
 					return vm.ToValue(v)
 				}
+				if v, ok := offsetFromParent(n, true); ok {
+					return vm.ToValue(v)
+				}
 				if v, ok := absoluteOffsetPosition(n, true); ok {
 					return vm.ToValue(v)
 				}
@@ -1239,6 +1243,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			n := js.unwrapNode(call.This)
 			if n != nil {
 				if v, ok := js.anchorPosition(n, "left"); ok {
+					return vm.ToValue(v)
+				}
+				if v, ok := offsetFromParent(n, false); ok {
 					return vm.ToValue(v)
 				}
 				if v, ok := absoluteOffsetPosition(n, false); ok {
@@ -1397,7 +1404,12 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 
 	htmlElementProto.DefineAccessorProperty("offsetParent",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			return goja.Null() // Stub
+			n := js.unwrapNode(call.This)
+			op := offsetParentNode(n)
+			if op == nil {
+				return goja.Null()
+			}
+			return js.wrapNode(op)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	// IDL attribute reflections for HTMLElement
@@ -4608,4 +4620,64 @@ func (js *JS) postClickActivation(n *nodes.Node, event *goja.Object, changed boo
 			js.submitFormFrom(form, n)
 		}
 	}
+}
+
+// offsetParentNode returns the nearest ancestor that is the offset parent of n.
+func offsetParentNode(n *nodes.Node) *nodes.Node {
+	if n == nil || n.Type() != html.ElementNode {
+		return nil
+	}
+	tag := strings.ToLower(n.Data())
+	if tag == "body" || tag == "html" {
+		return nil
+	}
+	if strings.EqualFold(strings.TrimSpace(n.Css("position")), "fixed") {
+		return nil
+	}
+	for p := n.ParentNode(); p != nil; p = p.ParentNode() {
+		if p.Type() != html.ElementNode {
+			continue
+		}
+		pt := strings.ToLower(p.Data())
+		if pt == "body" {
+			return p
+		}
+		if pt == "td" || pt == "th" || pt == "table" {
+			return p
+		}
+		switch strings.ToLower(strings.TrimSpace(p.Css("position"))) {
+		case "relative", "absolute", "sticky", "fixed":
+			return p
+		}
+		if layout.CreatesContainingBlock(p) {
+			return p
+		}
+	}
+	return nil
+}
+
+// offsetFromParent computes offsetLeft/offsetTop relative to the padding box of
+// the offset parent.
+func offsetFromParent(n *nodes.Node, vertical bool) (int, bool) {
+	if n == nil || n.Rectangular == nil {
+		return 0, false
+	}
+	op := offsetParentNode(n)
+	if op == nil || op.Rectangular == nil {
+		return 0, false
+	}
+	r := n.Rect()
+	or := op.Rect()
+	edge := 0
+	prop := "border-left-width"
+	if vertical {
+		prop = "border-top-width"
+	}
+	if v, err := op.CssPx(prop); err == nil {
+		edge = v
+	}
+	if vertical {
+		return r.Min.Y - (or.Min.Y + edge), true
+	}
+	return r.Min.X - (or.Min.X + edge), true
 }

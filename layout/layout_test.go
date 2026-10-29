@@ -662,9 +662,136 @@ func TestHitTestPrefersLaterSibling(t *testing.T) {
 	if hit == nil || hit.Node == nil {
 		t.Fatal("no hit")
 	}
-	// z-index is not implemented yet, so document order decides: the later
-	// sibling (#front) is on top.
-	if hit.Node.Attr("id") != "front" {
-		t.Errorf("hit id = %q, want front", hit.Node.Attr("id"))
+	// #back has z-index 1 and paints above #front (z-index 0).
+	if hit.Node.Attr("id") != "back" {
+		t.Errorf("hit id = %q, want back", hit.Node.Attr("id"))
+	}
+}
+
+func TestAbsoluteStretch(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=cb><div id=abs></div></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#cb { position: relative; width: 200px; height: 100px; }
+		#abs { position: absolute; left: 20px; right: 30px; top: 10px; bottom: 15px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	abs := byID(t, root, "abs")
+	cb := byID(t, root, "cb")
+	if got := abs.Rect().Dx(); got != 150 {
+		t.Errorf("stretched width = %d, want 150", got)
+	}
+	if got := abs.Rect().Dy(); got != 75 {
+		t.Errorf("stretched height = %d, want 75", got)
+	}
+	if got := abs.Rect().Min.X; got != cb.Rect().Min.X+20 {
+		t.Errorf("x = %d, want %d", got, cb.Rect().Min.X+20)
+	}
+}
+
+func TestLogicalInsetRTL(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=cb><div id=abs></div></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#cb { position: relative; width: 200px; height: 100px; direction: rtl; }
+		#abs { position: absolute; inset-inline-start: 25px; top: 5px; width: 10px; height: 10px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	abs := byID(t, root, "abs")
+	cb := byID(t, root, "cb")
+	// In RTL, inline-start is the right edge.
+	if got, want := abs.Rect().Max.X, cb.Rect().Max.X-25; got != want {
+		t.Errorf("abs right = %d, want %d", got, want)
+	}
+}
+
+func TestTransformContainingBlock(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=tr><div id=abs></div></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#tr { transform: translateX(10px); width: 150px; height: 80px; margin-left: 40px; }
+		#abs { position: absolute; left: 10px; top: 10px; width: 10px; height: 10px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	tr := byID(t, root, "tr")
+	abs := byID(t, root, "abs")
+	if got, want := abs.Rect().Min.X, tr.Rect().Min.X+10; got != want {
+		t.Errorf("transform CB x = %d, want %d", got, want)
+	}
+}
+
+func TestFixedInsideTransform(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=tr><div id=abs></div></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#tr { transform: translateX(10px); width: 150px; height: 80px; margin-left: 40px; }
+		#abs { position: fixed; left: 5px; top: 5px; width: 10px; height: 10px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	tr := byID(t, root, "tr")
+	abs := byID(t, root, "abs")
+	// A transformed ancestor becomes the containing block even for fixed.
+	if got, want := abs.Rect().Min.X, tr.Rect().Min.X+5; got != want {
+		t.Errorf("fixed inside transform x = %d, want %d", got, want)
+	}
+}
+
+func TestStickyInFlow(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=a></div><div id=s></div><div id=b></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#a { height: 10px; }
+		#s { height: 10px; position: sticky; top: 5px; }
+		#b { height: 10px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	b := byID(t, root, "b")
+	// Sticky occupies its normal flow position (no scroll offset applied).
+	if got := b.Rect().Min.Y; got != 20 {
+		t.Errorf("b.y = %d, want 20", got)
+	}
+}
+
+func TestPercentageHeight(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=outer><div id=inner></div></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#outer { height: 100px; }
+		#inner { height: 50%; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	inner := byID(t, root, "inner")
+	if got := inner.Rect().Dy(); got != 50 {
+		t.Errorf("inner.h = %d, want 50", got)
+	}
+}
+
+func TestPercentageHeightAutoParent(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=outer><div id=inner>abc</div></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#inner { height: 50%; font-size: 10px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	inner := byID(t, root, "inner")
+	// Auto-height parent: percentage height behaves as auto, so the height is
+	// the text line (20px), not 0.
+	if got := inner.Rect().Dy(); got != 20 {
+		t.Errorf("inner.h = %d, want 20", got)
+	}
+}
+
+func TestPercentageHeightHTML(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=full></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		html { height: 100%; }
+		body { height: 100%; }
+		#full { height: 50%; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	full := byID(t, root, "full")
+	if got := full.Rect().Dy(); got != 300 {
+		t.Errorf("full.h = %d, want 300", got)
 	}
 }

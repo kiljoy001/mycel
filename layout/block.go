@@ -123,6 +123,7 @@ type layoutContext struct {
 	measurer   Measurer
 	viewport   image.Point
 	exclusions *exclusionSpace
+	cbHeight   float64
 }
 
 // blockMetrics is the result of laying out one block box. Top and bottom are
@@ -135,6 +136,7 @@ type blockMetrics struct {
 
 func (c *layoutContext) layoutRoot(b *Box, viewport image.Point) {
 	c.exclusions = &exclusionSpace{}
+	c.cbHeight = float64(viewport.Y)
 	metrics := c.layoutBlock(b, float64(viewport.X), 0)
 	c.place(b, 0, 0)
 	// Margins of the root element do not collapse with the viewport, so the
@@ -147,8 +149,8 @@ func (c *layoutContext) layoutRoot(b *Box, viewport image.Point) {
 	c.positionOutOfFlow(b, image.Rect(0, 0, viewport.X, viewport.Y))
 }
 
-// positionOutOfFlow places absolutely positioned boxes against their nearest
-// positioned ancestor (or the viewport for fixed positioning) after the normal
+// positionOutOfFlow places absolutely positioned boxes against their
+// containing block (or the viewport for fixed positioning) after the normal
 // flow has been positioned.
 func (c *layoutContext) positionOutOfFlow(b *Box, viewport image.Rectangle) {
 	if b == nil {
@@ -159,26 +161,50 @@ func (c *layoutContext) positionOutOfFlow(b *Box, viewport image.Rectangle) {
 			staticX, staticY := float64(ch.Rect.Min.X), float64(ch.Rect.Min.Y)
 			cb := c.containingBlockFor(ch)
 			var cbRect image.Rectangle
-			if ch.Style.Position == "fixed" || cb == nil {
+			if cb == nil {
 				cbRect = viewport
 			} else {
 				cbRect = cb.Content
 			}
 			cbW := float64(cbRect.Dx())
 			cbH := float64(cbRect.Dy())
+			if cbH <= 0 {
+				cbH = float64(viewport.Dy())
+			}
+			left, hasL := insetFor(ch, "left", cbW)
+			right, hasR := insetFor(ch, "right", cbW)
+			top, hasT := insetFor(ch, "top", cbH)
+			bottom, hasB := insetFor(ch, "bottom", cbH)
+			if !ch.WidthSet && hasL && hasR {
+				w := cbW - left - right
+				if w < 0 {
+					w = 0
+				}
+				ch.WidthSet, ch.Width = true, w
+			}
+			if !ch.HeightSet && hasT && hasB {
+				h := cbH - top - bottom
+				if h < 0 {
+					h = 0
+				}
+				ch.HeightSet, ch.Height = true, h
+			}
 			resetGeometry(ch)
+			prevCB := c.cbHeight
+			c.cbHeight = cbH
 			c.layoutBlock(ch, cbW, 0)
+			c.cbHeight = prevCB
 			c.place(ch, 0, 0)
 			x, y := staticX, staticY
-			if v, ok := explicitLength(ch.Node, "left", cbW); ok {
-				x = float64(cbRect.Min.X) + v
-			} else if v, ok := explicitLength(ch.Node, "right", cbW); ok {
-				x = float64(cbRect.Max.X) - ch.borderW - v
+			if hasL {
+				x = float64(cbRect.Min.X) + left
+			} else if hasR {
+				x = float64(cbRect.Max.X) - ch.borderW - right
 			}
-			if v, ok := explicitLength(ch.Node, "top", cbH); ok {
-				y = float64(cbRect.Min.Y) + v
-			} else if v, ok := explicitLength(ch.Node, "bottom", cbH); ok {
-				y = float64(cbRect.Max.Y) - ch.borderH - v
+			if hasT {
+				y = float64(cbRect.Min.Y) + top
+			} else if hasB {
+				y = float64(cbRect.Max.Y) - ch.borderH - bottom
 			}
 			ch.translate(int(math.Round(x))-ch.Rect.Min.X, int(math.Round(y))-ch.Rect.Min.Y)
 			c.positionOutOfFlow(ch, viewport)
@@ -188,11 +214,112 @@ func (c *layoutContext) positionOutOfFlow(b *Box, viewport image.Rectangle) {
 	}
 }
 
-// containingBlockFor returns the nearest positioned ancestor of b.
+// insetFor resolves a physical inset, honouring logical inset properties and
+// the inset shorthand.
+func insetFor(b *Box, side string, cb float64) (float64, bool) {
+	if b == nil || b.Node == nil {
+		return 0, false
+	}
+	n := b.Node
+	dir := b.Style.Direction
+	var logical string
+	switch side {
+	case "left":
+		if dir == "rtl" {
+			logical = "inset-inline-end"
+		} else {
+			logical = "inset-inline-start"
+		}
+	case "right":
+		if dir == "rtl" {
+			logical = "inset-inline-start"
+		} else {
+			logical = "inset-inline-end"
+		}
+	case "top":
+		logical = "inset-block-start"
+	case "bottom":
+		logical = "inset-block-end"
+	}
+	for _, prop := range []string{logical, side} {
+		if prop == "" {
+			continue
+		}
+		if v, ok := explicitLength(n, prop, cb); ok {
+			return v, true
+		}
+	}
+	if raw := strings.TrimSpace(n.Css("inset")); raw != "" {
+		parts := strings.Fields(raw)
+		if len(parts) > 0 {
+			var top, right, bottom, left string
+			switch len(parts) {
+			case 1:
+				top, right, bottom, left = parts[0], parts[0], parts[0], parts[0]
+			case 2:
+				top, bottom = parts[0], parts[0]
+				right, left = parts[1], parts[1]
+			case 3:
+				top, right, bottom, left = parts[0], parts[1], parts[2], parts[1]
+			default:
+				top, right, bottom, left = parts[0], parts[1], parts[2], parts[3]
+			}
+			val := map[string]string{"top": top, "right": right, "bottom": bottom, "left": left}[side]
+			if val != "" && val != "auto" {
+				if v, _, err := parseCSSLength(n, val); err == nil {
+					return v, true
+				}
+			}
+		}
+	}
+	return 0, false
+}
+
+// CreatesContainingBlock reports whether n establishes a containing block for
+// absolutely and fixed positioned descendants.
+func CreatesContainingBlock(n *nodes.Node) bool { return createsContainingBlock(n) }
+
+// createsContainingBlock reports whether n establishes a containing block for
+// absolutely and fixed positioned descendants.
+func createsContainingBlock(n *nodes.Node) bool {
+	if n == nil {
+		return false
+	}
+	nonNone := func(prop string) bool {
+		v := strings.ToLower(strings.TrimSpace(n.Css(prop)))
+		return v != "" && v != "none"
+	}
+	if nonNone("transform") || nonNone("filter") || nonNone("backdrop-filter") || nonNone("perspective") {
+		return true
+	}
+	contain := strings.ToLower(strings.TrimSpace(n.Css("contain")))
+	if contain == "paint" || contain == "layout" || contain == "content" || contain == "strict" ||
+		strings.Contains(contain, "paint") || strings.Contains(contain, "layout") {
+		return true
+	}
+	wc := strings.ToLower(strings.TrimSpace(n.Css("will-change")))
+	if strings.Contains(wc, "transform") || strings.Contains(wc, "filter") || strings.Contains(wc, "perspective") {
+		return true
+	}
+	ct := strings.ToLower(strings.TrimSpace(n.Css("container-type")))
+	return ct != "" && ct != "normal"
+}
+
+// containingBlockFor returns the containing block for an out-of-flow box.
+// Absolutely positioned boxes use the nearest positioned or transform-like
+// ancestor; fixed boxes use the viewport unless an ancestor establishes a
+// containing block (transform, filter, contain, ...).
 func (c *layoutContext) containingBlockFor(b *Box) *Box {
+	fixed := b.Style.Position == "fixed"
 	for p := b.Parent; p != nil; p = p.Parent {
-		if p.Style.Position == "relative" || p.Style.Position == "absolute" || p.Style.Position == "sticky" {
+		if p.Node != nil && createsContainingBlock(p.Node) {
 			return p
+		}
+		if !fixed {
+			switch p.Style.Position {
+			case "relative", "absolute", "sticky":
+				return p
+			}
 		}
 	}
 	return nil
@@ -228,6 +355,16 @@ func (c *layoutContext) layoutBlock(b *Box, cbW, contentY float64) blockMetrics 
 		b.WidthSet, b.Width = true, cbW
 	}
 	resolveEdges(b, cbW)
+	if b.Style.HeightPctSet && c.cbHeight > 0 {
+		h := b.Style.HeightPct * c.cbHeight
+		if b.Node != nil && strings.EqualFold(strings.TrimSpace(b.Node.Css("box-sizing")), "border-box") {
+			h -= b.Padding[Top] + b.Padding[Bottom] + b.Border[Top] + b.Border[Bottom]
+		}
+		if h < 0 {
+			h = 0
+		}
+		b.HeightSet, b.Height = true, h
+	}
 
 	hEdges := b.borderWidth()
 	var contentW float64
@@ -248,6 +385,19 @@ func (c *layoutContext) layoutBlock(b *Box, cbW, contentY float64) blockMetrics 
 	if contentW < 0 {
 		contentW = 0
 	}
+
+	// Percentage heights of children resolve against this box's definite
+	// content height, or become auto when it is auto.
+	prevCBHeight := c.cbHeight
+	definiteH := 0.0
+	if b.HeightSet {
+		definiteH = b.Height
+	}
+	if b.Node != nil && b.Node.Type() == html.DocumentNode {
+		definiteH = float64(c.viewport.Y)
+	}
+	c.cbHeight = definiteH
+	defer func() { c.cbHeight = prevCBHeight }()
 
 	hasBlockChild := false
 	for _, ch := range b.Children {
