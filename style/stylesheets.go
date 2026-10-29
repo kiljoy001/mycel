@@ -4245,10 +4245,13 @@ func (cs Map) resolveVarsInternal(val string, activeVars map[string]bool) string
 	return cs.resolveVarsInternal(newVal, activeVars)
 }
 
+// IsInheritable reports whether a property inherits by default.
+func IsInheritable(prop string) bool { return isInheritable(prop) }
+
 func isInheritable(prop string) bool {
 	// Very incomplete list of inheritable properties
 	switch prop {
-	case "color", "font-family", "font-size", "font-style", "font-variant", "font-weight", "letter-spacing", "line-height", "text-align", "text-indent", "text-transform", "visibility", "white-space", "word-spacing", "writing-mode", "direction", "interpolate-size":
+	case "color", "color-scheme", "font-family", "font-size", "font-style", "font-variant", "font-weight", "letter-spacing", "line-height", "text-align", "text-indent", "text-transform", "visibility", "white-space", "word-spacing", "writing-mode", "direction", "interpolate-size":
 		return true
 	}
 	return false

@@ -453,6 +453,20 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 				r = image.Rect(r.Min.X, r.Min.Y, r.Min.X+int(math.Round(w)), r.Min.Y+int(math.Round(h)))
 			}
 		}
+		base := r
+		if raw := n.Rectangular.Rect(); len(n.LayoutFragments) > 1 && r != (image.Rectangle{}) {
+			rects := make([]goja.Value, 0, len(n.LayoutFragments))
+			for _, f := range n.LayoutFragments {
+				if f.Dx() == 0 {
+					continue
+				}
+				fr := base.Add(f.Min.Sub(raw.Min))
+				rects = append(rects, js.wrapDOMRect(float64(fr.Min.X), float64(fr.Min.Y), float64(fr.Dx()), float64(fr.Dy())))
+			}
+			if len(rects) > 0 {
+				return vm.ToValue(rects)
+			}
+		}
 		return vm.ToValue([]goja.Value{js.wrapDOMRect(float64(r.Min.X), float64(r.Min.Y), float64(r.Dx()), float64(r.Dy()))})
 	})
 
@@ -1264,6 +1278,16 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			n := js.unwrapNode(call.This)
 			if n == nil || !js.elementRendered(n) {
 				return vm.ToValue(0)
+			}
+			if isReplacedElementTag(n.Data()) && n.Rectangular != nil &&
+				!isKeywordSize(strings.TrimSpace(n.Css("width"))) && !isKeywordSize(strings.TrimSpace(n.Css("height"))) {
+				if inlineReplacedStatic(n) {
+					if w, _, ok := elementBoxSize(n); ok {
+						return vm.ToValue(w)
+					}
+				}
+				r := n.Rectangular.Rect()
+				return vm.ToValue(r.Dx() - cssSidePx(n, "margin-left") - cssSidePx(n, "margin-right"))
 			}
 			if w, _, ok := elementBoxSize(n); ok {
 				return vm.ToValue(w)
@@ -4683,6 +4707,8 @@ func offsetFromParent(n *nodes.Node, vertical bool) (int, bool) {
 	}
 	if v, err := op.CssPx(prop); err == nil {
 		edge = v
+	} else if f, _, err := style.ParseLength(&op.Map, op.Css(prop)); err == nil {
+		edge = int(math.Round(f))
 	}
 	if vertical {
 		return r.Min.Y - (or.Min.Y + edge), true
@@ -4715,4 +4741,28 @@ func (js *JS) viewportRect(n *nodes.Node) image.Rectangle {
 		r = r.Sub(image.Pt(p.ScrollLeft, p.ScrollTop))
 	}
 	return r
+}
+
+// cssSidePx resolves a computed length in pixels for a side property.
+func cssSidePx(n *nodes.Node, prop string) int {
+	if n == nil {
+		return 0
+	}
+	if f, _, err := style.ParseLength(&n.Map, n.Css(prop)); err == nil {
+		return int(math.Round(f))
+	}
+	return 0
+}
+
+// inlineReplacedStatic reports whether n is a replaced element laid out in the
+// inline formatting context (as opposed to an out-of-flow or block box).
+func inlineReplacedStatic(n *nodes.Node) bool {
+	if n == nil {
+		return false
+	}
+	pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
+	if pos == "absolute" || pos == "fixed" {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(n.Css("display")), "inline")
 }

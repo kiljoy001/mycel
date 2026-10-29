@@ -140,6 +140,12 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 		if strings.HasPrefix(prop, "__") {
 			return obj.Get(prop)
 		}
+		if computed && camelToKebab(prop) == "overlay" {
+			if n := js.unwrapNode(obj); n != nil && js.topLayer[n] {
+				return vm.ToValue("auto")
+			}
+			return vm.ToValue("none")
+		}
 		if computed && camelToKebab(prop) == "position" {
 			if n := js.unwrapNode(obj); n != nil && js.topLayer[n] && strings.EqualFold(strings.TrimSpace(n.Css("position")), "sticky") {
 				return vm.ToValue("absolute")

@@ -259,6 +259,17 @@ func (js *JS) applyComputedStyles(n *nodes.Node, parent style.Map, nodeMap map[*
 		cs = cs.ApplyChildStyle(m, true)
 	}
 	styleAttr := style.NewMap(n.DomSubtree)
+	// Resolve explicit 'inherit' against the parent's computed style; the
+	// element's own stylesheet declarations must not shadow inheritance.
+	for k, d := range styleAttr.Declarations {
+		low := strings.ToLower(strings.TrimSpace(d.Val))
+		if low == "inherit" || (low == "unset" && style.IsInheritable(k)) {
+			if pv := strings.TrimSpace(parent.Css(k)); pv != "" {
+				d.Val = pv
+				styleAttr.Declarations[k] = d
+			}
+		}
+	}
 	cs = cs.ApplyChildStyle(styleAttr, true)
 	if len(nodeStyle.BeforeDeclarations) > 0 {
 		cs.BeforeDeclarations = nodeStyle.BeforeDeclarations
@@ -2345,7 +2356,7 @@ func isKnownInlinePropertyName(prop string) bool {
 		"font", "direction", "order", "gap", "inset", "flex", "grid", "resize", "cursor",
 		"filter", "clip", "mask", "isolation", "zoom", "appearance", "outline", "quotes",
 		"offset", "perspective", "rotate", "scale", "translate", "writing-mode",
-		"widows", "orphans", "contain", "content-visibility":
+		"widows", "orphans", "contain", "content-visibility", "overlay":
 		return true
 	}
 	return false

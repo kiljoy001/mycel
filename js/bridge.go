@@ -1215,8 +1215,33 @@ func (js *JS) setupBridge() {
 			key, ok := cssmodel.NormalizePseudoElement(raw)
 			if ok {
 				if pm, found := n.Map.Pseudo(key); found {
+					// Pseudo-elements inherit inheritable properties and custom
+					// properties from their originating element.
+					base := pm
+					decls := make(map[string]cssmodel.Declaration, len(pm.Declarations)+len(n.Map.Declarations))
+					for k, d := range pm.Declarations {
+						decls[k] = d
+					}
+					for k, d := range n.Map.Declarations {
+						if _, exists := decls[k]; exists {
+							continue
+						}
+						if strings.HasPrefix(k, "--") || cssmodel.IsInheritable(k) {
+							decls[k] = d
+						}
+					}
+					for k, d := range decls {
+						low := strings.ToLower(strings.TrimSpace(d.Val))
+						if low == "inherit" || (low == "unset" && (strings.HasPrefix(k, "--") || cssmodel.IsInheritable(k))) {
+							if pv := strings.TrimSpace(n.Css(k)); pv != "" {
+								d.Val = pv
+								decls[k] = d
+							}
+						}
+					}
+					base.Declarations = decls
 					clone := *n
-					clone.Map = pm
+					clone.Map = base
 					if w := strings.TrimSpace(pm.RawCss("width")); strings.HasSuffix(w, "%") {
 						if pct, err := strconv.ParseFloat(strings.TrimSuffix(w, "%"), 64); err == nil {
 							base := 0.0

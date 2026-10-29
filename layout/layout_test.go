@@ -961,3 +961,20 @@ func TestInlineBlockSideBySide(t *testing.T) {
 		t.Errorf("b.x = %d, want 100", b.Rect().Min.X)
 	}
 }
+
+func TestCanvasPercent(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=cb><div id=d><canvas id=c width="20" height="10"></canvas></div></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#cb { position: relative; width: 100px; height: 100px; }
+		#d { position: absolute; inset: 0; width: initial; margin: 5px; border: 3px solid; padding: 2px; }
+		canvas { display: block; width: 100%; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	d := byID(t, root, "d")
+	c := byID(t, root, "c")
+	t.Logf("d=%v c=%v", d.Rect(), c.Rect())
+	if got := c.Rect().Dx(); got != 80 {
+		t.Errorf("canvas width = %d, want 80", got)
+	}
+}

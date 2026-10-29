@@ -7,6 +7,8 @@
 package layout
 
 import (
+	"encoding/base64"
+	"encoding/binary"
 	"image"
 	"math"
 	"strconv"
@@ -74,6 +76,11 @@ type Box struct {
 	// Static is the in-flow rectangle before sticky positioning and
 	// transforms are applied.
 	Static image.Rectangle
+	// IntrinsicRatio reports whether IntrinsicW/H form an aspect ratio.
+	IntrinsicRatio bool
+	// IntrinsicAutoFill marks a replaced element that has a ratio but no
+	// intrinsic size; auto width fills the available space.
+	IntrinsicAutoFill bool
 	// Intrinsic size for replaced/inline-block boxes.
 	IntrinsicW float64
 	IntrinsicH float64
@@ -98,6 +105,9 @@ type Style struct {
 	InlineLevel                                          bool
 	BlockLevel                                           bool
 	Width, Height                                        float64
+	WidthPct                                             float64
+	WidthPctSet                                          bool
+	WidthKeyword                                         string
 	HeightPct                                            float64
 	HeightPctSet                                         bool
 	HeightStretch                                        bool
@@ -375,6 +385,8 @@ func build(n *nodes.Node) *Box {
 		box.Kind = Block
 	} else if isReplaced(n) {
 		box.IntrinsicW, box.IntrinsicH = replacedIntrinsic(n)
+		box.IntrinsicRatio = replacedHasIntrinsicRatio(n)
+		box.IntrinsicAutoFill = replacedIntrinsicAutoFill(n)
 		if st.InlineLevel {
 			box.Kind = Replaced
 		} else {
@@ -523,8 +535,21 @@ func styleFor(n *nodes.Node) Style {
 	if st.FontSize <= 0 {
 		st.FontSize = 16
 	}
-	if w, ok := explicitLength(n, "width", 0); ok {
-		st.Width, st.WidthAuto = w, false
+	rawWidth := strings.ToLower(strings.TrimSpace(n.Map.RawCss("width")))
+	autoKeyword := false
+	switch rawWidth {
+	case "auto", "", "initial", "inherit", "unset", "revert", "revert-layer", "none":
+		autoKeyword = true
+	}
+	if false {
+	} else if !autoKeyword && !isSizingKeyword(rawWidth) {
+		if w, ok := explicitLength(n, "width", 0); ok {
+			st.Width, st.WidthAuto = w, false
+		} else if raw := lengthValue(n, "width"); strings.HasSuffix(raw, "%") {
+			if pct, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(raw, "%")), 64); err == nil {
+				st.WidthPct, st.WidthPctSet = pct/100, true
+			}
+		}
 	}
 	if h, ok := explicitLength(n, "height", 0); ok {
 		st.Height, st.HeightAuto = h, false
@@ -608,7 +633,10 @@ func replacedIntrinsic(n *nodes.Node) (float64, float64) {
 	}
 	switch tag {
 	case "img":
-		return 0, 0 // broken/unsized image contributes no intrinsic size
+		if w, h := dataURLImageSize(n.Attr("src")); w > 0 && h > 0 {
+			return w, h
+		}
+		return 300, 150
 	case "input":
 		return 160, 24
 	case "button":
@@ -644,7 +672,10 @@ func explicitLength(n *nodes.Node, prop string, cb float64) (float64, bool) {
 		return 0, false
 	}
 	raw := lengthValue(n, prop)
-	if raw == "" || strings.EqualFold(raw, "auto") || strings.EqualFold(raw, "none") {
+	switch strings.ToLower(raw) {
+	case "", "auto", "none", "initial", "inherit", "unset", "revert", "revert-layer",
+		"min-content", "max-content", "fit-content", "stretch", "content",
+		"-webkit-fill-available", "-moz-available", "available":
 		return 0, false
 	}
 	if strings.HasSuffix(raw, "%") {
@@ -896,4 +927,196 @@ func parseCSSLength(n *nodes.Node, raw string) (float64, string, error) {
 		return 0, "", nil
 	}
 	return style.ParseLength(&n.Map, raw)
+}
+
+// dataURLImageSize returns the intrinsic size of an image embedded as a data
+// URL. It understands PNG, GIF, JPEG and simple SVG payloads.
+func dataURLImageSize(src string) (float64, float64) {
+	const prefix = "data:image/"
+	if !strings.HasPrefix(src, prefix) {
+		return 0, 0
+	}
+	comma := strings.Index(src, ",")
+	if comma < 0 {
+		return 0, 0
+	}
+	meta := src[:comma]
+	payload := src[comma+1:]
+	var raw []byte
+	if strings.Contains(meta, "base64") {
+		b, err := base64.StdEncoding.DecodeString(payload)
+		if err != nil {
+			return 0, 0
+		}
+		raw = b
+	} else {
+		raw = []byte(payload)
+	}
+	if len(raw) > 24 && string(raw[1:4]) == "PNG" {
+		return float64(binary.BigEndian.Uint32(raw[16:20])), float64(binary.BigEndian.Uint32(raw[20:24]))
+	}
+	if len(raw) > 10 && (string(raw[:6]) == "GIF87a" || string(raw[:6]) == "GIF89a") {
+		return float64(binary.LittleEndian.Uint16(raw[6:8])), float64(binary.LittleEndian.Uint16(raw[8:10]))
+	}
+	if len(raw) > 4 && raw[0] == 0xFF && raw[1] == 0xD8 {
+		i := 2
+		for i+9 < len(raw) {
+			if raw[i] != 0xFF {
+				i++
+				continue
+			}
+			marker := raw[i+1]
+			if marker == 0xD8 || marker == 0xD9 || (marker >= 0xD0 && marker <= 0xD7) {
+				i += 2
+				continue
+			}
+			if i+4 > len(raw) {
+				break
+			}
+			size := int(binary.BigEndian.Uint16(raw[i+2 : i+4]))
+			switch marker {
+			case 0xC0, 0xC1, 0xC2, 0xC3, 0xC5, 0xC6, 0xC7, 0xC9, 0xCA, 0xCB, 0xCD, 0xCE, 0xCF:
+				if i+9 <= len(raw) {
+					h := float64(binary.BigEndian.Uint16(raw[i+5 : i+7]))
+					w := float64(binary.BigEndian.Uint16(raw[i+7 : i+9]))
+					return w, h
+				}
+			}
+			if size <= 0 {
+				break
+			}
+			i += 2 + size
+		}
+	}
+	if strings.Contains(meta, "svg") {
+		text := string(raw)
+		vb := svgViewBox(text)
+		w := svgAttrLen(text, "width")
+		h := svgAttrLen(text, "height")
+		ratio := vb[2] > 0 && vb[3] > 0
+		switch {
+		case w > 0 && h > 0:
+			return w, h
+		case w > 0 && ratio:
+			return w, w * vb[3] / vb[2]
+		case h > 0 && ratio:
+			return h * vb[2] / vb[3], h
+		case ratio:
+			return vb[2], vb[3]
+		}
+	}
+	return 0, 0
+}
+
+func svgAttrLen(text, attr string) float64 {
+	idx := strings.Index(text, attr+"=")
+	if idx < 0 {
+		return 0
+	}
+	rest := strings.TrimLeft(text[idx+len(attr)+1:], "\"' ")
+	end := strings.IndexAny(rest, "\"' ")
+	if end >= 0 {
+		rest = rest[:end]
+	}
+	rest = strings.TrimSuffix(strings.TrimSuffix(strings.TrimSuffix(rest, "px"), "pt"), "em")
+	f, _ := strconv.ParseFloat(rest, 64)
+	return f
+}
+
+func svgViewBox(text string) [4]float64 {
+	var out [4]float64
+	idx := strings.Index(text, "viewBox=")
+	if idx < 0 {
+		idx = strings.Index(text, "viewbox=")
+	}
+	if idx < 0 {
+		return out
+	}
+	rest := strings.TrimLeft(text[idx+len("viewBox="):], "\"' ")
+	end := strings.IndexAny(rest, "\"'")
+	if end >= 0 {
+		rest = rest[:end]
+	}
+	parts := strings.FieldsFunc(rest, func(r rune) bool { return r == ',' || r == ' ' })
+	if len(parts) != 4 {
+		return out
+	}
+	for i := range out {
+		out[i], _ = strconv.ParseFloat(parts[i], 64)
+	}
+	return out
+}
+
+// replacedHasIntrinsicRatio reports whether the replaced element has an
+// intrinsic aspect ratio (as opposed to only a default object size).
+func replacedHasIntrinsicRatio(n *nodes.Node) bool {
+	if n == nil {
+		return false
+	}
+	switch strings.ToLower(n.Data()) {
+	case "img":
+		if w, h := dataURLImageSize(n.Attr("src")); w > 0 && h > 0 {
+			return true
+		}
+		if n.Attr("width") != "" && n.Attr("height") != "" {
+			return true
+		}
+		return false
+	case "video", "canvas", "svg", "object", "embed":
+		return true
+	}
+	return false
+}
+
+// replacedIntrinsicAutoFill reports whether a replaced element has an aspect
+// ratio but no intrinsic size (an SVG with only a viewBox).
+func replacedIntrinsicAutoFill(n *nodes.Node) bool {
+	if n == nil || !strings.EqualFold(n.Data(), "img") {
+		return false
+	}
+	src := n.Attr("src")
+	const p = "data:image/"
+	if !strings.HasPrefix(src, p) {
+		return false
+	}
+	comma := strings.Index(src, ",")
+	if comma < 0 {
+		return false
+	}
+	payload := src[comma+1:]
+	if strings.Contains(src[:comma], "base64") {
+		if b, err := base64.StdEncoding.DecodeString(payload); err == nil {
+			payload = string(b)
+		}
+	}
+	tag := svgOpenTag(payload)
+	if tag == "" {
+		return false
+	}
+	return (strings.Contains(tag, "viewBox") || strings.Contains(tag, "viewbox")) &&
+		svgAttrLen(tag, "width") == 0 && svgAttrLen(tag, "height") == 0
+}
+
+func svgOpenTag(text string) string {
+	idx := strings.Index(text, "<svg")
+	if idx < 0 {
+		idx = strings.Index(text, "%3Csvg")
+		if idx < 0 {
+			return ""
+		}
+	}
+	rest := text[idx:]
+	end := strings.Index(rest, ">")
+	if end < 0 {
+		return rest
+	}
+	return rest[:end]
+}
+
+func isSizingKeyword(v string) bool {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "min-content", "max-content", "fit-content", "stretch", "-webkit-fill-available", "-moz-available":
+		return true
+	}
+	return false
 }
