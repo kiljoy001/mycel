@@ -795,3 +795,69 @@ func TestPercentageHeightHTML(t *testing.T) {
 		t.Errorf("full.h = %d, want 300", got)
 	}
 }
+
+func TestInsetShorthand(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=cb><div id=abs></div></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#cb { position: relative; width: 200px; height: 100px; }
+		#abs { position: absolute; inset: 10px 20px 30px 40px; width: 10px; height: 10px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	cb := byID(t, root, "cb")
+	abs := byID(t, root, "abs")
+	if got, want := abs.Rect().Min.X, cb.Rect().Min.X+40; got != want {
+		t.Errorf("inset left x = %d, want %d", got, want)
+	}
+	if got, want := abs.Rect().Min.Y, cb.Rect().Min.Y+10; got != want {
+		t.Errorf("inset top y = %d, want %d", got, want)
+	}
+}
+
+func TestPercentageInset(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=cb><div id=abs></div></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#cb { position: relative; width: 200px; height: 100px; }
+		#abs { position: absolute; left: 25%; top: 50%; width: 10px; height: 10px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	cb := byID(t, root, "cb")
+	abs := byID(t, root, "abs")
+	if got, want := abs.Rect().Min.X, cb.Rect().Min.X+50; got != want {
+		t.Errorf("percent left x = %d, want %d", got, want)
+	}
+	if got, want := abs.Rect().Min.Y, cb.Rect().Min.Y+50; got != want {
+		t.Errorf("percent top y = %d, want %d", got, want)
+	}
+}
+
+func TestHeightStretch(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=outer><div id=inner></div></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#outer { height: 100px; }
+		#inner { height: stretch; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	inner := byID(t, root, "inner")
+	if got := inner.Rect().Dy(); got != 100 {
+		t.Errorf("stretch height = %d, want 100", got)
+	}
+}
+
+func TestBFCAvoidsFloat(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=outer><div id=f></div><div id=b></div></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#outer { width: 100px; height: 100px; }
+		#f { float: left; width: 30px; height: 30px; }
+		#b { display: flow-root; width: 80px; height: 10px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	b := byID(t, root, "b")
+	// 80px does not fit in the 70px left beside the 30px float.
+	if got := b.Rect().Min.Y; got != 30 {
+		t.Errorf("bfc y = %d, want 30", got)
+	}
+}

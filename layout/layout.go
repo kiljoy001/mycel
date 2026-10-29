@@ -97,6 +97,7 @@ type Style struct {
 	Width, Height                                        float64
 	HeightPct                                            float64
 	HeightPctSet                                         bool
+	HeightStretch                                        bool
 	WidthAuto, HeightAuto                                bool
 	MinWidth, MaxWidth, MinHeight, MaxHeight             float64
 	HasMinWidth, HasMaxWidth, HasMinHeight, HasMaxHeight bool
@@ -445,8 +446,15 @@ func wrapInlineRuns(parent *Box) []*Box {
 		out = append(out, anon)
 		run = nil
 	}
+	preserveWS := parent.Style.WhiteSpace == "pre" || parent.Style.WhiteSpace == "pre-wrap" ||
+		parent.Style.WhiteSpace == "break-spaces"
 	for _, c := range parent.Children {
 		if c.isInlineLevel() {
+			if c.Kind == Text && !preserveWS && strings.TrimSpace(c.Text) == "" {
+				// Whitespace between block-level boxes does not generate an
+				// anonymous block.
+				continue
+			}
 			run = append(run, c)
 			continue
 		}
@@ -517,7 +525,9 @@ func styleFor(n *nodes.Node) Style {
 	}
 	if h, ok := explicitLength(n, "height", 0); ok {
 		st.Height, st.HeightAuto = h, false
-	} else if raw := strings.TrimSpace(n.Css("height")); strings.HasSuffix(raw, "%") {
+	} else if raw := strings.ToLower(lengthValue(n, "height")); raw == "stretch" {
+		st.HeightStretch = true
+	} else if raw := lengthValue(n, "height"); strings.HasSuffix(raw, "%") {
 		if pct, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(raw, "%")), 64); err == nil {
 			st.HeightPct, st.HeightPctSet = pct/100, true
 		}
@@ -612,13 +622,25 @@ func replacedIntrinsic(n *nodes.Node) (float64, float64) {
 	return 0, 0
 }
 
+// lengthValue returns the authored length, preserving percentages that Css
+// would otherwise resolve against the parent width.
+func lengthValue(n *nodes.Node, prop string) string {
+	if n == nil {
+		return ""
+	}
+	if raw := strings.TrimSpace(n.Map.RawCss(prop)); raw != "" && strings.HasSuffix(raw, "%") {
+		return raw
+	}
+	return strings.TrimSpace(n.Css(prop))
+}
+
 // explicitLength resolves a length property against an optional containing
 // block size. It reports false for auto/empty values.
 func explicitLength(n *nodes.Node, prop string, cb float64) (float64, bool) {
 	if n == nil {
 		return 0, false
 	}
-	raw := strings.TrimSpace(n.Css(prop))
+	raw := lengthValue(n, prop)
 	if raw == "" || strings.EqualFold(raw, "auto") || strings.EqualFold(raw, "none") {
 		return 0, false
 	}
@@ -645,7 +667,7 @@ func sideLength(n *nodes.Node, prop string, cb float64) float64 {
 	if n == nil {
 		return 0
 	}
-	raw := strings.TrimSpace(n.Css(prop))
+	raw := lengthValue(n, prop)
 	if raw == "" || strings.EqualFold(raw, "auto") {
 		return 0
 	}

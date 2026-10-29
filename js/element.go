@@ -1222,9 +1222,6 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 				if v, ok := js.anchorPosition(n, "top"); ok {
 					return vm.ToValue(v)
 				}
-				if v, ok := offsetFromParent(n, true); ok {
-					return vm.ToValue(v)
-				}
 				if v, ok := absoluteOffsetPosition(n, true); ok {
 					return vm.ToValue(v)
 				}
@@ -1243,9 +1240,6 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			n := js.unwrapNode(call.This)
 			if n != nil {
 				if v, ok := js.anchorPosition(n, "left"); ok {
-					return vm.ToValue(v)
-				}
-				if v, ok := offsetFromParent(n, false); ok {
 					return vm.ToValue(v)
 				}
 				if v, ok := absoluteOffsetPosition(n, false); ok {

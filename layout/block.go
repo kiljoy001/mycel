@@ -241,13 +241,15 @@ func insetFor(b *Box, side string, cb float64) (float64, bool) {
 	case "bottom":
 		logical = "inset-block-end"
 	}
-	for _, prop := range []string{logical, side} {
-		if prop == "" {
-			continue
+	if logical != "" {
+		if raw := strings.TrimSpace(n.Map.RawCss(logical)); raw != "" && !strings.EqualFold(raw, "auto") {
+			if v, ok := explicitLength(n, logical, cb); ok {
+				return v, true
+			}
 		}
-		if v, ok := explicitLength(n, prop, cb); ok {
-			return v, true
-		}
+	}
+	if v, ok := explicitLength(n, side, cb); ok {
+		return v, true
 	}
 	if raw := strings.TrimSpace(n.Css("inset")); raw != "" {
 		parts := strings.Fields(raw)
@@ -355,6 +357,15 @@ func (c *layoutContext) layoutBlock(b *Box, cbW, contentY float64) blockMetrics 
 		b.WidthSet, b.Width = true, cbW
 	}
 	resolveEdges(b, cbW)
+	if b.Style.HeightStretch {
+		if c.cbHeight > 0 {
+			h := c.cbHeight - b.Padding[Top] - b.Padding[Bottom] - b.Border[Top] - b.Border[Bottom]
+			if h < 0 {
+				h = 0
+			}
+			b.HeightSet, b.Height = true, h
+		}
+	}
 	if b.Style.HeightPctSet && c.cbHeight > 0 {
 		h := b.Style.HeightPct * c.cbHeight
 		if b.Node != nil && strings.EqualFold(strings.TrimSpace(b.Node.Css("box-sizing")), "border-box") {
@@ -470,6 +481,31 @@ func (c *layoutContext) layoutBlock(b *Box, cbW, contentY float64) blockMetrics 
 		abs := ch.Style.Position == "absolute" || ch.Style.Position == "fixed"
 		floating := ch.Style.Float == "left" || ch.Style.Float == "right"
 		childContentY := contentY + flowY + ch.Border[Top] + ch.Padding[Top]
+		shifted := false
+		if !floating && !abs {
+			// A block with an explicit width (or a BFC root) that does not fit
+			// beside a float moves below it.
+			resolveEdges(ch, contentW)
+			required := 0.0
+			if ch.WidthSet {
+				required = ch.Width + ch.Padding[Left] + ch.Padding[Right] + ch.Border[Left] + ch.Border[Right]
+			}
+			if isBFCRoot(ch) && required > 0 {
+				for {
+					left, right := c.exclusions.at(contentY + flowY)
+					avail := contentW - left - right
+					if required == 0 || required <= avail || avail >= contentW {
+						break
+					}
+					ny := c.exclusions.nextY(contentY + flowY)
+					if ny <= contentY+flowY {
+						break
+					}
+					flowY = ny - contentY
+					shifted = true
+				}
+			}
+		}
 		if floating {
 			left, right := c.exclusions.at(contentY + flowY)
 			avail := contentW - left - right
@@ -543,7 +579,7 @@ func (c *layoutContext) layoutBlock(b *Box, cbW, contentY float64) blockMetrics 
 			continue
 		}
 		childTop := metrics.top
-		if !firstPlaced && canCollapseTop && !cleared {
+		if !firstPlaced && canCollapseTop && !cleared && !shifted {
 			// The first child's top margin collapses with the parent's.
 			exportedTop.addStrut(childTop)
 			c.place(ch, 0, 0)
