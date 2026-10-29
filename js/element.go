@@ -473,11 +473,22 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		base := r
 		if raw := n.Rectangular.Rect(); len(n.LayoutFragments) > 1 && r != (image.Rectangle{}) {
 			rects := make([]goja.Value, 0, len(n.LayoutFragments))
+			var last image.Rectangle
+			haveLast := false
 			for _, f := range n.LayoutFragments {
-				if f.Dx() == 0 {
+				if f.Dx() == 0 && f.Dy() == 0 {
 					continue
 				}
-				fr := base.Add(f.Min.Sub(raw.Min))
+				fr := f.Add(base.Min.Sub(raw.Min))
+				if fr.Dx() == 0 && haveLast && last.Dx() == 0 && last.Min.X == fr.Min.X {
+					// Merge consecutive empty line fragments at the same
+					// inline position into a single client rect.
+					last = last.Union(fr)
+					rects[len(rects)-1] = js.wrapDOMRect(float64(last.Min.X), float64(last.Min.Y), float64(last.Dx()), float64(last.Dy()))
+					continue
+				}
+				last = fr
+				haveLast = true
 				rects = append(rects, js.wrapDOMRect(float64(fr.Min.X), float64(fr.Min.Y), float64(fr.Dx()), float64(fr.Dy())))
 			}
 			if len(rects) > 0 {
@@ -1303,8 +1314,33 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					return vm.ToValue(r.Dx() - cssSidePx(n, "margin-left") - cssSidePx(n, "margin-right"))
 				}
 			}
-			if w, _, ok := elementBoxSize(n); ok {
+			if n.Rectangular != nil && (strings.EqualFold(n.Data(), "table") || strings.EqualFold(strings.TrimSpace(n.Css("display")), "table")) {
+				r := n.Rectangular.Rect()
+				return vm.ToValue(r.Dx() - cssSidePx(n, "margin-left") - cssSidePx(n, "margin-right"))
+			}
+			if n.Rectangular != nil {
+				pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
+				if pos == "absolute" || pos == "fixed" {
+					ml := strings.ToLower(strings.TrimSpace(n.Map.RawCss("margin-left")))
+					mr := strings.ToLower(strings.TrimSpace(n.Map.RawCss("margin-right")))
+					if ml == "auto" || mr == "auto" {
+						r := n.Rectangular.Rect()
+						return vm.ToValue(r.Dx() - cssSidePx(n, "margin-left") - cssSidePx(n, "margin-right"))
+					}
+				}
+			}
+			if w, _, ok := elementBoxSize(n); ok && w > 0 {
 				return vm.ToValue(w)
+			}
+			if pos := strings.ToLower(strings.TrimSpace(n.Css("position"))); pos == "absolute" || pos == "fixed" {
+				if strings.EqualFold(strings.TrimSpace(n.Css("display")), "table") || isKeywordSize(strings.TrimSpace(n.Css("width"))) {
+					if cw, _, ok := intrinsicChildSize(n); ok {
+						return vm.ToValue(int(math.Round(cw)) + n.Map.HorizontalPadding() + n.Map.HorizontalBorder())
+					}
+				}
+			}
+			if n.Rectangular != nil {
+				return vm.ToValue(n.Rectangular.Rect().Dx())
 			}
 			return vm.ToValue(0)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -1319,6 +1355,51 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 				pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
 				if pos == "absolute" || pos == "fixed" {
 					return vm.ToValue(n.Rectangular.Rect().Dy())
+				}
+			}
+			if n.Rectangular != nil {
+				pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
+				if pos == "absolute" || pos == "fixed" {
+					mt := strings.ToLower(strings.TrimSpace(n.Map.RawCss("margin-top")))
+					mb := strings.ToLower(strings.TrimSpace(n.Map.RawCss("margin-bottom")))
+					if mt == "auto" || mb == "auto" {
+						if r := n.Rectangular.Rect(); r.Dy() > 0 {
+							return vm.ToValue(r.Dy())
+						}
+					}
+				}
+			}
+			if n.Rectangular != nil && (strings.EqualFold(n.Data(), "table") || strings.EqualFold(strings.TrimSpace(n.Css("display")), "table")) {
+				if r := n.Rectangular.Rect(); r.Dy() > 0 {
+					return vm.ToValue(r.Dy())
+				}
+			}
+			hraw := strings.ToLower(strings.TrimSpace(n.Css("height")))
+			explicitKeyword := hraw == "min-content" || hraw == "max-content" || hraw == "fit-content" ||
+				hraw == "stretch" || hraw == "-webkit-fill-available" || hraw == "-moz-available"
+			if explicitKeyword {
+				if _, h, ok := elementBoxSize(n); ok {
+					return vm.ToValue(h)
+				}
+			}
+			if hraw == "" || hraw == "auto" {
+				parentFlex := false
+				if p := n.ParentNode(); p != nil {
+					d := strings.ToLower(strings.TrimSpace(p.Css("display")))
+					parentFlex = strings.Contains(d, "flex")
+				}
+				if n.Rectangular != nil && !parentFlex && hasDirectText(n) && strings.EqualFold(strings.TrimSpace(n.Css("display")), "block") {
+					if r := n.Rectangular.Rect(); r.Dy() > 0 {
+						return vm.ToValue(r.Dy())
+					}
+				}
+			}
+			if _, h, ok := elementBoxSize(n); ok && h > 0 {
+				return vm.ToValue(h)
+			}
+			if n.Rectangular != nil {
+				if r := n.Rectangular.Rect(); r.Dy() > 0 {
+					return vm.ToValue(r.Dy())
 				}
 			}
 			if _, h, ok := elementBoxSize(n); ok {
@@ -4867,4 +4948,17 @@ func hasOverlayTransition(n *nodes.Node) bool {
 		return false
 	}
 	return strings.Contains(tr, "s") || strings.Contains(tr, "ms")
+}
+
+// hasDirectText reports whether n has non-whitespace text directly inside it.
+func hasDirectText(n *nodes.Node) bool {
+	if n == nil {
+		return false
+	}
+	for _, c := range n.Children {
+		if c.Type() == html.TextNode && strings.TrimSpace(c.Text) != "" {
+			return true
+		}
+	}
+	return false
 }

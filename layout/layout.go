@@ -302,20 +302,56 @@ func CanLayout(root *nodes.Node) bool {
 			return
 		}
 		if n.Type() == html.ElementNode {
-			switch strings.ToLower(n.Data()) {
+			tag := strings.ToLower(n.Data())
+			if tag == "table" {
+				if !simpleAbsTable(n) {
+					ok = false
+					return
+				}
+			} else if isTablePartTag(tag) {
+				if !insideSimpleAbsTable(n) {
+					ok = false
+					return
+				}
+			}
+			switch tag {
 			case "table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup", "col":
-				ok = false
-				return
+				// Allowed for simple absolutely positioned tables.
 			}
 			d := strings.ToLower(strings.TrimSpace(n.Css("display")))
+			if d == "table" {
+				if !simpleAbsTable(n) && !simpleAbsTableCSS(n) {
+					ok = false
+					return
+				}
+			} else if strings.HasPrefix(d, "table-") {
+				if !insideSimpleAbsTable(n) {
+					ok = false
+					return
+				}
+			}
 			if strings.Contains(d, "flex") {
 				if !simpleFlexContainer(n) {
 					ok = false
 					return
 				}
-			} else if strings.Contains(d, "grid") || d == "table" || strings.HasPrefix(d, "table-") {
+			} else if strings.Contains(d, "grid") {
 				ok = false
 				return
+			}
+			pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
+			if pos != "absolute" && pos != "fixed" {
+				for _, prop := range []string{"width", "height", "min-width", "min-height", "max-width", "max-height"} {
+					d, declared := n.Map.Declarations[prop]
+					if !declared {
+						continue
+					}
+					raw := strings.ToLower(strings.TrimSpace(d.Val))
+					if strings.Contains(raw, "min-content") || strings.Contains(raw, "max-content") || strings.Contains(raw, "fit-content") {
+						ok = false
+						return
+					}
+				}
 			}
 			for _, prop := range []string{"contain-intrinsic-size", "contain-intrinsic-width", "contain-intrinsic-height", "aspect-ratio", "column-count", "column-width"} {
 				if v := strings.TrimSpace(n.Css(prop)); v != "" && !strings.EqualFold(v, "none") && !strings.EqualFold(v, "auto") && !strings.EqualFold(v, "normal") {
@@ -331,7 +367,7 @@ func CanLayout(root *nodes.Node) bool {
 				ok = false
 				return
 			}
-			if v := strings.ToLower(strings.TrimSpace(n.Css("writing-mode"))); v != "" && !strings.HasPrefix(v, "horizontal") {
+			if v := strings.ToLower(strings.TrimSpace(n.Css("writing-mode"))); strings.HasPrefix(v, "vertical") && subtreeHasInlineContent(n) {
 				ok = false
 				return
 			}
@@ -541,6 +577,16 @@ func styleFor(n *nodes.Node) Style {
 		st.FontSize = 16
 	}
 	rawWidth := strings.ToLower(strings.TrimSpace(n.Map.RawCss("width")))
+	replacedTag := false
+	if n.Type() == html.ElementNode {
+		switch strings.ToLower(n.Data()) {
+		case "img", "canvas", "video", "iframe", "embed", "object":
+			replacedTag = true
+		}
+	}
+	if replacedTag && attrDerivedLength(n, "width") {
+		rawWidth = ""
+	}
 	autoKeyword := false
 	switch rawWidth {
 	case "auto", "", "initial", "inherit", "unset", "revert", "revert-layer", "none":
@@ -556,9 +602,16 @@ func styleFor(n *nodes.Node) Style {
 			}
 		}
 	}
-	if h, ok := explicitLength(n, "height", 0); ok {
+	rawHeight := strings.ToLower(strings.TrimSpace(n.Map.RawCss("height")))
+	ignoreHeight := replacedTag && attrDerivedLength(n, "height")
+	if ignoreHeight {
+		rawHeight = ""
+	}
+	if h, ok := authoredPxLength(n, "height"); ok && !ignoreHeight {
 		st.Height, st.HeightAuto = h, false
-	} else if raw := strings.ToLower(lengthValue(n, "height")); raw == "stretch" {
+	} else if h, ok := explicitLength(n, "height", 0); ok && !ignoreHeight {
+		st.Height, st.HeightAuto = h, false
+	} else if raw := rawHeight; raw == "stretch" {
 		st.HeightStretch = true
 	} else if raw := lengthValue(n, "height"); strings.HasSuffix(raw, "%") {
 		if pct, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(raw, "%")), 64); err == nil {
@@ -610,12 +663,6 @@ func isReplaced(n *nodes.Node) bool {
 
 func replacedIntrinsic(n *nodes.Node) (float64, float64) {
 	w, h := 0.0, 0.0
-	if v, ok := explicitLength(n, "width", 0); ok {
-		w = v
-	}
-	if v, ok := explicitLength(n, "height", 0); ok {
-		h = v
-	}
 	tag := strings.ToLower(n.Data())
 	if w <= 0 {
 		if v, err := strconv.ParseFloat(strings.TrimSpace(n.Attr("width")), 64); err == nil {
@@ -625,6 +672,13 @@ func replacedIntrinsic(n *nodes.Node) (float64, float64) {
 	if h <= 0 {
 		if v, err := strconv.ParseFloat(strings.TrimSpace(n.Attr("height")), 64); err == nil {
 			h = v
+		}
+	}
+	if tag == "canvas" {
+		if w <= 0 && h > 0 {
+			w = 300
+		} else if h <= 0 && w > 0 {
+			h = 150
 		}
 	}
 	if (w > 0) != (h > 0) && tag == "img" {
@@ -1127,6 +1181,83 @@ func svgOpenTag(text string) string {
 	return rest[:end]
 }
 
+func isTablePartTag(tag string) bool {
+	switch tag {
+	case "thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup", "col":
+		return true
+	}
+	return false
+}
+
+// simpleAbsTable reports whether n is an absolutely positioned table with a
+// single cell and no nested tables; the box engine supports this subset.
+func simpleAbsTable(n *nodes.Node) bool {
+	if n == nil || !strings.EqualFold(n.Data(), "table") {
+		return false
+	}
+	pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
+	if pos != "absolute" && pos != "fixed" {
+		return false
+	}
+	cells, nested, bad := 0, false, false
+	var walk func(*nodes.Node)
+	walk = func(cur *nodes.Node) {
+		for _, c := range cur.Children {
+			if c == nil || c.Type() != html.ElementNode {
+				continue
+			}
+			switch strings.ToLower(c.Data()) {
+			case "table":
+				nested = true
+			case "td", "th":
+				cells++
+			case "caption", "colgroup", "col":
+				bad = true
+			}
+			walk(c)
+		}
+	}
+	walk(n)
+	return cells == 1 && !nested && !bad
+}
+
+// simpleAbsTableCSS reports whether n is a CSS table (non-table element with
+// display:table) positioned absolutely and without nested tables.
+func simpleAbsTableCSS(n *nodes.Node) bool {
+	if n == nil {
+		return false
+	}
+	pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
+	if pos != "absolute" && pos != "fixed" {
+		return false
+	}
+	bad := false
+	var walk func(*nodes.Node)
+	walk = func(cur *nodes.Node) {
+		for _, c := range cur.Children {
+			if c == nil || c.Type() != html.ElementNode {
+				continue
+			}
+			tag := strings.ToLower(c.Data())
+			if tag == "table" || tag == "caption" || tag == "colgroup" || tag == "col" {
+				bad = true
+			}
+			walk(c)
+		}
+	}
+	walk(n)
+	return !bad
+}
+
+func insideSimpleAbsTable(n *nodes.Node) bool {
+	for p := n.ParentNode(); p != nil; p = p.ParentNode() {
+		if p.Type() == html.ElementNode && strings.EqualFold(p.Data(), "table") {
+			return simpleAbsTable(p)
+		}
+	}
+	return false
+}
+
 func isSizingKeyword(v string) bool {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "min-content", "max-content", "fit-content", "stretch", "-webkit-fill-available", "-moz-available":
@@ -1150,6 +1281,8 @@ func simpleFlexContainer(n *nodes.Node) bool {
 	if wrap != "" && wrap != "nowrap" {
 		return false
 	}
+	items := 0
+	inFlow := make([]*nodes.Node, 0, len(n.RenderedChildren()))
 	for _, c := range n.RenderedChildren() {
 		if c == nil || c.Type() != html.ElementNode {
 			continue
@@ -1157,6 +1290,11 @@ func simpleFlexContainer(n *nodes.Node) bool {
 		if pos := strings.ToLower(strings.TrimSpace(c.Css("position"))); pos == "absolute" || pos == "fixed" {
 			continue
 		}
+		items++
+		inFlow = append(inFlow, c)
+	}
+	_ = items
+	for _, c := range inFlow {
 		flex := strings.ToLower(strings.TrimSpace(c.Map.RawCss("flex")))
 		if flex == "" {
 			flex = strings.ToLower(strings.TrimSpace(c.Css("flex")))
@@ -1166,7 +1304,11 @@ func simpleFlexContainer(n *nodes.Node) bool {
 				return false
 			}
 			if shrink := strings.TrimSpace(c.Css("flex-shrink")); shrink != "" && shrink != "0" && flex == "" {
-				return false
+				pos := strings.ToLower(strings.TrimSpace(n.Css("position")))
+				allow := len(inFlow) == 1 && (pos == "absolute" || pos == "fixed")
+				if !allow {
+					return false
+				}
 			}
 			continue
 		}
@@ -1180,4 +1322,79 @@ func simpleFlexContainer(n *nodes.Node) bool {
 		}
 	}
 	return true
+}
+
+// subtreeHasInlineContent reports whether n contains text or replaced content,
+// which the box engine cannot lay out correctly in vertical writing modes.
+func subtreeHasInlineContent(n *nodes.Node) bool {
+	found := false
+	var walk func(*nodes.Node)
+	walk = func(cur *nodes.Node) {
+		if cur == nil || found {
+			return
+		}
+		if cur.Type() == html.TextNode {
+			if strings.TrimSpace(cur.Data()) != "" {
+				found = true
+			}
+			return
+		}
+		if cur.Type() == html.ElementNode {
+			switch strings.ToLower(cur.Data()) {
+			case "img", "canvas", "video", "iframe", "input", "textarea", "select", "object", "embed":
+				found = true
+				return
+			}
+		}
+		for _, c := range cur.Children {
+			walk(c)
+		}
+	}
+	walk(n)
+	return found
+}
+
+// attrDerivedLength reports whether a width/height value comes only from the
+// corresponding HTML attribute rather than CSS.
+func attrDerivedLength(n *nodes.Node, prop string) bool {
+	if n == nil {
+		return false
+	}
+	attr := strings.TrimSpace(n.Attr(prop))
+	if attr == "" {
+		return false
+	}
+	raw := strings.TrimSpace(n.Map.RawCss(prop))
+	if raw == "" || strings.HasSuffix(raw, "%") {
+		return false
+	}
+	f, unit, err := style.ParseLength(&n.Map, raw)
+	if err != nil || (unit != "px" && unit != "") {
+		return false
+	}
+	a, err := strconv.ParseFloat(attr, 64)
+	return err == nil && math.Abs(f-a) < 0.01
+}
+
+// authoredPxLength returns an authored px/unitless length without rounding it
+// through the computed-value serializer.
+func authoredPxLength(n *nodes.Node, prop string) (float64, bool) {
+	if n == nil {
+		return 0, false
+	}
+	raw := strings.TrimSpace(n.Map.RawCss(prop))
+	if raw == "" || strings.HasSuffix(raw, "%") {
+		return 0, false
+	}
+	low := strings.ToLower(raw)
+	switch low {
+	case "auto", "none", "initial", "inherit", "unset", "revert", "revert-layer",
+		"min-content", "max-content", "fit-content", "stretch", "content":
+		return 0, false
+	}
+	f, unit, err := style.ParseLength(&n.Map, raw)
+	if err != nil || (unit != "px" && unit != "") {
+		return 0, false
+	}
+	return f, true
 }

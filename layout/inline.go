@@ -70,6 +70,16 @@ func (c *layoutContext) collectInline(b *Box, avail float64, owners []*Box, out 
 			if va == "" {
 				va = "baseline"
 			}
+			if ch.Kind == Replaced && (ch.WidthSet || ch.Style.WidthPctSet || ch.HeightSet || ch.Style.HeightPctSet) {
+				c.layoutBlockIsolated(ch, avail, 0)
+				bh := ch.borderH
+				*out = append(*out, inlineToken{
+					kind: tokAtomic, box: ch, atomicW: ch.borderW, atomicH: bh,
+					lineH: bh, ascent: bh, fragH: bh, valign: va,
+					owners: append(append([]*Box(nil), owners...), ch),
+				})
+				continue
+			}
 			if ch.Kind == Replaced {
 				w := ch.IntrinsicW + ch.Margin[Left] + ch.Margin[Right]
 				h := ch.IntrinsicH + ch.Margin[Top] + ch.Margin[Bottom]

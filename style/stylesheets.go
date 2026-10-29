@@ -108,7 +108,7 @@ h4 { font-size: 1em; margin: 1.12em 0; font-weight: bold; }
 h5 { font-size: 0.83em; margin: 1.5em 0; font-weight: bold; }
 h6 { font-size: 0.75em; margin: 1.67em 0; font-weight: bold; }
 
-p, blockquote, ul, ol, dl, table, fieldset, figure {
+p, blockquote, ul, ol, dl, fieldset, figure {
   margin: 1em 0;
 }
 

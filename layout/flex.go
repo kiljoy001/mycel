@@ -50,8 +50,24 @@ func (c *layoutContext) layoutFlex(b *Box, contentW, contentY float64, hEdges fl
 		resolveEdges(ch, contentW)
 		var main, cross float64
 		if row {
-			if !ch.WidthSet {
-				ch.WidthSet, ch.Width = true, c.maxContentWidth(ch)
+			if ch.Style.WidthAuto && ch.IntrinsicRatio && definiteH > 0 {
+				innerH := definiteH - ch.Margin[Top] - ch.Margin[Bottom] - ch.Padding[Top] - ch.Padding[Bottom] - ch.Border[Top] - ch.Border[Bottom]
+				if innerH < 0 {
+					innerH = 0
+				}
+				ch.WidthSet, ch.Width = true, innerH*ch.IntrinsicW/ch.IntrinsicH
+				ch.HeightSet, ch.Height = true, innerH
+			} else if !ch.WidthSet {
+				if ch.IntrinsicRatio && definiteH > 0 {
+					innerH := definiteH - ch.Margin[Top] - ch.Margin[Bottom] - ch.Padding[Top] - ch.Padding[Bottom] - ch.Border[Top] - ch.Border[Bottom]
+					if innerH < 0 {
+						innerH = 0
+					}
+					ch.WidthSet, ch.Width = true, innerH*ch.IntrinsicW/ch.IntrinsicH
+					ch.HeightSet, ch.Height = true, innerH
+				} else {
+					ch.WidthSet, ch.Width = true, c.maxContentWidth(ch)
+				}
 			}
 			if ch.Style.HeightAuto && definiteH > 0 {
 				h := definiteH - ch.Padding[Top] - ch.Padding[Bottom] - ch.Border[Top] - ch.Border[Bottom] - ch.Margin[Top] - ch.Margin[Bottom]

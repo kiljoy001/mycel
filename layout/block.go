@@ -190,8 +190,83 @@ func (c *layoutContext) positionOutOfFlow(b *Box, viewport image.Rectangle) {
 			bottom, hasB := insetFor(ch, "bottom", cbH)
 			resolveEdges(ch, cbW)
 			borderBox := ch.Node != nil && strings.EqualFold(strings.TrimSpace(ch.Node.Css("box-sizing")), "border-box")
-			if ch.Style.WidthAuto && hasL && hasR {
-				w := cbW - left - right - ch.Margin[Left] - ch.Margin[Right]
+			autoL := isAutoMargin(ch, "margin-left")
+			autoR := isAutoMargin(ch, "margin-right")
+			autoT := isAutoMargin(ch, "margin-top")
+			autoB := isAutoMargin(ch, "margin-bottom")
+			rtl := ch.Style.Direction == "rtl"
+			orthogonal := cb != nil && cb.Node != nil && isVerticalWritingMode(cb.Node) && !isVerticalWritingMode(ch.Node)
+			adjL, adjR, adjT, adjB := left, right, top, bottom
+			if hasL && hasR && cbW-left-right < 0 {
+				if rtl {
+					adjL = cbW - right
+				} else {
+					adjR = cbW - left
+				}
+			}
+			if hasT && hasB && cbH-top-bottom < 0 {
+				adjB = cbH - top
+			}
+
+			// Keyword widths on absolutely positioned boxes resolve against
+			// their intrinsic content.
+			widthKeyword := ""
+			if ch.Node != nil {
+				for _, raw := range []string{ch.Node.Css("width"), ch.Node.Map.RawCss("width")} {
+					low := strings.ToLower(strings.TrimSpace(raw))
+					if strings.Contains(low, "min-content") || strings.Contains(low, "max-content") || strings.Contains(low, "fit-content") {
+						widthKeyword = low
+						break
+					}
+				}
+			}
+			if widthKeyword != "" {
+				var w float64
+				if strings.Contains(widthKeyword, "min-content") {
+					w = c.minContentWidth(ch)
+				} else if strings.Contains(widthKeyword, "max-content") {
+					w = c.maxContentWidth(ch)
+				} else {
+					mw, xw := c.minContentWidth(ch), c.maxContentWidth(ch)
+					if xw < mw {
+						xw = mw
+					}
+					avail := cbW - adjL - adjR - ch.Margin[Left] - ch.Margin[Right] - ch.Padding[Left] - ch.Padding[Right] - ch.Border[Left] - ch.Border[Right]
+					w = xw
+					if avail >= 0 && w > avail {
+						w = avail
+					}
+					if w < mw {
+						w = mw
+					}
+				}
+				if w < 0 {
+					w = 0
+				}
+				if autoL || autoR {
+					// keep shrink-to-fit with auto margins
+				}
+				ch.WidthSet, ch.Width = true, w
+				ch.Style.WidthAuto = false
+			} else if ch.Style.WidthAuto && (autoL || autoR) {
+				mw := c.minContentWidth(ch)
+				w := c.maxContentWidth(ch)
+				if w < mw {
+					w = mw
+				}
+				limit := cbW - adjL - adjR - ch.Margin[Left] - ch.Margin[Right] - ch.Padding[Left] - ch.Padding[Right] - ch.Border[Left] - ch.Border[Right]
+				if hasL && hasR && limit >= 0 && w > limit {
+					w = limit
+					if w < mw {
+						w = mw
+					}
+				}
+				if w < 0 {
+					w = 0
+				}
+				ch.WidthSet, ch.Width = true, w
+			} else if ch.Style.WidthAuto && hasL && hasR {
+				w := cbW - adjL - adjR - ch.Margin[Left] - ch.Margin[Right]
 				if !borderBox {
 					w -= ch.Padding[Left] + ch.Padding[Right] + ch.Border[Left] + ch.Border[Right]
 				}
@@ -199,9 +274,27 @@ func (c *layoutContext) positionOutOfFlow(b *Box, viewport image.Rectangle) {
 					w = 0
 				}
 				ch.WidthSet, ch.Width = true, w
+			} else if ch.Style.WidthAuto && !hasL && !hasR {
+				available := cbW - ch.Margin[Left] - ch.Margin[Right] - ch.Padding[Left] - ch.Padding[Right] - ch.Border[Left] - ch.Border[Right]
+				var w float64
+				if isFlexDisplay(ch.Style.Display) {
+					w = c.flexIntrinsicContentWidth(ch, cbH)
+				} else {
+					w = c.maxContentWidth(ch)
+					if mw := c.minContentWidth(ch); w < mw {
+						w = mw
+					}
+				}
+				if available > 0 && w > available {
+					w = available
+				}
+				if w < 0 {
+					w = 0
+				}
+				ch.WidthSet, ch.Width = true, w
 			}
-			if ch.Style.HeightAuto && hasT && hasB {
-				h := cbH - top - bottom - ch.Margin[Top] - ch.Margin[Bottom]
+			if ch.Style.HeightAuto && !(autoT || autoB) && hasT && hasB {
+				h := cbH - adjT - adjB - ch.Margin[Top] - ch.Margin[Bottom]
 				if !borderBox {
 					h -= ch.Padding[Top] + ch.Padding[Bottom] + ch.Border[Top] + ch.Border[Bottom]
 				}
@@ -216,17 +309,130 @@ func (c *layoutContext) positionOutOfFlow(b *Box, viewport image.Rectangle) {
 			c.layoutBlock(ch, cbW, 0)
 			c.cbHeight = prevCB
 			c.place(ch, 0, 0)
-			x, y := staticX, staticY
 			bw := ch.borderW - ch.Margin[Left] - ch.Margin[Right]
-			if hasL {
-				x = float64(cbRect.Min.X) + left + ch.Margin[Left]
-			} else if hasR {
-				x = float64(cbRect.Max.X) - bw - right - ch.Margin[Right]
+			bh := ch.borderH
+			x, y := staticX, staticY
+			justify := strings.ToLower(strings.TrimSpace(ch.Node.Css("justify-self")))
+			alignSelf := strings.ToLower(strings.TrimSpace(ch.Node.Css("align-self")))
+			if place := strings.ToLower(strings.TrimSpace(ch.Node.Css("place-self"))); place != "" {
+				if !isBoxAlignment(justify) && strings.Contains(place, "center") {
+					justify = "center"
+				}
+				if !isBoxAlignment(alignSelf) && strings.Contains(place, "center") {
+					alignSelf = "center"
+				}
 			}
-			if hasT {
-				y = float64(cbRect.Min.Y) + top + ch.Margin[Top]
-			} else if hasB {
-				y = float64(cbRect.Max.Y) - ch.borderH - bottom - ch.Margin[Bottom]
+			aligned := false
+			if hasL && hasR && ((!autoL && !autoR) || orthogonal) && isBoxAlignment(justify) {
+				imcb := cbW - adjL - adjR
+				if imcb < 0 {
+					imcb = 0
+				}
+				switch {
+				case strings.HasSuffix(justify, "center"):
+					if rtl {
+						x = float64(cbRect.Max.X) - adjR - bw - (imcb-bw)/2
+					} else {
+						x = float64(cbRect.Min.X) + adjL + (imcb-bw)/2
+					}
+				case strings.HasSuffix(justify, "start"):
+					if rtl {
+						x = float64(cbRect.Max.X) - adjR - bw
+					} else {
+						x = float64(cbRect.Min.X) + adjL
+					}
+				case strings.HasSuffix(justify, "end"):
+					if rtl {
+						x = float64(cbRect.Min.X) + adjL
+					} else {
+						x = float64(cbRect.Max.X) - adjR - bw
+					}
+				}
+				aligned = true
+			}
+			if !aligned {
+				if (autoL || autoR) && (hasL || hasR) {
+					free := cbW - adjL - adjR - bw
+					if !autoL {
+						free -= ch.Margin[Left]
+					}
+					if !autoR {
+						free -= ch.Margin[Right]
+					}
+					ml, mr := ch.Margin[Left], ch.Margin[Right]
+					switch {
+					case autoL && autoR:
+						if free < 0 {
+							if rtl {
+								mr = 0
+								ml = free
+							} else {
+								ml = 0
+								mr = free
+							}
+						} else {
+							ml, mr = free/2, free/2
+						}
+					case autoL:
+						ml = free
+					case autoR:
+						mr = free
+					}
+					if hasL {
+						x = float64(cbRect.Min.X) + adjL + ml
+					} else {
+						x = float64(cbRect.Max.X) - adjR - bw - mr
+					}
+				} else if hasL {
+					x = float64(cbRect.Min.X) + adjL + ch.Margin[Left]
+				} else if hasR {
+					x = float64(cbRect.Max.X) - bw - adjR - ch.Margin[Right]
+				}
+			}
+			alignedY := false
+			if hasT && hasB && ((!autoT && !autoB) || orthogonal) && isBoxAlignment(alignSelf) {
+				imcb := cbH - adjT - adjB
+				if imcb < 0 {
+					imcb = 0
+				}
+				switch {
+				case strings.HasSuffix(alignSelf, "center"):
+					y = float64(cbRect.Min.Y) + adjT + (imcb-bh)/2
+				case strings.HasSuffix(alignSelf, "start"):
+					y = float64(cbRect.Min.Y) + adjT
+				case strings.HasSuffix(alignSelf, "end"):
+					y = float64(cbRect.Max.Y) - adjB - bh
+				}
+				alignedY = true
+			}
+			if !alignedY {
+				if (autoT || autoB) && (hasT || hasB) {
+					free := cbH - adjT - adjB - bh
+					if !autoT {
+						free -= ch.Margin[Top]
+					}
+					if !autoB {
+						free -= ch.Margin[Bottom]
+					}
+					mt, mb := ch.Margin[Top], ch.Margin[Bottom]
+					switch {
+					case autoT && autoB:
+						mt, mb = free/2, free/2
+					case autoT:
+						mt = free
+					case autoB:
+						mb = free
+					}
+					if hasT {
+						y = float64(cbRect.Min.Y) + adjT + mt
+					} else {
+						y = float64(cbRect.Max.Y) - adjB - bh - mb
+					}
+				} else if hasT {
+					y = float64(cbRect.Min.Y) + adjT + ch.Margin[Top]
+				} else if hasB {
+					y = float64(cbRect.Max.Y) - bh - adjB - ch.Margin[Bottom]
+				}
 			}
 			ch.translate(int(math.Round(x))-ch.Rect.Min.X, int(math.Round(y))-ch.Rect.Min.Y)
 			c.positionOutOfFlow(ch, viewport)
@@ -250,10 +456,18 @@ func paddingBox(b *Box) image.Rectangle {
 		return r
 	}
 	r := b.Rect
+	// Border width includes horizontal margins in the box tree while the
+	// origin is the border edge; remove the margins from the far edge only.
 	r.Min.X += int(math.Ceil(b.Border[Left]))
 	r.Min.Y += int(math.Ceil(b.Border[Top]))
-	r.Max.X -= int(math.Ceil(b.Border[Right]))
+	r.Max.X -= int(math.Ceil(b.Margin[Left] + b.Margin[Right] + b.Border[Right]))
 	r.Max.Y -= int(math.Ceil(b.Border[Bottom]))
+	if r.Max.X < r.Min.X {
+		r.Max.X = r.Min.X
+	}
+	if r.Max.Y < r.Min.Y {
+		r.Max.Y = r.Min.Y
+	}
 	return r
 }
 
@@ -410,6 +624,46 @@ func (c *layoutContext) layoutBlock(b *Box, cbW, contentY float64) blockMetrics 
 		}
 		b.WidthSet, b.Width = true, w
 		b.Style.WidthAuto = false
+	}
+	tableBox := isTableBox(b)
+	tableContentBox := false
+	tableSpecH := 0.0
+	tableHadHeight := false
+	if tableBox {
+		padW := b.Padding[Left] + b.Padding[Right] + b.Border[Left] + b.Border[Right]
+		if b.Node != nil {
+			if d, ok := b.Node.Map.Declarations["box-sizing"]; ok {
+				tableContentBox = strings.EqualFold(strings.TrimSpace(d.Val), "content-box")
+			}
+		}
+		specifiedBorderW := 0.0
+		if !b.Style.WidthAuto && b.Style.Width > 0 {
+			specifiedBorderW = b.Style.Width
+			if tableContentBox {
+				specifiedBorderW += padW
+			}
+		}
+		minW := c.minContentWidth(b)
+		usedBorderW := specifiedBorderW
+		if minW+padW > usedBorderW {
+			usedBorderW = minW + padW
+		}
+		b.WidthSet = true
+		if tableContentBox {
+			b.Width = usedBorderW - padW
+		} else if b.Node != nil && strings.EqualFold(strings.TrimSpace(b.Node.Css("box-sizing")), "border-box") {
+			b.Width = usedBorderW
+		} else {
+			b.Width = usedBorderW - padW
+		}
+		if b.Width < 0 {
+			b.Width = 0
+		}
+		if !b.Style.HeightAuto && b.Style.Height > 0 {
+			tableSpecH = b.Style.Height
+			tableHadHeight = true
+		}
+		b.HeightSet, b.Height = false, 0
 	}
 	if b.Node != nil && b.IntrinsicRatio && b.IntrinsicW > 0 && b.IntrinsicH > 0 {
 		ratio := b.IntrinsicH / b.IntrinsicW
@@ -729,6 +983,25 @@ func (c *layoutContext) layoutBlock(b *Box, cbW, contentY float64) blockMetrics 
 		contentH = 0
 	}
 
+	if tableBox {
+		padH := b.Padding[Top] + b.Padding[Bottom] + b.Border[Top] + b.Border[Bottom]
+		specifiedBorderH := 0.0
+		if tableHadHeight {
+			if tableContentBox {
+				specifiedBorderH = tableSpecH + padH
+			} else {
+				specifiedBorderH = tableSpecH
+			}
+		}
+		usedBorderH := specifiedBorderH
+		if contentH+padH > usedBorderH {
+			usedBorderH = contentH + padH
+		}
+		contentH = usedBorderH - padH
+		if contentH < 0 {
+			contentH = 0
+		}
+	}
 	b.contentW = contentW + hEdges
 	b.contentH = contentH
 	b.borderW = contentW + hEdges
@@ -816,6 +1089,9 @@ func (b *Box) setBorderBoxF(x, y, w, h float64) {
 // maxContentWidth returns the max-content width of a box (used for
 // shrink-to-fit inline blocks).
 func (c *layoutContext) maxContentWidth(b *Box) float64 {
+	if b != nil && (b.Kind == Replaced) && b.IntrinsicW > 0 {
+		return b.IntrinsicW + b.Padding[Left] + b.Padding[Right] + b.Border[Left] + b.Border[Right]
+	}
 	_, mx := b.contentSize(c.measurer)
 	return mx
 }
@@ -1125,6 +1401,12 @@ func (c *layoutContext) minContentWidth(b *Box) float64 {
 		if cur == nil {
 			return
 		}
+		if cur != b && cur.WidthSet && !cur.Style.WidthAuto {
+			cand := cur.Width + cur.Padding[Left] + cur.Padding[Right] + cur.Border[Left] + cur.Border[Right]
+			if cand > best {
+				best = cand
+			}
+		}
 		if cur.Kind == Text && cur.Node != nil {
 			text := cur.Node.Data()
 			curWord := 0.0
@@ -1155,4 +1437,80 @@ func (c *layoutContext) minContentWidth(b *Box) float64 {
 	}
 	walk(b)
 	return best
+}
+
+// flexIntrinsicContentWidth returns the max-content width of a row flex
+// container, accounting for replaced items stretched to a definite height.
+func (c *layoutContext) flexIntrinsicContentWidth(b *Box, definiteH float64) float64 {
+	sum := 0.0
+	gap := flexGap(b, true)
+	for i, ch := range b.Children {
+		if ch == nil || ch.Style.Position == "absolute" || ch.Style.Position == "fixed" {
+			continue
+		}
+		if i > 0 {
+			sum += gap
+		}
+		resolveEdges(ch, 0)
+		outer := 0.0
+		switch {
+		case ch.Style.WidthAuto && ch.IntrinsicRatio && definiteH > 0:
+			innerH := definiteH - ch.Margin[Top] - ch.Margin[Bottom] - ch.Padding[Top] - ch.Padding[Bottom] - ch.Border[Top] - ch.Border[Bottom]
+			if innerH < 0 {
+				innerH = 0
+			}
+			w := innerH * ch.IntrinsicW / ch.IntrinsicH
+			outer = w + ch.Padding[Left] + ch.Padding[Right] + ch.Border[Left] + ch.Border[Right] + ch.Margin[Left] + ch.Margin[Right]
+		case ch.WidthSet:
+			outer = ch.Width + ch.Padding[Left] + ch.Padding[Right] + ch.Border[Left] + ch.Border[Right] + ch.Margin[Left] + ch.Margin[Right]
+		case ch.IntrinsicRatio && definiteH > 0:
+			innerH := definiteH - ch.Margin[Top] - ch.Margin[Bottom] - ch.Padding[Top] - ch.Padding[Bottom] - ch.Border[Top] - ch.Border[Bottom]
+			if innerH < 0 {
+				innerH = 0
+			}
+			w := innerH * ch.IntrinsicW / ch.IntrinsicH
+			outer = w + ch.Padding[Left] + ch.Padding[Right] + ch.Border[Left] + ch.Border[Right] + ch.Margin[Left] + ch.Margin[Right]
+		default:
+			outer = c.maxContentWidth(ch) + ch.Padding[Left] + ch.Padding[Right] + ch.Border[Left] + ch.Border[Right] + ch.Margin[Left] + ch.Margin[Right]
+		}
+		sum += outer
+	}
+	return sum
+}
+
+// isTableBox reports whether b is laid out as a table.
+func isTableBox(b *Box) bool {
+	if b == nil {
+		return false
+	}
+	if b.Style.Display == "table" {
+		return true
+	}
+	return b.Node != nil && strings.EqualFold(b.Node.Data(), "table")
+}
+
+// isAutoMargin reports whether a computed margin side is auto.
+func isAutoMargin(b *Box, prop string) bool {
+	if b == nil || b.Node == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(b.Node.Map.RawCss(prop)), "auto")
+}
+
+// isBoxAlignment reports whether v is a box-alignment keyword the layout
+// applies to absolutely positioned boxes.
+func isBoxAlignment(v string) bool {
+	switch v {
+	case "center", "start", "end", "flex-start", "flex-end", "self-start", "self-end":
+		return true
+	}
+	return false
+}
+
+// isVerticalWritingMode reports whether n uses a vertical writing mode.
+func isVerticalWritingMode(n *nodes.Node) bool {
+	if n == nil {
+		return false
+	}
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(n.Css("writing-mode"))), "vertical")
 }
