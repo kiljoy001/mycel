@@ -703,19 +703,7 @@ func expandBackgroundShorthand(d Declaration) (decls []Declaration) {
 }
 
 func expandFlexShorthand(d Declaration) (decls []Declaration) {
-	parts := strings.Fields(d.Val)
-	grow, shrink, basis := "0", "1", "auto"
-
-	if len(parts) > 0 {
-		grow = parts[0]
-	}
-	if len(parts) > 1 {
-		shrink = parts[1]
-	}
-	if len(parts) > 2 {
-		basis = parts[2]
-	}
-
+	low := strings.ToLower(strings.Join(strings.Fields(d.Val), " "))
 	add := func(prop, val string) {
 		decls = append(decls, Declaration{
 			Prop:        prop,
@@ -724,7 +712,46 @@ func expandFlexShorthand(d Declaration) (decls []Declaration) {
 			Specificity: d.Specificity,
 		})
 	}
-
+	switch low {
+	case "none":
+		add("flex-grow", "0")
+		add("flex-shrink", "0")
+		add("flex-basis", "auto")
+		return
+	case "auto":
+		add("flex-grow", "1")
+		add("flex-shrink", "1")
+		add("flex-basis", "auto")
+		return
+	case "initial", "inherit", "unset", "revert", "revert-layer":
+		add("flex-grow", low)
+		add("flex-shrink", low)
+		add("flex-basis", low)
+		return
+	}
+	grow, shrink, basis := "0", "1", ""
+	var nums []string
+	var basisParts []string
+	for _, part := range strings.Fields(d.Val) {
+		if len(nums) < 2 {
+			if _, err := strconv.ParseFloat(part, 64); err == nil {
+				nums = append(nums, part)
+				continue
+			}
+		}
+		basisParts = append(basisParts, part)
+	}
+	if len(nums) > 0 {
+		grow = nums[0]
+	}
+	if len(nums) > 1 {
+		shrink = nums[1]
+	}
+	if len(basisParts) > 0 {
+		basis = strings.Join(basisParts, " ")
+	} else {
+		basis = "auto"
+	}
 	add("flex-grow", grow)
 	add("flex-shrink", shrink)
 	add("flex-basis", basis)

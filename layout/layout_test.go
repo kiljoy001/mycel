@@ -232,8 +232,11 @@ func TestCanLayout(t *testing.T) {
 	if root := nodeTree(t, `<html><body><div>x</div></body></html>`, ""); !CanLayout(root) {
 		t.Error("block/inline document should be layoutable")
 	}
-	if root := nodeTree(t, `<html><body><div style="display:flex">x</div></body></html>`, ""); CanLayout(root) {
-		t.Error("flex document should not use the box-tree engine yet")
+	if root := nodeTree(t, `<html><body><div style="display:flex"><div style="width:10px">x</div></div></body></html>`, ""); !CanLayout(root) {
+		t.Error("simple single-line flex document should be layoutable")
+	}
+	if root := nodeTree(t, `<html><body><div style="display:flex"><div style="flex:1">x</div></div></body></html>`, ""); CanLayout(root) {
+		t.Error("flexible flex document should still use the legacy engine")
 	}
 	if root := nodeTree(t, `<html><body><table><tr><td>x</td></tr></table></body></html>`, ""); CanLayout(root) {
 		t.Error("table document should not use the box-tree engine yet")
@@ -976,5 +979,25 @@ func TestCanvasPercent(t *testing.T) {
 	t.Logf("d=%v c=%v", d.Rect(), c.Rect())
 	if got := c.Rect().Dx(); got != 80 {
 		t.Errorf("canvas width = %d, want 80", got)
+	}
+}
+
+func TestSimpleFlexRow(t *testing.T) {
+	root := nodeTree(t, `<html><body><div id=s><div id=a></div><div id=b></div><div id=c></div></div></body></html>`, `
+		html, body { margin: 0; padding: 0; }
+		* { margin: 0; padding: 0; }
+		#s { display: flex; width: 100px; height: 100px; overflow: auto; }
+		#a, #b, #c { flex: none; width: 200px; height: 100px; }
+	`)
+	LayoutDocument(root, image.Pt(800, 600))
+	for _, id := range []string{"a", "b", "c"} {
+		n := byID(t, root, id)
+		t.Logf("%s = %v", id, n.Rect())
+	}
+	if got := byID(t, root, "b").Rect().Min.X; got != 200 {
+		t.Errorf("b.x = %d, want 200", got)
+	}
+	if got := byID(t, root, "c").Rect().Min.X; got != 400 {
+		t.Errorf("c.x = %d, want 400", got)
 	}
 }

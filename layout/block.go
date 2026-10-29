@@ -484,6 +484,10 @@ func (c *layoutContext) layoutBlock(b *Box, cbW, contentY float64) blockMetrics 
 		contentW = 0
 	}
 
+	if isFlexDisplay(b.Style.Display) {
+		return c.layoutFlex(b, contentW, contentY, hEdges)
+	}
+
 	// Percentage heights of children resolve against this box's definite
 	// content height, or become auto when it is auto.
 	prevCBHeight := c.cbHeight
@@ -920,29 +924,39 @@ func stickyAdjust(b *Box, viewport image.Rectangle) {
 		}
 	}
 
-	// Horizontal axis. In RTL the inline start is the right edge.
-	rtl := b.Style.Direction == "rtl"
-	startInset, hasStart := vLeft, hasL
-	endInset, hasEnd := vRight, hasR
-	if rtl {
-		startInset, hasStart = vRight, hasR
-		endInset, hasEnd = vLeft, hasL
-	}
-	if hasStart {
-		start := float64(view.Min.X) + startInset + scrollX
-		if hasEnd {
-			end := float64(view.Max.X) - endInset + scrollX
-			if end-start < w {
-				end = start + w
+	// Horizontal axis. In an RTL containing block the inline start is the
+	// right edge, which decides the over-constrained case.
+	rtlStart := b.Parent != nil && b.Parent.Style.Direction == "rtl"
+	leftEdge := float64(view.Min.X) + vLeft + scrollX
+	rightEdge := float64(view.Max.X) - vRight + scrollX
+	switch {
+	case hasL && hasR:
+		if rightEdge-leftEdge < w {
+			// The sticky view rectangle is narrower than the box: the start
+			// side wins, and the effective end inset expands.
+			if rtlStart {
+				nx = rightEdge - w
+			} else {
+				nx = leftEdge
 			}
-			nx = clampFloat(nx, start, end-w)
-		} else if nx < start {
-			nx = start
+		} else {
+			nx = clampFloat(nx, leftEdge, rightEdge-w)
 		}
-	} else if hasEnd {
-		end := float64(view.Max.X) - endInset + scrollX
-		if nx+w > end {
-			nx = end - w
+	case hasL:
+		if rtlStart {
+			if nx > leftEdge {
+				nx = leftEdge
+			}
+		} else if nx < leftEdge {
+			nx = leftEdge
+		}
+	case hasR:
+		if rtlStart {
+			if nx < rightEdge-w {
+				nx = rightEdge - w
+			}
+		} else if nx > rightEdge-w {
+			nx = rightEdge - w
 		}
 	}
 

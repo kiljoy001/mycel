@@ -308,7 +308,12 @@ func CanLayout(root *nodes.Node) bool {
 				return
 			}
 			d := strings.ToLower(strings.TrimSpace(n.Css("display")))
-			if strings.Contains(d, "flex") || strings.Contains(d, "grid") || d == "table" || strings.HasPrefix(d, "table-") {
+			if strings.Contains(d, "flex") {
+				if !simpleFlexContainer(n) {
+					ok = false
+					return
+				}
+			} else if strings.Contains(d, "grid") || d == "table" || strings.HasPrefix(d, "table-") {
 				ok = false
 				return
 			}
@@ -1119,4 +1124,51 @@ func isSizingKeyword(v string) bool {
 		return true
 	}
 	return false
+}
+
+// simpleFlexContainer reports whether a flex container only uses features the
+// box-tree flex layout implements: single-line row/column layout with
+// non-flexible items.
+func simpleFlexContainer(n *nodes.Node) bool {
+	if n == nil {
+		return false
+	}
+	dir := strings.ToLower(strings.TrimSpace(n.Css("flex-direction")))
+	if dir != "" && dir != "row" && dir != "row-reverse" && dir != "column" && dir != "column-reverse" {
+		return false
+	}
+	wrap := strings.ToLower(strings.TrimSpace(n.Css("flex-wrap")))
+	if wrap != "" && wrap != "nowrap" {
+		return false
+	}
+	for _, c := range n.RenderedChildren() {
+		if c == nil || c.Type() != html.ElementNode {
+			continue
+		}
+		if pos := strings.ToLower(strings.TrimSpace(c.Css("position"))); pos == "absolute" || pos == "fixed" {
+			continue
+		}
+		flex := strings.ToLower(strings.TrimSpace(c.Map.RawCss("flex")))
+		if flex == "" {
+			flex = strings.ToLower(strings.TrimSpace(c.Css("flex")))
+		}
+		if flex == "" || flex == "none" || flex == "0" || flex == "0 0 auto" {
+			if grow := strings.TrimSpace(c.Css("flex-grow")); grow != "" && grow != "0" {
+				return false
+			}
+			if shrink := strings.TrimSpace(c.Css("flex-shrink")); shrink != "" && shrink != "0" && flex == "" {
+				return false
+			}
+			continue
+		}
+		grow := strings.TrimSpace(c.Css("flex-grow"))
+		shrink := strings.TrimSpace(c.Css("flex-shrink"))
+		if grow != "" && grow != "0" {
+			return false
+		}
+		if shrink != "" && shrink != "0" {
+			return false
+		}
+	}
+	return true
 }
