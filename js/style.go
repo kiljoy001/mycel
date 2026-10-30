@@ -295,10 +295,17 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 					}
 				}
 			}
+			if cssProp == "color" {
+				if _, declared := n.Map.Declarations["color"]; !declared {
+					val = uaDefaultColor(n, "color")
+				}
+			}
 			if strings.TrimSpace(val) == "" {
 				switch cssProp {
 				case "overflow", "overflow-x", "overflow-y":
 					val = "visible"
+				case "color-scheme":
+					val = "normal"
 				}
 			}
 			if cssProp == "content" && strings.Contains(strings.ToLower(val), "attr(") {
@@ -3047,18 +3054,85 @@ func isRTLRune(r rune) bool {
 func effectiveDarkScheme(n *nodes.Node) bool {
 	for cur := n; cur != nil; cur = cur.ParentNode() {
 		if v := strings.ToLower(strings.TrimSpace(cur.Css("color-scheme"))); v != "" {
-			return strings.Contains(v, "dark") && !strings.Contains(v, "light")
+			return schemeValueIsDark(v, n)
 		}
 		if m := cssmodel.NewMap(cur.DomSubtree); m.Declarations != nil {
 			if d, ok := m.Declarations["color-scheme"]; ok {
-				v := strings.ToLower(strings.TrimSpace(d.Val))
-				return strings.Contains(v, "dark") && !strings.Contains(v, "light")
+				return schemeValueIsDark(d.Val, n)
 			}
 		}
 		if d, ok := cur.Map.Declarations["color-scheme"]; ok {
-			v := strings.ToLower(strings.TrimSpace(d.Val))
-			return strings.Contains(v, "dark") && !strings.Contains(v, "light")
+			return schemeValueIsDark(d.Val, n)
 		}
+	}
+	return metaDarkScheme(n)
+}
+
+// schemeValueIsDark resolves a color-scheme property value. "normal" and
+// unknown values fall back to the document's meta color-scheme.
+func schemeValueIsDark(v string, n *nodes.Node) bool {
+	tokens := strings.Fields(strings.ToLower(v))
+	for _, t := range tokens {
+		switch t {
+		case "dark":
+			return true
+		case "light":
+			return false
+		case "normal":
+			return metaDarkScheme(n)
+		}
+	}
+	return metaDarkScheme(n)
+}
+
+// metaDarkScheme returns the used color scheme established by the first valid
+// meta[name=color-scheme] in tree order, defaulting to light.
+func metaDarkScheme(n *nodes.Node) bool {
+	if n == nil {
+		return false
+	}
+	doc := n.OwnerDocument()
+	if doc == nil {
+		return false
+	}
+	var result *bool
+	var walk func(*nodes.Node)
+	walk = func(parent *nodes.Node) {
+		for _, c := range parent.Children {
+			if result != nil {
+				return
+			}
+			if c.Type() != html.ElementNode {
+				continue
+			}
+			if strings.EqualFold(c.Data(), "meta") && strings.EqualFold(strings.TrimSpace(c.Attr("name")), "color-scheme") {
+				if !c.HasAttr("content") {
+					continue
+				}
+				tokens := strings.Fields(strings.ToLower(c.Attr("content")))
+				valid := len(tokens) > 0
+				dark := false
+				for _, t := range tokens {
+					switch t {
+					case "dark":
+						dark = true
+					case "light":
+					default:
+						valid = false
+					}
+				}
+				if valid {
+					v := dark
+					result = &v
+					return
+				}
+			}
+			walk(c)
+		}
+	}
+	walk(doc)
+	if result != nil {
+		return *result
 	}
 	return false
 }
