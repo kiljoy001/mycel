@@ -130,6 +130,16 @@ func NewNodeTree(doc *html.Node, ps style.Map, nodeMap map[*html.Node]style.Map,
 		parent:     parent,
 	}
 	n.Wrappable = doc.Type == html.TextNode || doc.Data == "span" // TODO: probably this list needs to be extended
+	if doc.Type == html.DoctypeNode {
+		for _, a := range doc.Attr {
+			switch a.Key {
+			case "public":
+				n.PublicID = a.Val
+			case "system":
+				n.SystemID = a.Val
+			}
+		}
+	}
 	if doc.Type == html.TextNode {
 		n.Text = filterText(doc.Data)
 		n.Map.Declarations["display"] = style.Declaration{

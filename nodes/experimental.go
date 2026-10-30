@@ -2,6 +2,7 @@ package nodes
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/andybalholm/cascadia"
@@ -42,7 +43,29 @@ func (n *Node) path() (p string, ok bool) {
 	return p, true
 }
 
+var cssHexEscapeRe = regexp.MustCompile(`\\([0-9a-fA-F]{1,6})[ \t\r\n\f]?`)
+
+// decodeCSSSpecialEscapes replaces CSS escapes for NULL, surrogates and
+// out-of-range code points with U+FFFD, matching the CSS Syntax escape rules.
+func decodeCSSSpecialEscapes(s string) string {
+	out := cssHexEscapeRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := cssHexEscapeRe.FindStringSubmatch(m)
+		var v int64
+		fmt.Sscanf(sub[1], "%x", &v)
+		if v == 0 || (v >= 0xD800 && v <= 0xDFFF) || v > 0x10FFFF {
+			return "\uFFFD"
+		}
+		return m
+	})
+	if strings.HasSuffix(out, "\\") {
+		out = out[:len(out)-1] + "\uFFFD"
+	}
+	return out
+}
+
 func normalizeSelector(s string) string {
+	s = strings.ReplaceAll(s, "\x00", "\uFFFD")
+	s = decodeCSSSpecialEscapes(s)
 	// Namespace prefixes are matched as all-namespace type selectors.
 	s = strings.ReplaceAll(s, "*|", "")
 	s = strings.ReplaceAll(s, ":popover-open", "[data-popover-open]")
@@ -53,8 +76,127 @@ func normalizeSelector(s string) string {
 	return s
 }
 
+var attrSelectorRe = regexp.MustCompile(`\[([A-Za-z_][-\w]*)([^\]]*)\]`)
+
+type attrSelAlias struct {
+	name  string
+	lower string
+	mode  byte // 0 = default, 'i' = insensitive, 's' = sensitive
+}
+
+// lowerAttrSelectorNames lowercases attribute selector names and returns the
+// original spellings that need temporary aliases.
+func lowerAttrSelectorNames(s string) (string, []attrSelAlias) {
+	var aliases []attrSelAlias
+	out := attrSelectorRe.ReplaceAllStringFunc(s, func(m string) string {
+		sub := attrSelectorRe.FindStringSubmatch(m)
+		name := sub[1]
+		rest := sub[2]
+		mode := byte(0)
+		if regexp.MustCompile(`\s+i\s*$`).MatchString(rest) {
+			mode = 'i'
+			rest = regexp.MustCompile(`\s+i\s*$`).ReplaceAllString(rest, "")
+			rest = strings.ToLower(rest)
+		} else if regexp.MustCompile(`\s+s\s*$`).MatchString(rest) {
+			mode = 's'
+			rest = regexp.MustCompile(`\s+s\s*$`).ReplaceAllString(rest, "")
+		}
+		lower := strings.ToLower(name)
+		if lower != name || mode != 0 {
+			aliases = append(aliases, attrSelAlias{name: name, lower: lower, mode: mode})
+		}
+		return "[" + lower + rest + "]"
+	})
+	return out, aliases
+}
+
+// withAttrCaseAliases temporarily adds lowercase aliases so selectors can
+// match exact-case attributes on non-HTML elements and case-insensitive value
+// comparisons.
+func withAttrCaseAliases(root *Node, aliases []attrSelAlias, fn func()) {
+	if root == nil || len(aliases) == 0 {
+		fn()
+		return
+	}
+	type added struct {
+		node *Node
+		key  string
+	}
+	var pending []added
+	var walk func(*Node)
+	walk = func(cur *Node) {
+		if cur == nil {
+			return
+		}
+		if cur.Type() == html.ElementNode && cur.DomSubtree != nil {
+			for _, spec := range aliases {
+				for _, a := range cur.DomSubtree.Attr {
+					if a.Namespace != "" {
+						continue
+					}
+					matches := a.Key == spec.name
+					if spec.mode == 'i' {
+						matches = strings.EqualFold(a.Key, spec.name)
+					}
+					if !matches {
+						continue
+					}
+					val := a.Val
+					if spec.mode == 'i' {
+						val = strings.ToLower(val)
+					}
+					if a.Key == spec.lower && a.Val == val {
+						continue
+					}
+					cur.DomSubtree.Attr = append(cur.DomSubtree.Attr, html.Attribute{Key: spec.lower, Val: val})
+					pending = append(pending, added{node: cur, key: spec.lower})
+				}
+			}
+		}
+		for _, c := range cur.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	defer func() {
+		for _, e := range pending {
+			attrs := e.node.DomSubtree.Attr
+			for i := len(attrs) - 1; i >= 0; i-- {
+				if attrs[i].Key == e.key && attrs[i].Namespace == "" {
+					e.node.DomSubtree.Attr = append(attrs[:i], attrs[i+1:]...)
+					break
+				}
+			}
+		}
+	}()
+	fn()
+}
+
 func (n *Node) Query(s string) (ns []*Node, err error) {
 	s = normalizeSelector(s)
+	s, aliasNames := lowerAttrSelectorNames(s)
+	var result []*Node
+	withAttrCaseAliases(n, aliasNames, func() {
+		result, err = n.queryDirect(s)
+	})
+	return result, err
+}
+
+// QueryWithScope runs a selector with :scope bound to scope.
+func (n *Node) QueryWithScope(s string, scope *Node) ([]*Node, error) {
+	if scope == nil || !strings.Contains(s, ":scope") {
+		return n.Query(s)
+	}
+	var res []*Node
+	var err error
+	_, _ = withScopeMarker(scope, func(sel string) (bool, error) {
+		res, err = n.Query(sel)
+		return true, nil
+	}, s)
+	return res, err
+}
+
+func (n *Node) queryDirect(s string) (ns []*Node, err error) {
 	cs, err := cascadia.Compile(s)
 	if err != nil {
 		return nil, fmt.Errorf("cssSel compile %v: %w", s, err)
@@ -163,11 +305,21 @@ func (n *Node) MatchesWithScope(s string, scope *Node) (bool, error) {
 
 func (n *Node) Matches(s string) (bool, error) {
 	s = normalizeSelector(s)
-	cs, err := cascadia.Compile(s)
+	s, aliasNames := lowerAttrSelectorNames(s)
+	var match bool
+	var err error
+	withAttrCaseAliases(n, aliasNames, func() {
+		var cs cascadia.Selector
+		cs, err = cascadia.Compile(s)
+		if err != nil {
+			return
+		}
+		match = cs.Match(n.DomSubtree)
+	})
 	if err != nil {
 		return false, fmt.Errorf("cssSel compile %v: %w", s, err)
 	}
-	return cs.Match(n.DomSubtree), nil
+	return match, nil
 }
 
 func (n *Node) NumVClusters() (m int) {

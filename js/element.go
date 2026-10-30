@@ -239,7 +239,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		}
 		name := call.Argument(0).String()
 		if js.isHTMLElementNode(n) && js.isHTMLDocument(n.OwnerDocument()) {
-			name = strings.ToLower(name)
+			name = asciiLower(name)
 		}
 		if idx := js.findAttributeIndex(n, name); idx >= 0 {
 			return js.wrapAttr(n.DomSubtree.Attr[idx], n)
@@ -363,7 +363,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
 			if n != nil {
-				n.SetAttr("id", call.Argument(0).String())
+				n.SetAttr("id", js.domString(call.Argument(0)))
 				js.handleElementAttributeMutation(n, "id")
 			}
 			return goja.Undefined()
@@ -395,7 +395,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		}
 		name := call.Argument(0).String()
 		if js.isHTMLElementNode(n) && js.isHTMLDocument(n.OwnerDocument()) {
-			name = strings.ToLower(name)
+			name = asciiLower(name)
 		}
 		idx := js.findAttributeIndex(n, name)
 		if idx < 0 {
@@ -417,7 +417,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		}
 		name := call.Argument(0).String()
 		if js.isHTMLElementNode(n) && js.isHTMLDocument(n.OwnerDocument()) {
-			name = strings.ToLower(name)
+			name = asciiLower(name)
 		}
 		return vm.ToValue(js.findAttributeIndex(n, name) >= 0)
 	})
@@ -482,9 +482,9 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if !js.isValidAttributeName(name) {
 			js.throwDOMException("InvalidCharacterError", "Invalid attribute name")
 		}
-		val := call.Argument(1).String()
+		val := js.domString(call.Argument(1))
 		if js.isHTMLElementNode(n) && js.isHTMLDocument(n.OwnerDocument()) {
-			name = strings.ToLower(name)
+			name = asciiLower(name)
 		}
 		if idx := js.findAttributeIndex(n, name); idx >= 0 {
 			a := n.DomSubtree.Attr[idx]
@@ -511,7 +511,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			js.throwDOMException("InvalidCharacterError", "Invalid attribute name")
 		}
 		if js.isHTMLElementNode(n) && js.isHTMLDocument(n.OwnerDocument()) {
-			name = strings.ToLower(name)
+			name = asciiLower(name)
 		}
 
 		attrIdx := js.findAttributeIndex(n, name)
@@ -659,7 +659,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		}
 		name := call.Argument(0).String()
 		if js.isHTMLElementNode(n) && js.isHTMLDocument(n.OwnerDocument()) {
-			name = strings.ToLower(name)
+			name = asciiLower(name)
 		}
 		if idx := js.findAttributeIndex(n, name); idx >= 0 {
 			return vm.ToValue(n.DomSubtree.Attr[idx].Val)
@@ -829,7 +829,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			panic(vm.NewTypeError("Value of 'this' is not a Node"))
 		}
 		sel := call.Argument(0).String()
-		ns, err := n.Query(sel)
+		ns, err := js.queryAllFor(n, sel)
 		if err != nil || len(ns) == 0 {
 			return goja.Null()
 		}
@@ -842,7 +842,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			panic(vm.NewTypeError("Value of 'this' is not a Node"))
 		}
 		sel := call.Argument(0).String()
-		ns, err := n.Query(sel)
+		ns, err := js.queryAllFor(n, sel)
 		if err != nil {
 			return js.wrapNodeList(nil)
 		}

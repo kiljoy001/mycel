@@ -1487,7 +1487,11 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			if n == nil {
 				if obj, ok := call.This.(*goja.Object); ok {
 					if docVal := obj.Get("__ownerDocument"); docVal != nil && !goja.IsUndefined(docVal) && !goja.IsNull(docVal) {
-						n = js.unwrapNode(docVal)
+						if dn, ok := docVal.Export().(*nodes.Node); ok {
+							n = dn
+						} else {
+							n = js.unwrapNode(docVal)
+						}
 					}
 				}
 			}

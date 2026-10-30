@@ -695,7 +695,7 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			}
 			return js.wrapNode(root)
 		}
-		ns, err := n.Query(sel)
+		ns, err := js.queryAllFor(n, sel)
 		if err != nil {
 			return goja.Null()
 		}
@@ -719,7 +719,7 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			}
 			return js.wrapNodeList([]*nodes.Node{root})
 		}
-		ns, err := n.Query(sel)
+		ns, err := js.queryAllFor(n, sel)
 		if err != nil {
 			return js.wrapNodeList(nil)
 		}
@@ -1022,21 +1022,87 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 	})
 
 	docProto.Set("createEvent", func(call goja.FunctionCall) goja.Value {
-		name := strings.ToLower(call.Argument(0).String())
-		var ctor goja.Value
-		switch name {
-		case "event", "events", "htmlevents":
-			ctor = vm.Get("Event")
-		case "customevent":
-			ctor = vm.Get("CustomEvent")
-		default:
-			ctor = vm.Get("Event")
+		name := asciiLower(strings.TrimSpace(call.Argument(0).String()))
+		aliases := map[string]string{
+			"beforeunloadevent":      "BeforeUnloadEvent",
+			"compositionevent":       "CompositionEvent",
+			"customevent":            "CustomEvent",
+			"devicemotionevent":      "DeviceMotionEvent",
+			"deviceorientationevent": "DeviceOrientationEvent",
+			"dragevent":              "DragEvent",
+			"event":                  "Event",
+			"events":                 "Event",
+			"focusevent":             "FocusEvent",
+			"hashchangeevent":        "HashChangeEvent",
+			"htmlevents":             "Event",
+			"keyboardevent":          "KeyboardEvent",
+			"messageevent":           "MessageEvent",
+			"mouseevent":             "MouseEvent",
+			"mouseevents":            "MouseEvent",
+			"storageevent":           "StorageEvent",
+			"svgevents":              "Event",
+			"textevent":              "TextEvent",
+			"uievent":                "UIEvent",
+			"uievents":               "UIEvent",
+			"touchevent":             "TouchEvent",
 		}
-		c, _ := goja.AssertConstructor(ctor)
-		ev, _ := c(nil, vm.ToValue(""))
-		if ev != nil {
-			ev.ToObject(vm).Set("_initialized", false)
+		iface, ok := aliases[name]
+		if !ok {
+			if strings.HasSuffix(name, "s") {
+				if _, singular := aliases[strings.TrimSuffix(name, "s")]; singular {
+					js.throwDOMException("NotSupportedError", "The provided event type is not supported")
+				}
+			}
+			js.throwDOMException("NotSupportedError", "The provided event type is not supported")
 		}
+		ctor := vm.Get(iface)
+		if ctor == nil || goja.IsUndefined(ctor) || goja.IsNull(ctor) {
+			proto := vm.NewObject()
+			if evProto := js.protos["Event"]; evProto != nil {
+				proto.SetPrototype(evProto)
+			}
+			ctorObj, _ := vm.RunString("(function " + iface + "() {})")
+			if ctorObj != nil && !goja.IsUndefined(ctorObj) {
+				c := ctorObj.ToObject(vm)
+				c.Set("prototype", proto)
+				proto.DefineDataProperty("constructor", c, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+				vm.GlobalObject().Set(iface, c)
+				ctor = c
+			}
+		}
+		obj := vm.NewObject()
+		protoSet := false
+		if cv, ok := ctor.(*goja.Object); ok && cv != nil {
+			if proto := cv.Get("prototype"); proto != nil && !goja.IsUndefined(proto) && !goja.IsNull(proto) {
+				if po, ok := proto.(*goja.Object); ok {
+					obj.SetPrototype(po)
+					protoSet = true
+				}
+			}
+		}
+		if !protoSet {
+			if evProto := js.protos["Event"]; evProto != nil {
+				obj.SetPrototype(evProto)
+			}
+		}
+		ev := goja.Value(obj)
+		obj.Set("_type", "")
+		obj.Set("type", "")
+		obj.Set("_target", goja.Null())
+		obj.Set("target", goja.Null())
+		obj.Set("_currentTarget", goja.Null())
+		obj.Set("currentTarget", goja.Null())
+		obj.Set("_eventPhase", 0)
+		obj.Set("eventPhase", 0)
+		obj.Set("bubbles", false)
+		obj.Set("cancelable", false)
+		obj.Set("_defaultPrevented", false)
+		obj.Set("defaultPrevented", false)
+		obj.Set("_isTrusted", false)
+		obj.Set("isTrusted", false)
+		obj.Set("_bubbles", false)
+		obj.Set("_cancelable", false)
+		obj.Set("_initialized", false)
 		return ev
 	})
 
@@ -2213,6 +2279,9 @@ func (js *JS) initDocumentFragmentPrototype(createProto func(string, *goja.Objec
 			DomSubtree: &html.Node{Type: html.NodeType(11)},
 			Wrappable:  true,
 		}
+		if js.Document != nil {
+			n.Owner = js.unwrapNode(js.Document)
+		}
 		res := js.wrapNode(n).ToObject(vm)
 		res.SetPrototype(fragProto)
 		return res
@@ -2224,6 +2293,9 @@ func (js *JS) initDocumentFragmentPrototype(createProto func(string, *goja.Objec
 			panic(vm.NewTypeError("Value of 'this' is not a DocumentFragment"))
 		}
 		id := call.Argument(0).String()
+		if id == "" {
+			return goja.Null()
+		}
 		found := js.findByID(n, id)
 		if found != nil {
 			return js.wrapNode(found)
@@ -2237,7 +2309,7 @@ func (js *JS) initDocumentFragmentPrototype(createProto func(string, *goja.Objec
 			panic(vm.NewTypeError("Value of 'this' is not a Node"))
 		}
 		sel := call.Argument(0).String()
-		ns, err := n.Query(sel)
+		ns, err := js.queryAllFor(n, sel)
 		if err != nil || len(ns) == 0 {
 			return goja.Null()
 		}
@@ -2250,7 +2322,7 @@ func (js *JS) initDocumentFragmentPrototype(createProto func(string, *goja.Objec
 			panic(vm.NewTypeError("Value of 'this' is not a Node"))
 		}
 		sel := call.Argument(0).String()
-		ns, err := n.Query(sel)
+		ns, err := js.queryAllFor(n, sel)
 		if err != nil {
 			return js.wrapNodeList(nil)
 		}

@@ -344,6 +344,45 @@ func asciiLower(s string) string {
 	return string(b)
 }
 
+// domString converts a JS value to a DOMString, mapping unpaired surrogates to
+// private-use sentinels so that they remain distinguishable from U+FFFD.
+func (js *JS) domString(v goja.Value) string {
+	u := js.valueToUtf16(v)
+	runes := make([]rune, 0, len(u))
+	for i := 0; i < len(u); i++ {
+		c := u[i]
+		if c >= 0xD800 && c <= 0xDBFF && i+1 < len(u) && u[i+1] >= 0xDC00 && u[i+1] <= 0xDFFF {
+			runes = append(runes, rune(0x10000+int(c-0xD800)*0x400+int(u[i+1]-0xDC00)))
+			i++
+			continue
+		}
+		if c >= 0xD800 && c <= 0xDFFF {
+			runes = append(runes, rune(0xE000+int(c-0xD800)))
+			continue
+		}
+		runes = append(runes, rune(c))
+	}
+	return string(runes)
+}
+
+// queryAllForDocument runs a selector with the correct :scope root.
+func (js *JS) queryAllFor(n *nodes.Node, sel string) ([]*nodes.Node, error) {
+	if n == nil {
+		return nil, nil
+	}
+	scope := n
+	if n.Type() == html.DocumentNode {
+		scope = nil
+		for _, c := range n.Children {
+			if c.Type() == html.ElementNode {
+				scope = c
+				break
+			}
+		}
+	}
+	return n.QueryWithScope(sel, scope)
+}
+
 // attributeNameEquals compares an existing attribute key with a requested
 // attribute name, honouring HTML's ASCII case-insensitivity.
 func (js *JS) attributeNameEquals(n *nodes.Node, key, name string) bool {
@@ -718,7 +757,15 @@ func (js *JS) isValidQName(name string) bool {
 }
 
 func (js *JS) isValidAttributeName(name string) bool {
-	return isValidElementName(name)
+	if name == "" {
+		return false
+	}
+	for _, r := range name {
+		if r == 0 || r == '\t' || r == '\n' || r == '\f' || r == '\r' || r == ' ' || r == '/' || r == '>' || r == '=' {
+			return false
+		}
+	}
+	return true
 }
 
 func (js *JS) isValidDoctypeName(name string) bool {
