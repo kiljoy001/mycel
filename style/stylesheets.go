@@ -89,7 +89,9 @@ font, strike, tt {
 
 center {
   display: block;
-  text-align: center;
+  /* -moz-center/-webkit-center centers block-level descendants (like a table)
+     without propagating a plain "center" into table cells, matching browsers. */
+  text-align: -moz-center;
 }
 
 button, textarea, input, select {
@@ -144,7 +146,6 @@ ins, u {
 
 td, th {
   display: table-cell;
-  text-align: left;
 }
 
 i, em, cite, dfn {
@@ -1249,15 +1250,13 @@ func NewMap(n *html.Node) Map {
 			}
 
 			s.Declarations[a.Key] = Declaration{
-				Prop:        a.Key,
-				Val:         v,
-				Specificity: [3]int{0, 0, 1},
+				Prop: a.Key,
+				Val:  v,
 			}
 		} else if a.Key == "bgcolor" {
 			s.Declarations["background-color"] = Declaration{
-				Prop:        "background-color",
-				Val:         a.Val,
-				Specificity: [3]int{0, 0, 1},
+				Prop: "background-color",
+				Val:  a.Val,
 			}
 		} else if a.Key == "align" {
 			// Presentational align attribute on td, th, div, p, etc.
@@ -1266,15 +1265,13 @@ func NewMap(n *html.Node) Map {
 				val = "center"
 			}
 			s.Declarations["text-align"] = Declaration{
-				Prop:        "text-align",
-				Val:         val,
-				Specificity: [3]int{0, 0, 1},
+				Prop: "text-align",
+				Val:  val,
 			}
 		} else if a.Key == "valign" {
 			s.Declarations["vertical-align"] = Declaration{
-				Prop:        "vertical-align",
-				Val:         a.Val,
-				Specificity: [3]int{0, 0, 1},
+				Prop: "vertical-align",
+				Val:  a.Val,
 			}
 		}
 	}
@@ -2838,7 +2835,12 @@ func (cs Map) attrHint(name string) string {
 }
 
 func (cs Map) TextAlign() duit.Halign {
-	val := cs.Css("text-align")
+	val := strings.ToLower(strings.TrimSpace(cs.Css("text-align")))
+	// Browsers use -moz-center/-webkit-center on <center> to center block-level
+	// descendants (the table itself) but not inline text inside table cells.
+	if val == "-moz-center" || val == "-webkit-center" {
+		return centerPseudoAlign(cs.DomTree)
+	}
 	if _, own := cs.Declarations["text-align"]; !own {
 		// Presentational hint: align="left|center|right|justify". It applies
 		// to the element itself and overrides inherited values (e.g. a td
@@ -2860,6 +2862,41 @@ func (cs Map) TextAlign() duit.Halign {
 	default:
 		return duit.HalignLeft
 	}
+}
+
+func isTableCellDom(node DomTree) bool {
+	if node == nil {
+		return false
+	}
+	el, ok := node.(interface{ Data() string })
+	if !ok {
+		return false
+	}
+	switch strings.ToLower(el.Data()) {
+	case "td", "th":
+		return true
+	}
+	return false
+}
+
+// centerPseudoAlign resolves a -moz-center/-webkit-center text-align value.
+// The centering applies to block-level descendants (such as a table that
+// <center> wraps), but table cells reset it, as in Gecko/Blink.
+func centerPseudoAlign(node DomTree) duit.Halign {
+	for n := node; n != nil; {
+		if isTableCellDom(n) {
+			return duit.HalignLeft
+		}
+		if el, ok := n.(interface{ Data() string }); ok && strings.EqualFold(el.Data(), "center") {
+			return duit.HalignMiddle
+		}
+		p, ok := n.Parent()
+		if !ok {
+			break
+		}
+		n = p
+	}
+	return duit.HalignMiddle
 }
 
 func (cs Map) VerticalAlign() duit.Valign {
