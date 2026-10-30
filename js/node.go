@@ -2776,6 +2776,7 @@ func (js *JS) initSelectionPrototype(createProto func(string, *goja.Object) *goj
 			if proto, ok := js.protos["Range"]; ok {
 				rObj.SetPrototype(proto)
 			}
+			js.registerActiveRange(rObj)
 			rList = append(rList, rObj)
 		}
 		rObj.Set("__endContainer", node)
@@ -2796,6 +2797,7 @@ func (js *JS) initSelectionPrototype(createProto func(string, *goja.Object) *goj
 		rObj.Set("__startOffset", offset)
 		rObj.Set("__endContainer", node)
 		rObj.Set("__endOffset", offset)
+		js.registerActiveRange(rObj)
 		this.Set("__ranges", vm.ToValue([]goja.Value{rObj}))
 		return goja.Undefined()
 	})
@@ -2815,6 +2817,7 @@ func (js *JS) initSelectionPrototype(createProto func(string, *goja.Object) *goj
 		rObj.Set("__startOffset", 0)
 		rObj.Set("__endContainer", nVal)
 		rObj.Set("__endOffset", len(n.Children))
+		js.registerActiveRange(rObj)
 		this.Set("__ranges", vm.ToValue([]goja.Value{rObj}))
 		return goja.Undefined()
 	})

@@ -2113,6 +2113,15 @@ const wptTestdriverVendorJS = `
             fire(el, "pointermove", x, y, true);
             fire(el, "mousemove", x, y, true);
           }
+          if (window.__mycelDragSelection) {
+            try {
+              const r = document.caretRangeFromPoint(x, y);
+              if (r) {
+                const sel = getSelection();
+                sel.setBaseAndExtent(window.__mycelDragSelection.node, window.__mycelDragSelection.offset, r.startContainer, r.startOffset);
+              }
+            } catch (e) {}
+          }
         } else if (a.type === "pointerDown") {
           const pos = positions[id] || [0, 0, null];
           const x = pos[0], y = pos[1];
@@ -2123,6 +2132,12 @@ const wptTestdriverVendorJS = `
           focusIfNeeded(el);
           fire(el, "pointerdown", x, y, true);
           fire(el, "mousedown", x, y, true);
+          try {
+            const r = document.caretRangeFromPoint(x, y);
+            if (r) {
+              window.__mycelDragSelection = { node: r.startContainer, offset: r.startOffset };
+            }
+          } catch (e) {}
         } else if (a.type === "pointerUp") {
           const pos = positions[id] || [0, 0, null];
           const x = pos[0], y = pos[1];
@@ -2133,6 +2148,7 @@ const wptTestdriverVendorJS = `
           fire(el, "pointerup", x, y, true);
           fire(el, "mouseup", x, y, true);
           fire(el, "click", x, y, true);
+          window.__mycelDragSelection = null;
         }
       }
     }
@@ -3225,8 +3241,13 @@ const wptBasePolyfillsJS = `
       defineAttr('toolbar', function() { return bars.toolbar; }, function(v) { bars.toolbar = v; }, false);
       defineAttr('status', function() { return statusValue; }, function(v) { statusValue = String(v); }, false);
       defineAttr('closed', function() { return false; }, undefined, false);
-      defineAttr('frames', function() { return activeWindow() || realFrames || framesBox.value; }, function(v) { framesBox.value = v; }, false);
-      defineAttr('length', function() { return lengthBox.value; }, function(v) { lengthBox.value = Number(v) >>> 0; }, false);
+      defineAttr('frames', function() { return activeWindow() || g; }, function(v) { framesBox.value = v; }, false);
+      defineAttr('length', function() {
+        var aw = activeWindow();
+        if (aw) return aw.length;
+        if (typeof g.__mycelFrameCount === 'function') return g.__mycelFrameCount();
+        return lengthBox.value;
+      }, function(v) { lengthBox.value = Number(v) >>> 0; }, false);
       defineAttr('opener', function() { return openerValue; }, function(v) { openerValue = v; }, false);
       defineAttr('parent', function() { return activeWindow() || parentBox.value; }, function(v) { parentBox.value = v; }, false);
       defineAttr('top', function() { return activeWindow() || topBox.value; }, undefined, true);

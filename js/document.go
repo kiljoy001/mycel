@@ -1106,6 +1106,10 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		obj.Set("_bubbles", false)
 		obj.Set("_cancelable", false)
 		obj.Set("_initialized", false)
+		obj.Set("_isDispatching", false)
+		obj.Set("_stopPropagation", false)
+		obj.Set("_stopImmediatePropagation", false)
+		obj.Set("_passive", false)
 		return ev
 	})
 

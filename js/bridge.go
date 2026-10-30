@@ -130,6 +130,24 @@ func (js *JS) setupBridge() {
 			nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	}
 	window.Set("frames", frames)
+	for i := 0; i < 64; i++ {
+		index := i
+		window.DefineAccessorProperty(strconv.Itoa(index),
+			vm.ToValue(func(call goja.FunctionCall) goja.Value {
+				iframes := getIFrames()
+				if index < 0 || index >= len(iframes) {
+					return goja.Undefined()
+				}
+				win := js.wrapNode(iframes[index]).ToObject(vm).Get("contentWindow")
+				if win == nil {
+					return goja.Undefined()
+				}
+				return win
+			}), nil, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	}
+	window.Set("__mycelFrameCount", func(call goja.FunctionCall) goja.Value {
+		return vm.ToValue(len(getIFrames()))
+	})
 
 	opener := goja.Null()
 	if js.Fetcher != nil && js.Fetcher.GetOpener() != nil {
