@@ -90,16 +90,22 @@ func (js *JS) resolveURLAgainst(base *url.URL, raw string) (*url.URL, error) {
 		u = &url.URL{Path: raw}
 		return base.ResolveReference(u), nil
 	}
+	encode := func(u *url.URL) *url.URL {
+		if u != nil && u.RawQuery != "" {
+			u.RawQuery = encodeRawQuery(u.RawQuery)
+		}
+		return u
+	}
 	if u.IsAbs() {
-		return u, nil
+		return encode(u), nil
 	}
 	if base == nil {
 		if u.Host != "" {
-			return u, nil
+			return encode(u), nil
 		}
 		return nil, fmt.Errorf("relative URL without base")
 	}
-	return base.ResolveReference(u), nil
+	return encode(base.ResolveReference(u)), nil
 }
 
 func (js *JS) isUsableAbsoluteURL(u *url.URL) bool {
@@ -164,6 +170,25 @@ func (js *JS) resolveURLForNode(n *nodes.Node, raw string) (*url.URL, error) {
 		}
 	}
 	return nil, fmt.Errorf("could not resolve URL")
+}
+
+// encodeRawQuery percent-encodes characters that the URL serializer escapes
+// in a query string while preserving query delimiters.
+func encodeRawQuery(q string) string {
+	const safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~!$&'()*+,;=:@/?"
+	const hexd = "0123456789ABCDEF"
+	var b strings.Builder
+	for i := 0; i < len(q); i++ {
+		c := q[i]
+		if strings.IndexByte(safe, c) >= 0 || c == '%' {
+			b.WriteByte(c)
+			continue
+		}
+		b.WriteByte('%')
+		b.WriteByte(hexd[c>>4])
+		b.WriteByte(hexd[c&0x0f])
+	}
+	return b.String()
 }
 
 func (js *JS) documentURLString(doc *nodes.Node) string {

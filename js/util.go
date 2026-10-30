@@ -263,6 +263,22 @@ const (
 	mathmlNamespace = "http://www.w3.org/1998/Math/MathML"
 )
 
+// documentContentType returns the document's MIME type.
+func (js *JS) documentContentType(doc *nodes.Node) string {
+	if doc == nil {
+		return "text/html"
+	}
+	if obj, ok := js.nodeCache[doc]; ok && obj != nil {
+		if ct := obj.Get("__contentType"); ct != nil && !goja.IsUndefined(ct) && !goja.IsNull(ct) {
+			return ct.String()
+		}
+	}
+	if doc.IsXMLDocument {
+		return "application/xml"
+	}
+	return "text/html"
+}
+
 // elementNamespace returns the effective namespace URI of an element.
 func (js *JS) elementNamespace(n *nodes.Node) string {
 	if n == nil || n.DomSubtree == nil {
@@ -577,35 +593,109 @@ func (js *JS) isValidXMLName(name string) bool {
 	return true
 }
 
-func (js *JS) isValidDOMName(name string) bool {
+// xmlNameStartChar reports whether r can start an XML Name.
+func xmlNameStartChar(r rune) bool {
+	switch {
+	case r == ':' || r == '_' || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z'):
+		return true
+	case r >= 0xC0 && r <= 0xD6, r >= 0xD8 && r <= 0xF6, r >= 0xF8 && r <= 0x2FF:
+		return true
+	case r >= 0x370 && r <= 0x37D, r >= 0x37F && r <= 0x1FFF, r >= 0x200C && r <= 0x200D:
+		return true
+	case r >= 0x2070 && r <= 0x218F, r >= 0x2C00 && r <= 0x2FEF, r >= 0x3001 && r <= 0xD7FF:
+		return true
+	case r >= 0xF900 && r <= 0xFDCF, r >= 0xFDF0 && r <= 0xFFFD, r >= 0x10000 && r <= 0xEFFFF:
+		return true
+	}
+	return false
+}
+
+// xmlNameChar reports whether r can continue an XML Name.
+func xmlNameChar(r rune) bool {
+	if xmlNameStartChar(r) {
+		return true
+	}
+	switch {
+	case r == '-' || r == '.' || (r >= '0' && r <= '9'), r == 0xB7:
+		return true
+	case r >= 0x300 && r <= 0x36F, r >= 0x203F && r <= 0x2040:
+		return true
+	}
+	return false
+}
+
+// isValidXMLName validates the XML Name production.
+func isValidXMLName(name string) bool {
 	if name == "" {
 		return false
 	}
-	runes := []rune(name)
-	first := runes[0]
-
-	// Branch 1: [A-Za-z][^\0\t\n\f\r\u0020/>]*
-	if (first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') {
-		for _, r := range runes[1:] {
-			if r == 0 || r == '\t' || r == '\n' || r == '\f' || r == '\r' || r == ' ' || r == '/' || r == '>' {
+	for i, r := range name {
+		if i == 0 {
+			if !xmlNameStartChar(r) {
 				return false
 			}
+			continue
 		}
-		return true
+		if !xmlNameChar(r) {
+			return false
+		}
 	}
+	return true
+}
 
-	// Branch 2: [:_\u0080-\u{10FFFF}][A-Za-z0-9-.:_\u0080-\u{10FFFF}]*
-	if first == ':' || first == '_' || first >= 0x80 {
-		for _, r := range runes[1:] {
-			valid := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '.' || r == ':' || r == '_' || r >= 0x80
-			if !valid {
-				return false
+// isValidNCName validates the XML NCName production (a Name without colons).
+func isValidNCName(name string) bool {
+	if name == "" || strings.Contains(name, ":") {
+		return false
+	}
+	return isValidXMLName(name)
+}
+
+func (js *JS) isValidDOMName(name string) bool {
+	return isValidElementName(name)
+}
+
+// isValidElementName implements the relaxed element-name validation used by
+// createElementNS and createDocument (first character ASCII letter or "_", or
+// any non-ASCII character; remaining characters exclude NULL, ASCII
+// whitespace and ">").
+func isValidElementName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i, r := range name {
+		if r == 0 || r == '\t' || r == '\n' || r == '\f' || r == '\r' || r == ' ' || r == '>' {
+			return false
+		}
+		if i == 0 {
+			if r < 0x80 {
+				if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_') {
+					return false
+				}
 			}
 		}
-		return true
 	}
+	return true
+}
 
-	return false
+// isValidElementLocalName validates the local part of a prefixed element name.
+func isValidElementLocalName(name string) bool {
+	if name == "" || strings.HasPrefix(name, ":") {
+		return false
+	}
+	for i, r := range name {
+		if i == 0 {
+			if r < 0x80 && !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_') {
+				return false
+			}
+			continue
+		}
+		valid := (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '.' || r == ':' || r == '_' || r >= 0x80
+		if !valid {
+			return false
+		}
+	}
+	return true
 }
 
 func (js *JS) isValidQName(name string) bool {
@@ -628,15 +718,7 @@ func (js *JS) isValidQName(name string) bool {
 }
 
 func (js *JS) isValidAttributeName(name string) bool {
-	if name == "" {
-		return false
-	}
-	for _, r := range name {
-		if r == 0 || r == '\t' || r == '\n' || r == '\f' || r == '\r' || r == ' ' || r == '/' || r == '>' || r == '=' {
-			return false
-		}
-	}
-	return true
+	return isValidElementName(name)
 }
 
 func (js *JS) isValidDoctypeName(name string) bool {
@@ -676,14 +758,19 @@ func (js *JS) validateAndExtractNamespaceAndQName(ns string, qname string, isAtt
 		if !js.isValidPrefix(prefix) {
 			js.throwDOMException("InvalidCharacterError", "Invalid prefix")
 		}
-	}
-
-	if isAttr {
-		if !js.isValidAttributeName(localName) {
-			js.throwDOMException("InvalidCharacterError", "Invalid attribute local name")
+		if isAttr {
+			if !isValidElementLocalName(localName) {
+				js.throwDOMException("InvalidCharacterError", "Invalid attribute local name")
+			}
+		} else if !isValidElementLocalName(localName) {
+			js.throwDOMException("InvalidCharacterError", "Invalid element local name")
 		}
 	} else {
-		if !js.isValidDOMName(localName) {
+		if isAttr {
+			if !js.isValidAttributeName(localName) {
+				js.throwDOMException("InvalidCharacterError", "Invalid attribute local name")
+			}
+		} else if !js.isValidDOMName(localName) {
 			js.throwDOMException("InvalidCharacterError", "Invalid element local name")
 		}
 	}

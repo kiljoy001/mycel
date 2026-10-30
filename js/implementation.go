@@ -35,6 +35,9 @@ func (js *JS) initDOMImplementationPrototype(createProto func(string, *goja.Obje
 		var doctypeNode *nodes.Node
 		if len(call.Arguments) >= 3 && !goja.IsNull(doctypeVal) && !goja.IsUndefined(doctypeVal) {
 			doctypeNode = js.unwrapNode(doctypeVal)
+			if doctypeNode == nil || doctypeNode.Type() != html.DoctypeNode {
+				panic(vm.NewTypeError("The doctype argument must be a DocumentType"))
+			}
 		}
 
 		docNode := &nodes.Node{
@@ -72,23 +75,57 @@ func (js *JS) initDOMImplementationPrototype(createProto func(string, *goja.Obje
 
 		doc := js.wrapNode(docNode).ToObject(vm)
 		doc.Set("__isSecondaryDocument", true)
-		doc.Set("__contentType", "application/xml")
+		ct := "application/xml"
+		switch ns {
+		case "http://www.w3.org/1999/xhtml":
+			ct = "application/xhtml+xml"
+		case "http://www.w3.org/2000/svg":
+			ct = "image/svg+xml"
+		}
+		doc.Set("__contentType", ct)
 		docNode.IsSecondary = true
 		return doc
 	})
 
 	proto.Set("createHTMLDocument", func(call goja.FunctionCall) goja.Value {
 		h := `<!DOCTYPE html><html><head></head><body></body></html>`
-		if arg := call.Argument(0); !goja.IsUndefined(arg) {
-			h = `<!DOCTYPE html><html><head><title>` + arg.String() + `</title></head><body></body></html>`
-		}
 		doc, _ := html.Parse(strings.NewReader(h))
 		n := nodes.NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
 		n.IsSecondary = true
 		n.Listener = js
 
+		if arg := call.Argument(0); !goja.IsUndefined(arg) {
+			title := arg.String()
+			var head *nodes.Node
+			for _, c := range n.Children {
+				if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "html") {
+					for _, hc := range c.Children {
+						if hc.Type() == html.ElementNode && strings.EqualFold(hc.Data(), "head") {
+							head = hc
+						}
+					}
+				}
+			}
+			if head != nil {
+				titleEl := &nodes.Node{
+					DomSubtree: &html.Node{Type: html.ElementNode, Data: "title", Namespace: "http://www.w3.org/1999/xhtml"},
+					Wrappable:  true,
+					Owner:      n,
+				}
+				textNode := &nodes.Node{
+					DomSubtree: &html.Node{Type: html.TextNode, Data: title},
+					Text:       title,
+					Wrappable:  true,
+					Owner:      n,
+				}
+				titleEl.AppendChild(textNode)
+				head.AppendChild(titleEl)
+			}
+		}
+
 		wrapped := js.wrapNode(n).ToObject(vm)
 		wrapped.Set("__isSecondaryDocument", true)
+		wrapped.Set("__contentType", "text/html")
 		return wrapped
 	})
 
@@ -108,6 +145,14 @@ func (js *JS) initDOMImplementationPrototype(createProto func(string, *goja.Obje
 			js.throwDOMException("InvalidCharacterError", "Invalid doctype name")
 		}
 
+		var ownerDoc *nodes.Node
+		if thisObj, ok := call.This.(*goja.Object); ok {
+			if v := thisObj.Get("__document"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+				if dn, ok := v.Export().(*nodes.Node); ok {
+					ownerDoc = dn
+				}
+			}
+		}
 		n := &nodes.Node{
 			DomSubtree: &html.Node{
 				Type: html.DoctypeNode,
@@ -116,6 +161,7 @@ func (js *JS) initDOMImplementationPrototype(createProto func(string, *goja.Obje
 			PublicID:  publicId,
 			SystemID:  systemId,
 			Wrappable: true,
+			Owner:     ownerDoc,
 		}
 		n.DomSubtree.Attr = []html.Attribute{
 			{Key: "public", Val: publicId},

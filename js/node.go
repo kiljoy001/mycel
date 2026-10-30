@@ -293,7 +293,6 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 	}
 
 	isElementLike := n.Type() == html.ElementNode
-	tagName := strings.ToLower(n.Data())
 	switch {
 	case isElementLike:
 		if n.Data() == "#document-fragment" {
@@ -309,7 +308,28 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 			obj.Set("__node", n)
 			return obj
 		}
-		pName := htmlElementInterfaceForTag(tagName, n.DomSubtree.Namespace)
+		ns := js.elementNamespace(n)
+		local := n.Data()
+		if i := strings.LastIndex(local, ":"); i >= 0 {
+			local = local[i+1:]
+		}
+		var pName string
+		switch ns {
+		case xhtmlNamespace:
+			if asciiLower(local) != local {
+				pName = "HTMLUnknownElement"
+			} else {
+				pName = htmlElementInterfaceForTag(local, xhtmlNamespace)
+			}
+		case svgNamespace:
+			pName = "SVGElement"
+		case mathmlNamespace:
+			pName = "MathMLElement"
+		case "":
+			pName = "Element"
+		default:
+			pName = "Element"
+		}
 		proto, ok := js.protos[pName]
 		if !ok {
 			if pName != "Element" {
@@ -1486,11 +1506,14 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			if n == nil || n.DomSubtree == nil {
 				return goja.Null()
 			}
+			if n.Type() == html.ElementNode {
+				if ns := js.elementNamespace(n); ns != "" {
+					return vm.ToValue(ns)
+				}
+				return goja.Null()
+			}
 			ns := strings.TrimSpace(n.DomSubtree.Namespace)
 			if ns == "" {
-				if n.Type() == html.ElementNode && js.isHTMLDocument(n.OwnerDocument()) {
-					return vm.ToValue("http://www.w3.org/1999/xhtml")
-				}
 				return goja.Null()
 			}
 			return vm.ToValue(ns)
@@ -1559,17 +1582,45 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	nodeProto.Set("cloneNode", func(call goja.FunctionCall) goja.Value {
+		deep := call.Argument(0).ToBoolean()
+		if obj, ok := call.This.(*goja.Object); ok {
+			if marker := obj.Get("__isAttr"); marker != nil && !goja.IsUndefined(marker) && marker.ToBoolean() {
+				ns := ""
+				if nsv := obj.Get("__attrNamespace"); nsv != nil && !goja.IsUndefined(nsv) && !goja.IsNull(nsv) {
+					ns = nsv.String()
+				}
+				key := obj.Get("__attrKey").String()
+				val := obj.Get("value").String()
+				clone := js.wrapAttr(html.Attribute{Namespace: ns, Key: key, Val: val}, nil)
+				if od := obj.Get("__ownerDocument"); od != nil && !goja.IsUndefined(od) && !goja.IsNull(od) {
+					clone.Set("__ownerDocument", od)
+				}
+				return clone
+			}
+		}
 		n := js.unwrapNode(call.This)
 		if n == nil {
 			return goja.Null()
 		}
-		deep := call.Argument(0).ToBoolean()
 		clone := js.cloneHTMLNode(n, deep)
 		if doc := n.OwnerDocument(); doc != nil {
 			clone.SetOwner(doc)
 		}
+		clone.IsXMLDocument = n.IsXMLDocument
+		clone.IsSecondary = n.IsSecondary
+		copyDoctypeFields(n, clone)
 		js.markSubtreeScriptsExecuted(clone)
-		return js.wrapNode(clone)
+		wrapped := js.wrapNode(clone)
+		if n.Type() == html.DocumentNode {
+			if src, ok := call.This.(*goja.Object); ok {
+				for _, prop := range []string{"__contentType", "__characterSet", "__compatMode"} {
+					if v := src.Get(prop); v != nil && !goja.IsUndefined(v) {
+						wrapped.ToObject(vm).Set(prop, v)
+					}
+				}
+			}
+		}
+		return wrapped
 	})
 
 	nodeProto.Set("contains", func(call goja.FunctionCall) goja.Value {
@@ -2312,20 +2363,46 @@ func (js *JS) wrapAttr(attr html.Attribute, owner *nodes.Node) *goja.Object {
 	obj := vm.NewObject()
 	obj.SetPrototype(js.protos["Attr"])
 
+	effNS := attr.Namespace
+	if effNS == "" {
+		if idx := strings.Index(attr.Key, ":"); idx != -1 {
+			switch strings.ToLower(attr.Key[:idx]) {
+			case "xmlns":
+				effNS = "xmlns"
+			case "xlink":
+				effNS = "xlink"
+			case "xml":
+				effNS = "xml"
+			}
+		}
+	}
 	localName := attr.Key
 	prefix := ""
-	if attr.Namespace != "" {
+	if effNS != "" {
 		if idx := strings.Index(attr.Key, ":"); idx != -1 {
 			prefix = attr.Key[:idx]
 			localName = attr.Key[idx+1:]
+		} else {
+			switch effNS {
+			case "xmlns":
+				prefix = "xmlns"
+			case "xlink":
+				prefix = "xlink"
+			case "xml":
+				prefix = "xml"
+			}
 		}
+	}
+	displayName := attr.Key
+	if prefix != "" && !strings.Contains(attr.Key, ":") {
+		displayName = prefix + ":" + attr.Key
 	}
 
 	def := func(name string, v goja.Value) {
 		obj.DefineDataProperty(name, v, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	}
-	def("name", vm.ToValue(attr.Key))
-	def("nodeName", vm.ToValue(attr.Key))
+	def("name", vm.ToValue(displayName))
+	def("nodeName", vm.ToValue(displayName))
 	def("nodeType", vm.ToValue(2))
 	def("localName", vm.ToValue(localName))
 	if prefix == "" {
@@ -2333,8 +2410,8 @@ func (js *JS) wrapAttr(attr html.Attribute, owner *nodes.Node) *goja.Object {
 	} else {
 		def("prefix", vm.ToValue(prefix))
 	}
-	if attr.Namespace != "" {
-		def("namespaceURI", vm.ToValue(attr.Namespace))
+	if effNS != "" {
+		def("namespaceURI", vm.ToValue(fullNamespaceURI(effNS)))
 	} else {
 		def("namespaceURI", goja.Null())
 	}
@@ -2417,6 +2494,39 @@ func (js *JS) attachAttrWrapper(owner *nodes.Node, ns, key string, w *goja.Objec
 	}
 	js.attrWrappers[attrIdentity{node: owner, ns: ns, key: key}] = w
 	js.mu.Unlock()
+}
+
+// fullNamespaceURI expands shorthand namespace prefixes used by the HTML
+// parser into full namespace URIs.
+func fullNamespaceURI(ns string) string {
+	switch ns {
+	case "xmlns":
+		return "http://www.w3.org/2000/xmlns/"
+	case "xlink":
+		return "http://www.w3.org/1999/xlink"
+	case "xml":
+		return "http://www.w3.org/XML/1998/namespace"
+	case "svg":
+		return "http://www.w3.org/2000/svg"
+	case "math":
+		return "http://www.w3.org/1998/Math/MathML"
+	}
+	return ns
+}
+
+// copyDoctypeFields copies DocumentType metadata that is not part of the
+// underlying html.Node representation.
+func copyDoctypeFields(src, dst *nodes.Node) {
+	if src == nil || dst == nil {
+		return
+	}
+	if src.Type() == html.DoctypeNode && dst.Type() == html.DoctypeNode {
+		dst.PublicID = src.PublicID
+		dst.SystemID = src.SystemID
+	}
+	for i := 0; i < len(src.Children) && i < len(dst.Children); i++ {
+		copyDoctypeFields(src.Children[i], dst.Children[i])
+	}
 }
 
 // findAttrExact locates an attribute by namespace and qualified key.

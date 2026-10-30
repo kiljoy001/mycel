@@ -41,6 +41,7 @@ func (js *JS) initPrototypes() {
 					js.defineDocumentLocation(instance, n)
 					if name == "Document" || name == "XMLDocument" {
 						instance.Set("_isXMLDocument", true)
+						instance.Set("__contentType", "application/xml")
 					}
 				} else if name == "DocumentFragment" {
 					n := &nodes.Node{
@@ -48,6 +49,11 @@ func (js *JS) initPrototypes() {
 							Type: html.NodeType(11),
 						},
 						Wrappable: true,
+					}
+					if name == "DocumentFragment" {
+						if doc := js.Document; doc != nil {
+							n.Owner = js.unwrapNode(doc)
+						}
 					}
 					instance.Set("__node", vm.ToValue(n))
 				} else if name == "Range" {

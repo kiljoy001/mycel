@@ -343,8 +343,8 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			n := js.unwrapNode(call.This)
 			if n != nil {
 				localName := n.Data()
-				if idx := strings.Index(localName, ":"); idx >= 0 && idx+1 < len(localName) {
-					localName = localName[idx+1:]
+				if parts := strings.SplitN(localName, ":", 3); len(parts) >= 2 {
+					localName = parts[1]
 				}
 
 				return vm.ToValue(localName)

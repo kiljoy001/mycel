@@ -287,10 +287,21 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 
 	docProto.DefineAccessorProperty("implementation",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			if impl, ok := js.protos["DOMImplementation"]; ok && impl != nil {
-				return impl
+			this := call.This.ToObject(vm)
+			if cached := this.Get("__implementation"); cached != nil && !goja.IsUndefined(cached) {
+				return cached
 			}
-			return goja.Undefined()
+			proto := js.protos["DOMImplementation"]
+			if proto == nil {
+				return goja.Undefined()
+			}
+			impl := vm.NewObject()
+			impl.SetPrototype(proto)
+			if docNode := js.unwrapNode(call.This); docNode != nil {
+				impl.Set("__document", vm.ToValue(docNode))
+			}
+			this.Set("__implementation", impl)
+			return impl
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	docProto.DefineAccessorProperty("defaultView",
@@ -598,6 +609,9 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			panic(vm.NewTypeError("Value of 'this' is not a Document"))
 		}
 		id := call.Argument(0).String()
+		if id == "" {
+			return goja.Null()
+		}
 		found := js.findByID(n, id)
 		if found != nil && js.parseVisible(found) {
 			return js.wrapNode(found)
@@ -714,14 +728,16 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 
 	docProto.Set("createElement", func(call goja.FunctionCall) goja.Value {
 		tag := call.Argument(0).String()
-		if !js.isValidDOMName(tag) {
+		if !isValidXMLName(tag) {
 			js.throwDOMException("InvalidCharacterError", "Invalid element name")
 		}
-		namespace := "http://www.w3.org/1999/xhtml"
 		docNode := js.unwrapNode(call.This)
-		if docNode != nil && !js.isHTMLDocument(docNode) {
-			namespace = ""
-		} else {
+		ct := js.documentContentType(docNode)
+		namespace := ""
+		if ct == "text/html" || ct == "application/xhtml+xml" {
+			namespace = "http://www.w3.org/1999/xhtml"
+		}
+		if ct == "text/html" {
 			tag = asciiLower(tag)
 		}
 		n := &nodes.Node{
@@ -809,6 +825,12 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 	docProto.Set("createProcessingInstruction", func(call goja.FunctionCall) goja.Value {
 		target := call.Argument(0).String()
 		data := call.Argument(1).String()
+		if !isValidXMLName(target) || strings.Contains(strings.ToLower(target), "xml") && strings.EqualFold(target, "xml") {
+			js.throwDOMException("InvalidCharacterError", "Invalid processing instruction target")
+		}
+		if strings.Contains(data, "?>") {
+			js.throwDOMException("InvalidCharacterError", "Processing instruction data cannot contain '?>'")
+		}
 		n := &nodes.Node{
 			DomSubtree: &html.Node{
 				Type: html.NodeType(7), // ProcessingInstructionNode
@@ -841,6 +863,9 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		if !js.isValidAttributeName(name) {
 			js.throwDOMException("InvalidCharacterError", "Invalid attribute name")
 		}
+		if docNode := js.unwrapNode(call.This); docNode != nil && js.isHTMLDocument(docNode) {
+			name = asciiLower(name)
+		}
 		obj := js.wrapAttr(html.Attribute{Key: name}, nil)
 		obj.Set("__ownerDocument", vm.ToValue(js.unwrapNode(call.This)))
 		return obj
@@ -867,8 +892,8 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		if n == nil {
 			panic(vm.NewTypeError("adoptNode requires a Node"))
 		}
-		if n.Type() == html.DocumentNode || n.Type() == html.DoctypeNode {
-			js.throwDOMException("HierarchyRequestError", "Cannot adopt this node type")
+		if n.Type() == html.DocumentNode {
+			js.throwDOMException("NotSupportedError", "Cannot adopt a Document")
 		}
 		if n.ParentNode() != nil {
 			n.ParentNode().RemoveChild(n)
@@ -881,6 +906,19 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 
 	docProto.Set("importNode", func(call goja.FunctionCall) goja.Value {
 		nVal := call.Argument(0)
+		if obj, ok := nVal.(*goja.Object); ok {
+			if marker := obj.Get("__isAttr"); marker != nil && !goja.IsUndefined(marker) && marker.ToBoolean() {
+				ns := ""
+				if nsv := obj.Get("__attrNamespace"); nsv != nil && !goja.IsUndefined(nsv) && !goja.IsNull(nsv) {
+					ns = nsv.String()
+				}
+				key := obj.Get("__attrKey").String()
+				val := obj.Get("value").String()
+				clone := js.wrapAttr(html.Attribute{Namespace: ns, Key: key, Val: val}, nil)
+				clone.Set("__ownerDocument", vm.ToValue(js.unwrapNode(call.This)))
+				return clone
+			}
+		}
 		n := js.unwrapNode(nVal)
 		if n == nil {
 			panic(vm.NewTypeError("importNode requires a Node"))
