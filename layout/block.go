@@ -312,9 +312,14 @@ func (c *layoutContext) positionOutOfFlow(b *Box, viewport image.Rectangle) {
 			bw := ch.borderW - ch.Margin[Left] - ch.Margin[Right]
 			bh := ch.borderH
 			x, y := staticX, staticY
-			justify := strings.ToLower(strings.TrimSpace(ch.Node.Css("justify-self")))
-			alignSelf := strings.ToLower(strings.TrimSpace(ch.Node.Css("align-self")))
-			if place := strings.ToLower(strings.TrimSpace(ch.Node.Css("place-self"))); place != "" {
+			justify, alignSelf := "", ""
+			place := ""
+			if ch.Node != nil {
+				justify = strings.ToLower(strings.TrimSpace(ch.Node.Css("justify-self")))
+				alignSelf = strings.ToLower(strings.TrimSpace(ch.Node.Css("align-self")))
+				place = strings.ToLower(strings.TrimSpace(ch.Node.Css("place-self")))
+			}
+			if place != "" {
 				if !isBoxAlignment(justify) && strings.Contains(place, "center") {
 					justify = "center"
 				}
@@ -1401,7 +1406,7 @@ func (c *layoutContext) minContentWidth(b *Box) float64 {
 		if cur == nil {
 			return
 		}
-		if cur != b && cur.WidthSet && !cur.Style.WidthAuto {
+		if cur != b && cur.WidthSet && !cur.Style.WidthAuto && !cur.Style.WidthPctSet {
 			cand := cur.Width + cur.Padding[Left] + cur.Padding[Right] + cur.Border[Left] + cur.Border[Right]
 			if cand > best {
 				best = cand

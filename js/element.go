@@ -1329,7 +1329,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					}
 				}
 			}
-			if w, _, ok := elementBoxSize(n); ok && w > 0 {
+			if w, _, ok := elementBoxSize(n); ok {
 				return vm.ToValue(w)
 			}
 			if pos := strings.ToLower(strings.TrimSpace(n.Css("position"))); pos == "absolute" || pos == "fixed" {
@@ -1375,6 +1375,21 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 				}
 			}
 			hraw := strings.ToLower(strings.TrimSpace(n.Css("height")))
+			if isReplacedElementTag(n.Data()) {
+				rawW := strings.ToLower(strings.TrimSpace(n.Map.RawCss("width")))
+				rawH := strings.ToLower(strings.TrimSpace(n.Map.RawCss("height")))
+				zero := func(v string) bool { return v == "0" || v == "0px" || v == "0.0px" }
+				minW := strings.ToLower(strings.TrimSpace(n.Map.RawCss("min-width")))
+				minH := strings.ToLower(strings.TrimSpace(n.Map.RawCss("min-height")))
+				allowWZero := minW == "" || zero(minW)
+				allowHZero := minH == "" || zero(minH)
+				if (hraw == "" || hraw == "auto") && zero(rawW) && allowWZero {
+					return vm.ToValue(0)
+				}
+				if zero(rawH) && allowHZero {
+					return vm.ToValue(0)
+				}
+			}
 			explicitKeyword := hraw == "min-content" || hraw == "max-content" || hraw == "fit-content" ||
 				hraw == "stretch" || hraw == "-webkit-fill-available" || hraw == "-moz-available"
 			if explicitKeyword {
