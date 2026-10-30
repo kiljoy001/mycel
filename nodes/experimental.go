@@ -43,6 +43,8 @@ func (n *Node) path() (p string, ok bool) {
 }
 
 func normalizeSelector(s string) string {
+	// Namespace prefixes are matched as all-namespace type selectors.
+	s = strings.ReplaceAll(s, "*|", "")
 	s = strings.ReplaceAll(s, ":popover-open", "[data-popover-open]")
 	s = strings.ReplaceAll(s, ":modal", "[data-modal]")
 	s = strings.ReplaceAll(s, ":focus-within", "[data-mycel-focus-within]")
@@ -90,6 +92,73 @@ func (n *Node) Query(s string) (ns []*Node, err error) {
 		}
 	}
 	return
+}
+
+const scopeMarkerAttr = "data-mycel-scope"
+
+// withScopeMarker temporarily marks scope so that ":scope" can be matched by
+// the selector engine.
+func withScopeMarker(scope *Node, fn func(string) (bool, error), s string) (bool, error) {
+	if scope == nil || scope.DomSubtree == nil {
+		return fn(s)
+	}
+	had := false
+	old := ""
+	for i, a := range scope.DomSubtree.Attr {
+		if a.Key == scopeMarkerAttr && a.Namespace == "" {
+			had = true
+			old = a.Val
+			scope.DomSubtree.Attr = append(scope.DomSubtree.Attr[:i], scope.DomSubtree.Attr[i+1:]...)
+			break
+		}
+	}
+	scope.DomSubtree.Attr = append(scope.DomSubtree.Attr, html.Attribute{Key: scopeMarkerAttr, Val: ""})
+	defer func() {
+		for i, a := range scope.DomSubtree.Attr {
+			if a.Key == scopeMarkerAttr && a.Namespace == "" {
+				scope.DomSubtree.Attr = append(scope.DomSubtree.Attr[:i], scope.DomSubtree.Attr[i+1:]...)
+				break
+			}
+		}
+		if had {
+			scope.DomSubtree.Attr = append(scope.DomSubtree.Attr, html.Attribute{Key: scopeMarkerAttr, Val: old})
+		}
+	}()
+	return fn(strings.ReplaceAll(s, ":scope", "["+scopeMarkerAttr+"]"))
+}
+
+// hasChildSelector recognises the ":has(> selector)" form.
+func hasChildSelector(s string) (string, bool) {
+	const prefix = ":has(> "
+	if !strings.HasPrefix(s, prefix) || !strings.HasSuffix(s, ")") {
+		return "", false
+	}
+	inner := s[len(prefix) : len(s)-1]
+	if inner == "" {
+		return "", false
+	}
+	return inner, true
+}
+
+// MatchesWithScope matches s treating scope as the :scope element.
+func (n *Node) MatchesWithScope(s string, scope *Node) (bool, error) {
+	if inner, ok := hasChildSelector(s); ok {
+		for _, c := range n.Children {
+			if c.Type() != html.ElementNode {
+				continue
+			}
+			if m, err := c.MatchesWithScope(inner, scope); err == nil && m {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	if !strings.Contains(s, ":scope") {
+		return n.Matches(s)
+	}
+	return withScopeMarker(scope, func(sel string) (bool, error) {
+		return n.Matches(sel)
+	}, s)
 }
 
 func (n *Node) Matches(s string) (bool, error) {

@@ -3154,6 +3154,7 @@ const wptBasePolyfillsJS = `
       function replaceableBox(initial) { return { value: initial }; }
       var selfBox = replaceableBox(g);
       var framesBox = replaceableBox(g);
+      var realFrames = g.frames;
       var parentBox = replaceableBox(g);
       var topBox = replaceableBox(g);
       var navBox = replaceableBox(navigationObj);
@@ -3220,7 +3221,7 @@ const wptBasePolyfillsJS = `
       defineAttr('toolbar', function() { return bars.toolbar; }, function(v) { bars.toolbar = v; }, false);
       defineAttr('status', function() { return statusValue; }, function(v) { statusValue = String(v); }, false);
       defineAttr('closed', function() { return false; }, undefined, false);
-      defineAttr('frames', function() { return activeWindow() || framesBox.value; }, function(v) { framesBox.value = v; }, false);
+      defineAttr('frames', function() { return activeWindow() || realFrames || framesBox.value; }, function(v) { framesBox.value = v; }, false);
       defineAttr('length', function() { return lengthBox.value; }, function(v) { lengthBox.value = Number(v) >>> 0; }, false);
       defineAttr('opener', function() { return openerValue; }, function(v) { openerValue = v; }, false);
       defineAttr('parent', function() { return activeWindow() || parentBox.value; }, function(v) { parentBox.value = v; }, false);

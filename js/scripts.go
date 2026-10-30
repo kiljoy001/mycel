@@ -95,6 +95,25 @@ func Scripts(doc *nodes.Node, downloads map[string]string) (codes []string) {
 	return
 }
 
+// scriptTextContent returns a script's child text content, excluding nested
+// script elements (whose text belongs to those scripts).
+func scriptTextContent(n *nodes.Node) string {
+	var b strings.Builder
+	var walk func(*nodes.Node)
+	walk = func(cur *nodes.Node) {
+		for _, c := range cur.Children {
+			switch {
+			case c.Type() == html.TextNode || c.Type() == html.NodeType(12):
+				b.WriteString(c.Data())
+			case c.Type() == html.ElementNode && !strings.EqualFold(c.Data(), "script"):
+				walk(c)
+			}
+		}
+	}
+	walk(n)
+	return b.String()
+}
+
 func iterateJsElements(doc *nodes.Node, fn func(sc scriptDescriptor)) {
 	var f func(n *nodes.Node)
 	f = func(n *nodes.Node) {
@@ -181,7 +200,7 @@ func (js *JS) maybeExecuteScript(n *nodes.Node) {
 		return
 	}
 
-	code := n.ContentString(true)
+	code := scriptTextContent(n)
 	runScript := func(code string) {
 		var current *nodes.Node = n
 		if src := n.Attr("src"); src != "" && js.Fetcher != nil && js.Fetcher.Origin() != nil {

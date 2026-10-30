@@ -21,18 +21,8 @@ func (js *JS) isConnectedNode(n *nodes.Node) bool {
 	if n == nil {
 		return false
 	}
-	if n.Type() == html.DocumentNode {
-		return true
-	}
-	if js.Root == nil {
-		return false
-	}
-	for cur := n; cur != nil; cur = cur.ParentNode() {
-		if cur == js.Root {
-			return true
-		}
-	}
-	return false
+	root := shadowIncludingRoot(n)
+	return root != nil && root.Type() == html.DocumentNode
 }
 
 func (js *JS) upgradeCustomElement(n *nodes.Node) {

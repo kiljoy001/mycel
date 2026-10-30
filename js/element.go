@@ -780,6 +780,9 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if res, handled := matchDirectionSelector(n, sel); handled {
 			return vm.ToValue(res)
 		}
+		if sel == ":invalid" {
+			return vm.ToValue(js.elementInvalid(n))
+		}
 		res, err := n.Matches(sel)
 		if err != nil {
 			return vm.ToValue(false)
@@ -855,7 +858,10 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if res, handled := matchDirectionSelector(n, selStr); handled {
 			return vm.ToValue(res)
 		}
-		match, err := n.Matches(selStr)
+		if selStr == ":invalid" {
+			return vm.ToValue(js.elementInvalid(n))
+		}
+		match, err := n.MatchesWithScope(selStr, n)
 		if err != nil {
 			js.throwDOMException("SyntaxError", "Invalid selector: "+selStr)
 		}
@@ -872,7 +878,13 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		sel := call.Argument(0).String()
 		for curr := n; curr != nil; curr = curr.ParentNode() {
 			if curr.Type() == html.ElementNode {
-				if match, _ := curr.Matches(sel); match {
+				if sel == ":invalid" {
+					if js.elementInvalid(curr) {
+						return js.wrapNode(curr)
+					}
+					continue
+				}
+				if match, _ := curr.MatchesWithScope(sel, n); match {
 					return js.wrapNode(curr)
 				}
 			}
@@ -2728,6 +2740,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					}
 					n := js.unwrapNode(call.This)
 					if n == nil {
+						return goja.Null()
+					}
+					if js.isPendingFrame(n) {
 						return goja.Null()
 					}
 
@@ -5078,4 +5093,52 @@ func splitQualifiedName(name string) (string, string) {
 		return name[:i], name[i+1:]
 	}
 	return "", name
+}
+
+// elementInvalid reports whether an element matches :invalid, including
+// fieldsets/forms containing invalid controls.
+func (js *JS) elementInvalid(n *nodes.Node) bool {
+	if n == nil || n.Type() != html.ElementNode {
+		return false
+	}
+	tag := strings.ToLower(n.Data())
+	switch tag {
+	case "fieldset", "form":
+		var walk func(*nodes.Node) bool
+		walk = func(cur *nodes.Node) bool {
+			for _, c := range cur.Children {
+				if c.Type() == html.ElementNode {
+					if js.elementInvalid(c) {
+						return true
+					}
+					if walk(c) {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		return walk(n)
+	case "input", "select", "textarea":
+		if !n.HasAttr("required") || n.HasAttr("disabled") {
+			return false
+		}
+		if n.HasAttr("readonly") && tag != "select" {
+			return false
+		}
+		val := strings.TrimSpace(n.Attr("value"))
+		if tag == "select" {
+			for _, opt := range selectOptionList(n) {
+				if js.optionSelectedness(opt) {
+					return false
+				}
+			}
+			return true
+		}
+		if tag == "textarea" {
+			val = strings.TrimSpace(n.InnerText())
+		}
+		return val == ""
+	}
+	return false
 }

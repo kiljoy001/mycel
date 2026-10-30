@@ -821,6 +821,8 @@ func (js *JS) addParentNodeMethods(proto *goja.Object) {
 		node := js.convertNodesToNode(call.Arguments, n.OwnerDocument())
 		if node != nil {
 			js.checkPreInsertionValidity(n, node, nil, false, false)
+			js.beginScriptBatch()
+			defer js.endScriptBatch()
 			n.AppendChild(node)
 		}
 		return goja.Undefined()
@@ -835,6 +837,8 @@ func (js *JS) addParentNodeMethods(proto *goja.Object) {
 		node := js.convertNodesToNode(call.Arguments, n.OwnerDocument())
 		if node != nil {
 			js.checkPreInsertionValidity(n, node, first, false, false)
+			js.beginScriptBatch()
+			defer js.endScriptBatch()
 			if first == nil {
 				n.AppendChild(node)
 			} else {
@@ -868,6 +872,8 @@ func (js *JS) addParentNodeMethods(proto *goja.Object) {
 		if newNode != nil {
 			js.checkPreInsertionValidity(n, newNode, nil, false, true)
 		}
+		js.beginScriptBatch()
+		defer js.endScriptBatch()
 
 		js.suppressMutationObservers()
 
@@ -1145,6 +1151,8 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 
 		js.checkPreInsertionValidity(n, other, nil, false, false)
 
+		js.beginScriptBatch()
+		defer js.endScriptBatch()
 		js.applyDeclarativeShadowRoots(other)
 		js.noteStyleInsertionBeforeInsert(other)
 		oldDoc := other.OwnerDocument()
@@ -1153,7 +1161,6 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			js.refreshDocumentStyles()
 		}
 		js.handleSubtreeAdoption(other, oldDoc)
-		js.maybeExecuteInsertedNode(other)
 		js.applyDeclarativeShadowRoots(other)
 		if js.isConnectedNode(other) {
 			js.notifyCustomLifecycle(other, true)
@@ -1298,6 +1305,8 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 
 		js.checkPreInsertionValidity(n, newNode, refNode, false, false)
 
+		js.beginScriptBatch()
+		defer js.endScriptBatch()
 		js.applyDeclarativeShadowRoots(newNode)
 		js.noteStyleInsertionBeforeInsert(newNode)
 		oldDoc := newNode.OwnerDocument()
@@ -1306,7 +1315,6 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			js.refreshDocumentStyles()
 		}
 		js.handleSubtreeAdoption(newNode, oldDoc)
-		js.maybeExecuteInsertedNode(newNode)
 		js.applyDeclarativeShadowRoots(newNode)
 		if js.isConnectedNode(newNode) {
 			js.notifyCustomLifecycle(newNode, true)
@@ -1348,6 +1356,9 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 
 		js.checkPreInsertionValidity(n, newChild, oldChild, true, false)
 
+		js.beginScriptBatch()
+		defer js.endScriptBatch()
+
 		if newChild == oldChild {
 			// Replacing a node with itself performs a removal followed by an
 			// insertion, like the DOM replace algorithm.
@@ -1367,7 +1378,6 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			} else {
 				n.AppendChild(newChild)
 			}
-			js.maybeExecuteInsertedNode(newChild)
 			js.markDirty()
 			return oldArg
 		}
@@ -1395,7 +1405,6 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		}
 		js.unsuppressMutationObservers()
 		js.queueChildListRecord(n, added, []*nodes.Node{oldChild}, prev, next)
-		js.maybeExecuteInsertedNode(newChild)
 		js.markDirty()
 		return oldArg
 	})
@@ -1786,23 +1795,97 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		return goja.Null()
 	})
 
+	elementPrefix := func(n *nodes.Node) string {
+		if n == nil || n.Type() != html.ElementNode {
+			return ""
+		}
+		data := n.Data()
+		if i := strings.Index(data, ":"); i > 0 {
+			return data[:i]
+		}
+		return ""
+	}
+	defaultXmlns := func(n *nodes.Node) (string, bool) {
+		if n == nil || n.DomSubtree == nil {
+			return "", false
+		}
+		for _, a := range n.DomSubtree.Attr {
+			if a.Key == "xmlns" {
+				return a.Val, true
+			}
+		}
+		return "", false
+	}
+	nsForPrefix := func(n *nodes.Node, prefix string) (string, bool) {
+		if n == nil || n.DomSubtree == nil {
+			return "", false
+		}
+		for _, a := range n.DomSubtree.Attr {
+			if fullNamespaceURI(a.Namespace) != "http://www.w3.org/2000/xmlns/" {
+				continue
+			}
+			if localNameForKey(a.Key) == prefix {
+				return a.Val, true
+			}
+		}
+		return "", false
+	}
+
 	nodeProto.Set("lookupNamespaceURI", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
 		if n == nil {
 			return goja.Null()
 		}
-		prefix := call.Argument(0).String()
-		for curr := n; curr != nil; curr = curr.ParentNode() {
-			for _, a := range curr.DomSubtree.Attr {
-				if prefix == "" || prefix == "null" {
-					if a.Key == "xmlns" {
-						return vm.ToValue(a.Val)
-					}
-				} else {
-					if (a.Namespace == "http://www.w3.org/2000/xmlns/" || a.Namespace == "") && (a.Key == prefix || a.Key == "xmlns:"+prefix) {
-						return vm.ToValue(a.Val)
-					}
+		arg := call.Argument(0)
+		prefix := ""
+		if !goja.IsNull(arg) && !goja.IsUndefined(arg) {
+			prefix = arg.String()
+		}
+		start := n
+		if n.Type() == html.DocumentNode {
+			start = nil
+			for _, c := range n.Children {
+				if c.Type() == html.ElementNode {
+					start = c
+					break
 				}
+			}
+			if start == nil {
+				return goja.Null()
+			}
+		}
+		for cur := start; cur != nil; cur = cur.ParentNode() {
+			if cur.Type() != html.ElementNode {
+				continue
+			}
+			switch prefix {
+			case "xml":
+				return vm.ToValue("http://www.w3.org/XML/1998/namespace")
+			case "xmlns":
+				return vm.ToValue("http://www.w3.org/2000/xmlns/")
+			}
+			if prefix == "" {
+				if ns := js.elementNamespace(cur); ns != "" && elementPrefix(cur) == "" {
+					return vm.ToValue(ns)
+				}
+				if v, ok := defaultXmlns(cur); ok {
+					if v == "" {
+						return goja.Null()
+					}
+					return vm.ToValue(v)
+				}
+				continue
+			}
+			if elementPrefix(cur) == prefix {
+				if ns := js.elementNamespace(cur); ns != "" {
+					return vm.ToValue(ns)
+				}
+			}
+			if v, ok := nsForPrefix(cur, prefix); ok {
+				if v == "" {
+					return goja.Null()
+				}
+				return vm.ToValue(v)
 			}
 		}
 		return goja.Null()
@@ -1813,12 +1896,35 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		if n == nil {
 			return vm.ToValue(false)
 		}
-		ns := call.Argument(0).String()
-		for curr := n; curr != nil; curr = curr.ParentNode() {
-			for _, a := range curr.DomSubtree.Attr {
-				if a.Key == "xmlns" {
-					return vm.ToValue(a.Val == ns)
+		arg := call.Argument(0)
+		ns := ""
+		if !goja.IsNull(arg) && !goja.IsUndefined(arg) {
+			ns = arg.String()
+		}
+		start := n
+		if n.Type() == html.DocumentNode {
+			start = nil
+			for _, c := range n.Children {
+				if c.Type() == html.ElementNode {
+					start = c
+					break
 				}
+			}
+			if start == nil {
+				return vm.ToValue(ns == "")
+			}
+		}
+		for cur := start; cur != nil; cur = cur.ParentNode() {
+			if cur.Type() != html.ElementNode {
+				continue
+			}
+			if elementPrefix(cur) == "" {
+				if elemNS := js.elementNamespace(cur); elemNS != "" {
+					return vm.ToValue(elemNS == ns)
+				}
+			}
+			if v, ok := defaultXmlns(cur); ok {
+				return vm.ToValue(v == ns)
 			}
 		}
 		return vm.ToValue(ns == "")

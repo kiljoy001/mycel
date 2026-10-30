@@ -107,7 +107,7 @@ func (js *JS) populateIFrameWindow(win *goja.Object, frame *nodes.Node, frameURL
 	}
 
 	for _, script := range collectIFrameScripts(nt) {
-		code := script.ContentString(true)
+		code := scriptTextContent(script)
 		if src := script.Attr("src"); src != "" {
 			u, err := frameURL.Parse(src)
 			if err != nil {

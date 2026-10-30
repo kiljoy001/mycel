@@ -259,13 +259,19 @@ func (js *JS) setupBridge() {
 			return goja.Undefined()
 		})
 		win.Set("location", childLoc)
-		childDoc := vm.NewObject()
-		js.DefineAccessorProperty(childDoc, "URL", func(call goja.FunctionCall) goja.Value {
-			return childLoc.Get("__href")
-		}, nil)
-		js.DefineAccessorProperty(childDoc, "documentURI", func(call goja.FunctionCall) goja.Value {
-			return childLoc.Get("__href")
-		}, nil)
+		popupHTML, _ := html.Parse(strings.NewReader("<!doctype html><html><head></head><body></body></html>"))
+		popupNode := nodes.NewNodeTree(popupHTML, cssmodel.Map{}, make(map[*html.Node]cssmodel.Map), nil)
+		popupNode.IsSecondary = true
+		popupNode.Listener = js
+		popupNode.SetOwner(popupNode)
+		if js.documentURLs != nil {
+			if pu, err := url.Parse(childURL(u)); err == nil {
+				js.documentURLs[popupNode] = pu
+			}
+		}
+		childDoc := js.wrapNode(popupNode).ToObject(vm)
+		childDoc.Set("__isSecondaryDocument", true)
+		childDoc.Set("__contentType", "text/html")
 		win.Set("document", childDoc)
 
 		win.Set("postMessage", func(call goja.FunctionCall) goja.Value {

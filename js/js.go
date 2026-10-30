@@ -22,6 +22,11 @@ var (
 	LayoutHook func(root *nodes.Node)
 )
 
+type insertionStep struct {
+	node   *nodes.Node
+	script bool
+}
+
 type attrIdentity struct {
 	node *nodes.Node
 	ns   string
@@ -124,6 +129,10 @@ type JS struct {
 	optionSelected            map[*nodes.Node]bool
 	slotSignatures            map[*nodes.Node]string
 	atomicMove                int
+	scriptBatchDepth          int
+	pendingInsertionSteps     []insertionStep
+	pendingInsertionSeen      map[*nodes.Node]bool
+	pendingFrameNodes         map[*nodes.Node]bool
 	constructingNode          *nodes.Node
 	rafCallbacks              []goja.Callable
 	rafPumpScheduled          bool
@@ -223,6 +232,9 @@ func (js *JS) call(fn, cmd string, args ...string) (resp string, err error) {
 
 // Start with pre-defined scripts
 func Start(f mycel.Fetcher, nt *nodes.Node, scripts ...string) (js *JS, resHtm string, changed bool, err error) {
+	if nt != nil && nt.Type() == html.DocumentNode {
+		nt.SetOwner(nt)
+	}
 	var originURL *url.URL
 	if f != nil {
 		originURL = f.Origin()
@@ -578,8 +590,23 @@ func (js *JS) OnMutation(parent, child *nodes.Node, offset int, removal bool) {
 		}
 		js.updateSelectAfterRemoval(parent, child, offset)
 	} else {
-		js.maybeExecuteInsertedNode(child)
+		parentIsScript := parent != nil && parent.Type() == html.ElementNode && strings.EqualFold(parent.Data(), "script")
+		if parentIsScript {
+			if js.scriptBatchDepth > 0 {
+				js.queueInsertionStep(parent, true)
+				js.markPendingFrames(parent)
+			} else {
+				// Child changes inside a connected script trigger its
+				// preparation (and execution) synchronously.
+				js.maybeExecuteScript(parent)
+			}
+		}
 		if !atomic {
+			if js.scriptBatchDepth > 0 {
+				js.queueInsertionSteps(child)
+			} else if !parentIsScript {
+				js.maybeExecuteInsertedNode(child)
+			}
 			clearNonceAttributes(child)
 			js.releasePointerCaptureIn(child)
 		}
@@ -1462,4 +1489,129 @@ func (js *JS) inlinePropertyBaseURLFor(n *nodes.Node, prop string) string {
 		js.mu.Unlock()
 	}
 	return base
+}
+
+// beginScriptBatch starts a DOM insertion operation whose scripts must run
+// only after the insertion has completed.
+func (js *JS) beginScriptBatch() {
+	js.mu.Lock()
+	js.scriptBatchDepth++
+	js.mu.Unlock()
+}
+
+func (js *JS) endScriptBatch() {
+	js.mu.Lock()
+	if js.scriptBatchDepth > 0 {
+		js.scriptBatchDepth--
+	}
+	depth := js.scriptBatchDepth
+	js.mu.Unlock()
+	if depth == 0 {
+		js.flushInsertedScripts()
+	}
+}
+
+// queueInsertionSteps records the post-insertion steps for the inserted
+// subtree in tree order. Scripts execute and iframes get their browsing
+// context created only after the whole insertion completes.
+func (js *JS) queueInsertionSteps(root *nodes.Node) {
+	var walk func(*nodes.Node)
+	walk = func(n *nodes.Node) {
+		if n == nil || n.Type() != html.ElementNode {
+			if n != nil {
+				for _, c := range n.Children {
+					walk(c)
+				}
+			}
+			return
+		}
+		tag := strings.ToLower(n.Data())
+		switch tag {
+		case "script":
+			js.queueInsertionStep(n, true)
+		case "iframe":
+			js.queueInsertionStep(n, false)
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+}
+
+func (js *JS) queueInsertionStep(n *nodes.Node, script bool) {
+	if n == nil {
+		return
+	}
+	js.mu.Lock()
+	if js.pendingInsertionSeen == nil {
+		js.pendingInsertionSeen = make(map[*nodes.Node]bool)
+	}
+	if js.pendingInsertionSeen[n] {
+		js.mu.Unlock()
+		return
+	}
+	js.pendingInsertionSeen[n] = true
+	js.pendingInsertionSteps = append(js.pendingInsertionSteps, insertionStep{node: n, script: script})
+	js.mu.Unlock()
+}
+
+// markPendingFrames marks iframes in the subtree as awaiting their insertion
+// steps, so contentWindow is null until then.
+func (js *JS) markPendingFrames(root *nodes.Node) {
+	var walk func(*nodes.Node)
+	walk = func(n *nodes.Node) {
+		if n == nil {
+			return
+		}
+		if n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "iframe") {
+			js.mu.Lock()
+			if js.pendingFrameNodes == nil {
+				js.pendingFrameNodes = make(map[*nodes.Node]bool)
+			}
+			js.pendingFrameNodes[n] = true
+			js.mu.Unlock()
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+}
+
+// isPendingFrame reports whether n is an iframe whose insertion steps have not
+// run yet.
+func (js *JS) isPendingFrame(n *nodes.Node) bool {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	return js.pendingFrameNodes[n]
+}
+
+// flushInsertedScripts runs queued post-insertion steps in tree order.
+func (js *JS) flushInsertedScripts() {
+	for {
+		js.mu.Lock()
+		if len(js.pendingInsertionSteps) == 0 {
+			js.pendingInsertionSeen = nil
+			js.pendingFrameNodes = nil
+			js.mu.Unlock()
+			return
+		}
+		steps := js.pendingInsertionSteps
+		js.pendingInsertionSteps = nil
+		js.pendingInsertionSeen = nil
+		js.mu.Unlock()
+		for _, step := range steps {
+			if step.script {
+				js.maybeExecuteScript(step.node)
+				continue
+			}
+			js.mu.Lock()
+			delete(js.pendingFrameNodes, step.node)
+			js.mu.Unlock()
+			if wrapper, ok := js.nodeCache[step.node]; ok && wrapper != nil {
+				wrapper.Get("contentWindow")
+			}
+		}
+	}
 }

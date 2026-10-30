@@ -93,6 +93,7 @@ func (js *JS) initDOMImplementationPrototype(createProto func(string, *goja.Obje
 		n := nodes.NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
 		n.IsSecondary = true
 		n.Listener = js
+		n.SetOwner(n)
 
 		if arg := call.Argument(0); !goja.IsUndefined(arg) {
 			title := arg.String()

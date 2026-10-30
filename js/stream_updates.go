@@ -253,7 +253,7 @@ func (js *JS) runStreamScripts(n *nodes.Node, st *elementStreamState, parsed []*
 		return
 	}
 	for _, script := range scripts[st.executed:] {
-		code := script.ContentString(true)
+		code := scriptTextContent(script)
 		st.executed++
 		if strings.TrimSpace(code) == "" {
 			continue
