@@ -134,6 +134,14 @@ b, strong, th {
   font-weight: bold;
 }
 
+del, s, strike {
+  text-decoration: line-through;
+}
+
+ins, u {
+  text-decoration: underline;
+}
+
 td, th {
   display: table-cell;
 }

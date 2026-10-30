@@ -135,6 +135,21 @@ func (js *JS) reflectGet(spec reflectSpec, call goja.FunctionCall) goja.Value {
 		}
 		return vm.ToValue(raw)
 	case refURL:
+		if spec.proto == "HTMLBaseElement" && spec.prop == "href" {
+			if !n.HasAttr("href") {
+				return vm.ToValue(js.documentURLString(js.documentNodeForURL(n)))
+			}
+			rawBase := js.stripURLChars(n.Attr("href"))
+			if rawBase == "" {
+				return vm.ToValue(js.documentURLString(js.documentNodeForURL(n)))
+			}
+			if baseHrefCanResolve(rawBase) {
+				if u, err := js.resolveURLForNode(n, rawBase); err == nil && u != nil && u.Host != "" {
+					return vm.ToValue(serializeURLWithSlash(u))
+				}
+			}
+			return vm.ToValue(rawBase)
+		}
 		if !n.HasAttr(spec.attr) {
 			if spec.prop == "action" || spec.prop == "formAction" {
 				return vm.ToValue(js.documentURLString(js.documentNodeForURL(n)))
@@ -149,7 +164,7 @@ func (js *JS) reflectGet(spec reflectSpec, call goja.FunctionCall) goja.Value {
 			return vm.ToValue(docURL)
 		}
 		if u, err := js.resolveURLForNode(n, raw); err == nil {
-			s := u.String()
+			s := serializeURLWithSlash(u)
 			if spec.prop == "href" && (spec.proto == "HTMLAnchorElement" || spec.proto == "HTMLAreaElement") {
 				// Match HTMLHyperlinkElementUtils' legacy serialization.
 				s = strings.ReplaceAll(s, "%28", "(")
@@ -831,6 +846,9 @@ var reflectedAttributes = []reflectSpec{
 	{proto: "HTMLInputElement", prop: "defaultValue", attr: "value", kind: refString, def: "", invalid: "", nullable: false, keywords: []string{}, nonCanon: nil, min: 0, max: 0, treatNullAsEmpty: false, fallback: false, limitedDouble: false},
 	{proto: "HTMLInputElement", prop: "align", attr: "align", kind: refString, def: "", invalid: "", nullable: false, keywords: nil, nonCanon: nil, min: 0, max: 0, treatNullAsEmpty: false, fallback: false, limitedDouble: false},
 	{proto: "HTMLInputElement", prop: "useMap", attr: "useMap", kind: refString, def: "", invalid: "", nullable: false, keywords: nil, nonCanon: nil, min: 0, max: 0, treatNullAsEmpty: false, fallback: false, limitedDouble: false},
+	{proto: "HTMLLinkElement", prop: "fetchPriority", attr: "fetchpriority", kind: refEnum, def: "auto", invalid: "auto", keywords: []string{"high", "low", "auto"}, nonCanon: nil, min: 0, max: 0, treatNullAsEmpty: false, fallback: false, limitedDouble: false},
+	{proto: "HTMLScriptElement", prop: "fetchPriority", attr: "fetchpriority", kind: refEnum, def: "auto", invalid: "auto", keywords: []string{"high", "low", "auto"}, nonCanon: nil, min: 0, max: 0, treatNullAsEmpty: false, fallback: false, limitedDouble: false},
+	{proto: "HTMLImageElement", prop: "fetchPriority", attr: "fetchpriority", kind: refEnum, def: "auto", invalid: "auto", keywords: []string{"high", "low", "auto"}, nonCanon: nil, min: 0, max: 0, treatNullAsEmpty: false, fallback: false, limitedDouble: false},
 	{proto: "HTMLFormElement", prop: "acceptCharset", attr: "accept-charset", kind: refString, def: "", invalid: "", nullable: false, keywords: []string{}, nonCanon: nil, min: 0, max: 0, treatNullAsEmpty: false, fallback: false, limitedDouble: false},
 	{proto: "HTMLFormElement", prop: "action", attr: "action", kind: refURL, def: "", invalid: "", nullable: false, keywords: nil, nonCanon: nil, min: 0, max: 0, treatNullAsEmpty: false, fallback: false, limitedDouble: false},
 	{proto: "HTMLFormElement", prop: "autocomplete", attr: "autocomplete", kind: refEnum, def: "on", invalid: "on", nullable: false, keywords: []string{"on", "off"}, nonCanon: nil, min: 0, max: 0, treatNullAsEmpty: false, fallback: false, limitedDouble: false},

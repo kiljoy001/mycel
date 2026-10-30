@@ -221,3 +221,32 @@ func (js *JS) baseElementHrefValue(n *nodes.Node) string {
 	}
 	return resolved.String()
 }
+
+// serializeURLWithSlash serializes a URL, adding the root path for host-only
+// URLs as the URL standard requires.
+func serializeURLWithSlash(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	if u.Host != "" && u.Path == "" {
+		cp := *u
+		cp.Path = "/"
+		return cp.String()
+	}
+	return u.String()
+}
+
+// baseHrefCanResolve rejects protocol-relative URLs with invalid authorities.
+func baseHrefCanResolve(raw string) bool {
+	if !strings.HasPrefix(raw, "//") {
+		return true
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
+	}
+	if i := strings.LastIndex(u.Host, ":"); i >= 0 && u.Port() == "" {
+		return false
+	}
+	return true
+}

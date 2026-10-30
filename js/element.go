@@ -2494,6 +2494,16 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 		}
 		if e == "HTMLAnchorElement" || e == "HTMLAreaElement" {
+			if e == "HTMLAnchorElement" {
+				proto.Set("toString", func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n == nil || !strings.EqualFold(n.Data(), "a") {
+						panic(vm.NewTypeError("Illegal invocation"))
+					}
+					spec := reflectSpec{proto: "HTMLAnchorElement", prop: "href", attr: "href", kind: refURL}
+					return js.reflectGet(spec, goja.FunctionCall{This: js.wrapNode(n)})
+				})
+			}
 			js.setupURLUtils(proto, func(obj *goja.Object) *url.URL {
 				n := js.unwrapNode(obj)
 				if n == nil {
@@ -2713,6 +2723,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 						return goja.Undefined()
 					}
 					sv.ToObject(vm).Set("disabled", call.Argument(0).ToBoolean())
+					js.maybeRefreshStylesForMutation(n)
 					return goja.Undefined()
 				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 		}
@@ -3063,7 +3074,13 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					if n == nil {
 						return vm.ToValue("")
 					}
-					return vm.ToValue(n.InnerText())
+					var b strings.Builder
+					for _, c := range n.Children {
+						if c.Type() == html.TextNode {
+							b.WriteString(c.Data())
+						}
+					}
+					return vm.ToValue(b.String())
 				}),
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
 					n := js.unwrapNode(call.This)

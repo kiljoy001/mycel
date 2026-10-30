@@ -136,7 +136,12 @@ func (js *JS) collectDocumentStyles(doc *nodes.Node) []string {
 			if title := strings.TrimSpace(n.Attr("title")); title != "" && preferredTitle != "" && title != preferredTitle {
 				return
 			}
-			t := strings.ToLower(strings.TrimSpace(n.Attr("type")))
+			if sv := js.styleSheetForNode(n); sv != nil && !goja.IsUndefined(sv) && !goja.IsNull(sv) {
+				if dv := sv.ToObject(js.Runtime).Get("disabled"); dv != nil && !goja.IsUndefined(dv) && !goja.IsNull(dv) && dv.ToBoolean() {
+					return
+				}
+			}
+			t := strings.ToLower(n.Attr("type"))
 			if (t == "" || t == "text/css") && js.linkMediaMatches(n) {
 				rawCSS := n.ContentString(true)
 				if js.delayDynamicResources && !js.isInitialNode(n) && strings.Contains(rawCSS, "@import") {
