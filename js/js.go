@@ -23,8 +23,8 @@ var (
 )
 
 type insertionStep struct {
-	node   *nodes.Node
-	script bool
+	node *nodes.Node
+	kind byte // 's' script, 'f' frame, 'm' meta
 }
 
 type attrIdentity struct {
@@ -129,6 +129,7 @@ type JS struct {
 	optionSelected            map[*nodes.Node]bool
 	slotSignatures            map[*nodes.Node]string
 	atomicMove                int
+	referrerPolicy            string
 	scriptBatchDepth          int
 	pendingInsertionSteps     []insertionStep
 	pendingInsertionSeen      map[*nodes.Node]bool
@@ -593,7 +594,7 @@ func (js *JS) OnMutation(parent, child *nodes.Node, offset int, removal bool) {
 		parentIsScript := parent != nil && parent.Type() == html.ElementNode && strings.EqualFold(parent.Data(), "script")
 		if parentIsScript {
 			if js.scriptBatchDepth > 0 {
-				js.queueInsertionStep(parent, true)
+				js.queueInsertionStep(parent, 's')
 				js.markPendingFrames(parent)
 			} else {
 				// Child changes inside a connected script trigger its
@@ -1528,9 +1529,12 @@ func (js *JS) queueInsertionSteps(root *nodes.Node) {
 		tag := strings.ToLower(n.Data())
 		switch tag {
 		case "script":
-			js.queueInsertionStep(n, true)
+			js.queueInsertionStep(n, 's')
 		case "iframe":
-			js.queueInsertionStep(n, false)
+			js.markPendingFrames(n)
+			js.queueInsertionStep(n, 'f')
+		case "meta":
+			js.queueInsertionStep(n, 'm')
 		}
 		for _, c := range n.Children {
 			walk(c)
@@ -1539,7 +1543,7 @@ func (js *JS) queueInsertionSteps(root *nodes.Node) {
 	walk(root)
 }
 
-func (js *JS) queueInsertionStep(n *nodes.Node, script bool) {
+func (js *JS) queueInsertionStep(n *nodes.Node, kind byte) {
 	if n == nil {
 		return
 	}
@@ -1552,7 +1556,7 @@ func (js *JS) queueInsertionStep(n *nodes.Node, script bool) {
 		return
 	}
 	js.pendingInsertionSeen[n] = true
-	js.pendingInsertionSteps = append(js.pendingInsertionSteps, insertionStep{node: n, script: script})
+	js.pendingInsertionSteps = append(js.pendingInsertionSteps, insertionStep{node: n, kind: kind})
 	js.mu.Unlock()
 }
 
@@ -1602,16 +1606,48 @@ func (js *JS) flushInsertedScripts() {
 		js.pendingInsertionSeen = nil
 		js.mu.Unlock()
 		for _, step := range steps {
-			if step.script {
+			switch step.kind {
+			case 's':
 				js.maybeExecuteScript(step.node)
-				continue
+			case 'f':
+				if !js.isConnectedNode(step.node) {
+					continue
+				}
+				js.mu.Lock()
+				delete(js.pendingFrameNodes, step.node)
+				js.mu.Unlock()
+				if wrapper, ok := js.nodeCache[step.node]; ok && wrapper != nil {
+					wrapper.Get("contentWindow")
+				}
+			case 'm':
+				js.processMetaInsertion(step.node)
 			}
+		}
+	}
+}
+
+// processMetaInsertion applies the post-insertion steps of a meta element.
+func (js *JS) processMetaInsertion(n *nodes.Node) {
+	if n == nil || n.Type() != html.ElementNode || !js.isConnectedNode(n) {
+		return
+	}
+	if strings.EqualFold(n.Attr("name"), "referrer") {
+		js.mu.Lock()
+		js.referrerPolicy = asciiLower(strings.TrimSpace(n.Attr("content")))
+		js.mu.Unlock()
+	}
+	if strings.EqualFold(strings.TrimSpace(n.Attr("http-equiv")), "default-style") {
+		content := strings.TrimSpace(n.Attr("content"))
+		doc := n.OwnerDocument()
+		if doc != nil {
 			js.mu.Lock()
-			delete(js.pendingFrameNodes, step.node)
-			js.mu.Unlock()
-			if wrapper, ok := js.nodeCache[step.node]; ok && wrapper != nil {
-				wrapper.Get("contentWindow")
+			if js.preferredStyleTitle == nil {
+				js.preferredStyleTitle = make(map[*nodes.Node]string)
 			}
+			js.preferredStyleTitle[doc] = content
+			js.mu.Unlock()
+			js.refreshDocumentStyles()
+			js.markDirty()
 		}
 	}
 }

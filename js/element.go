@@ -2363,7 +2363,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		"HTMLDivElement", "HTMLAnchorElement", "HTMLDataElement", "HTMLTimeElement",
 		"HTMLSpanElement", "HTMLBRElement", "HTMLModElement", "HTMLImageElement",
 		"HTMLIFrameElement", "HTMLEmbedElement", "HTMLObjectElement", "HTMLParamElement",
-		"HTMLVideoElement", "HTMLAudioElement", "HTMLSourceElement", "HTMLTrackElement",
+		"HTMLMediaElement", "HTMLVideoElement", "HTMLAudioElement", "HTMLSourceElement", "HTMLTrackElement",
 		"HTMLMapElement", "HTMLAreaElement", "HTMLTableElement", "HTMLTableCaptionElement",
 		"HTMLTableColElement", "HTMLTableSectionElement", "HTMLTableRowElement",
 		"HTMLTableCellElement", "HTMLTableDataCellElement", "HTMLTableHeaderCellElement",
@@ -2735,15 +2735,15 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			proto.DefineAccessorProperty("contentWindow",
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
 					thisObj := call.This.ToObject(vm)
-					if cached := thisObj.Get("__contentWindow"); cached != nil && !goja.IsUndefined(cached) && !goja.IsNull(cached) {
-						return cached
-					}
 					n := js.unwrapNode(call.This)
 					if n == nil {
 						return goja.Null()
 					}
 					if js.isPendingFrame(n) {
 						return goja.Null()
+					}
+					if cached := thisObj.Get("__contentWindow"); cached != nil && !goja.IsUndefined(cached) && !goja.IsNull(cached) {
+						return cached
 					}
 
 					win := vm.NewObject()
@@ -3228,7 +3228,49 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 		}
 
+		if e == "HTMLMediaElement" {
+			mediaConstants := map[string]int{
+				"NETWORK_EMPTY": 0, "NETWORK_IDLE": 1, "NETWORK_LOADING": 2, "NETWORK_NO_SOURCE": 3,
+				"HAVE_NOTHING": 0, "HAVE_METADATA": 1, "HAVE_CURRENT_DATA": 2, "HAVE_FUTURE_DATA": 3, "HAVE_ENOUGH_DATA": 4,
+			}
+			for k, v := range mediaConstants {
+				proto.Set(k, v)
+				if ctor := vm.Get("HTMLMediaElement"); ctor != nil && !goja.IsUndefined(ctor) && !goja.IsNull(ctor) {
+					ctor.ToObject(vm).Set(k, v)
+				}
+			}
+			proto.DefineAccessorProperty("networkState",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n == nil {
+						return vm.ToValue(0)
+					}
+					if strings.TrimSpace(n.Attr("src")) != "" {
+						return vm.ToValue(2)
+					}
+					hasSource := false
+					hasUsable := false
+					for _, c := range n.Children {
+						if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "source") {
+							hasSource = true
+							if strings.TrimSpace(c.Attr("src")) != "" {
+								hasUsable = true
+							}
+						}
+					}
+					if !hasSource {
+						return vm.ToValue(0)
+					}
+					if hasUsable {
+						return vm.ToValue(2)
+					}
+					return vm.ToValue(3)
+				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+		}
 		if e == "HTMLVideoElement" || e == "HTMLAudioElement" {
+			if media := js.protos["HTMLMediaElement"]; media != nil {
+				proto.SetPrototype(media)
+			}
 			defineResolvedURLAttr("src", "src")
 			proto.DefineAccessorProperty("currentTime",
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {

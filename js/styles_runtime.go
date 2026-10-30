@@ -100,9 +100,11 @@ func (js *JS) collectDocumentStyles(doc *nodes.Node) []string {
 	csss = append(csss, style.AddOnCSS)
 
 	preferredTitle := ""
+	explicitPreferred := false
 	js.mu.Lock()
 	if js.preferredStyleTitle != nil {
 		preferredTitle = js.preferredStyleTitle[doc]
+		_, explicitPreferred = js.preferredStyleTitle[doc]
 	}
 	js.mu.Unlock()
 	doc.Traverse(func(_ int, n *nodes.Node) {
@@ -155,10 +157,28 @@ func (js *JS) collectDocumentStyles(doc *nodes.Node) []string {
 			if n.HasAttr("disabled") {
 				return
 			}
-			if title := strings.TrimSpace(n.Attr("title")); title != "" && preferredTitle != "" && title != preferredTitle {
-				return
+			linkTitle := strings.TrimSpace(n.Attr("title"))
+			relAlt := false
+			for _, tok := range splitASCIISpaceSeparatedTokens(strings.ToLower(n.Attr("rel"))) {
+				if tok == "alternate" {
+					relAlt = true
+				}
 			}
-			if !js.isStylesheetLinkNode(n) || !js.linkMediaMatches(n) {
+			if relAlt {
+				// Alternate stylesheets are only enabled when a meta
+				// default-style element selects their title.
+				if !explicitPreferred || linkTitle == "" || linkTitle != preferredTitle {
+					return
+				}
+			} else {
+				if linkTitle != "" && preferredTitle != "" && linkTitle != preferredTitle {
+					return
+				}
+				if !js.isStylesheetLinkNode(n) {
+					return
+				}
+			}
+			if !js.linkMediaMatches(n) {
 				return
 			}
 			href := strings.TrimSpace(n.Attr("href"))

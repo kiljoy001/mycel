@@ -846,6 +846,9 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 	})
 
 	docProto.Set("createCDATASection", func(call goja.FunctionCall) goja.Value {
+		if docNode := js.unwrapNode(call.This); docNode == nil || js.documentContentType(docNode) == "text/html" {
+			js.throwDOMException("NotSupportedError", "CDATA sections are not supported in HTML documents")
+		}
 		data := call.Argument(0).String()
 		n := &nodes.Node{
 			DomSubtree: &html.Node{

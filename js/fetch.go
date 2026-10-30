@@ -281,6 +281,16 @@ func (js *JS) initFetchPrototypes(createProto func(string, *goja.Object) *goja.O
 				headersMap["content-type"] = body.contentType
 			}
 		}
+		if _, ok := headersMap["referer"]; !ok {
+			js.mu.Lock()
+			policy := js.referrerPolicy
+			js.mu.Unlock()
+			if policy != "no-referrer" {
+				if ref := js.documentURLString(js.Root); ref != "" && ref != "about:blank" {
+					headersMap["referer"] = ref
+				}
+			}
+		}
 
 		go func() {
 			buf, contentType, status, statusText, err := js.Fetcher.Fetch(method, u, body.bytes, headersMap)

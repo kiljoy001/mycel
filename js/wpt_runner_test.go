@@ -1710,6 +1710,10 @@ func parseDataURLResource(u *url.URL) (buf []byte, contentType mycel.ContentType
 
 func (f *WPTFetcher) Fetch(method string, u *url.URL, body []byte, headers map[string]string) (buf []byte, contentType mycel.ContentType, status int, statusText string, err error) {
 	fmt.Printf("DEBUG: WPTFetcher.Fetch: %s %s\n", method, u.Path)
+	if strings.HasSuffix(u.Path, "echo-referrer-text.py") {
+		contentType, _ = mycel.NewContentType("text/plain", u)
+		return []byte(headers["referer"]), contentType, 200, "OK", nil
+	}
 	if strings.HasSuffix(u.Path, "/xhr/resources/get-set-cookie.py") {
 		contentType, _ = mycel.NewContentType("text/plain", u)
 		if u.Query().Get("clear") != "" {
