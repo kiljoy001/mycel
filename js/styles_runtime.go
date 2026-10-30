@@ -336,6 +336,19 @@ func (js *JS) handleElementAttributeMutation(n *nodes.Node, attr string) {
 	attr = strings.ToLower(attr)
 	js.markLayoutDirty()
 
+	if tag == "input" {
+		switch attr {
+		case "type":
+			js.applyInputTypeChange(n)
+		case "multiple", "min", "max", "step":
+			if js.inputValues != nil {
+				if cur, ok := js.inputValues[n]; ok {
+					js.setInputValue(n, cur)
+				}
+			}
+		}
+	}
+
 	if strings.HasPrefix(attr, "aria-") {
 		if m, ok := js.ariaSingle[n]; ok {
 			delete(m, attr)

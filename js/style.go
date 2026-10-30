@@ -295,6 +295,12 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 					}
 				}
 			}
+			if strings.TrimSpace(val) == "" {
+				switch cssProp {
+				case "overflow", "overflow-x", "overflow-y":
+					val = "visible"
+				}
+			}
 			if cssProp == "content" && strings.Contains(strings.ToLower(val), "attr(") {
 				if resolved, ok := js.resolveAttrFunction(n, cssProp, val); ok {
 					val = resolved

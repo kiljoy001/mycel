@@ -2,15 +2,20 @@ package js
 
 import (
 	"bytes"
+	"fmt"
 	"io"
+	"math"
 	"mime/multipart"
 	"net/textproto"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dop251/goja"
 	"github.com/psilva261/mycel/nodes"
+	"github.com/psilva261/mycel/style"
 	"golang.org/x/net/html"
 )
 
@@ -454,7 +459,7 @@ func (js *JS) constructFormDataSet(form, submitter *nodes.Node) []formDataEntry 
 				return
 			}
 			if name != "" {
-				entries = append(entries, formDataEntry{name: normalizeFormString(name), value: formControlValue(n)})
+				entries = append(entries, formDataEntry{name: normalizeFormString(name), value: js.formControlValue(n)})
 			}
 		case "input":
 			inputType := inputType(n)
@@ -462,7 +467,7 @@ func (js *JS) constructFormDataSet(form, submitter *nodes.Node) []formDataEntry 
 				if n != submitter {
 					return
 				}
-				entries = append(entries, imageOrSubmitEntries(n, name)...)
+				entries = append(entries, js.imageOrSubmitEntries(n, name)...)
 				return
 			}
 			if name == "" {
@@ -473,7 +478,7 @@ func (js *JS) constructFormDataSet(form, submitter *nodes.Node) []formDataEntry 
 				if !n.HasAttr("checked") {
 					return
 				}
-				value := formControlValue(n)
+				value := js.formControlValue(n)
 				if value == "" {
 					value = "on"
 				}
@@ -485,7 +490,7 @@ func (js *JS) constructFormDataSet(form, submitter *nodes.Node) []formDataEntry 
 					filename: "",
 				})
 			default:
-				entries = append(entries, formDataEntry{name: normalizeFormString(name), value: normalizeInputValue(formControlValue(n))})
+				entries = append(entries, formDataEntry{name: normalizeFormString(name), value: normalizeInputValue(js.formControlValue(n))})
 				if dirname := n.Attr("dirname"); dirname != "" {
 					entries = append(entries, formDataEntry{name: normalizeFormString(dirname), value: "ltr"})
 				}
@@ -543,7 +548,7 @@ func isSubmitInputType(t string) bool {
 	return t == "submit" || t == "image" || t == "button" || t == "reset"
 }
 
-func imageOrSubmitEntries(n *nodes.Node, name string) []formDataEntry {
+func (js *JS) imageOrSubmitEntries(n *nodes.Node, name string) []formDataEntry {
 	t := inputType(n)
 	if t == "image" {
 		prefix := normalizeFormString(name)
@@ -558,7 +563,7 @@ func imageOrSubmitEntries(n *nodes.Node, name string) []formDataEntry {
 	if name == "" {
 		return nil
 	}
-	return []formDataEntry{{name: normalizeFormString(name), value: formControlValue(n)}}
+	return []formDataEntry{{name: normalizeFormString(name), value: js.formControlValue(n)}}
 }
 
 func inputType(n *nodes.Node) string {
@@ -569,11 +574,8 @@ func inputType(n *nodes.Node) string {
 	return t
 }
 
-func formControlValue(n *nodes.Node) string {
-	if n.HasAttr("value") {
-		return n.Attr("value")
-	}
-	return ""
+func (js *JS) formControlValue(n *nodes.Node) string {
+	return js.inputValue(n)
 }
 
 func selectFormEntries(selectNode *nodes.Node, name string) []formDataEntry {
@@ -667,4 +669,324 @@ func inputValueSanitizesNewlines(t string) bool {
 
 func normalizeFormString(s string) string {
 	return strings.ToValidUTF8(s, "\ufffd")
+}
+
+// sanitizeInputValue applies the HTML input value sanitization algorithm for
+// the effective input type.
+func sanitizeInputValue(val, typ string) string {
+	switch typ {
+	case "hidden", "submit", "reset", "button", "image":
+		return val
+	case "text", "search", "tel", "password":
+		return normalizeInputValue(val)
+	case "url", "email":
+		return strings.Trim(normalizeInputValue(val), " \t\r\n\f")
+	case "number":
+		return sanitizeNumberValue(val)
+	case "range":
+		v := strings.Trim(val, " \t\r\n\f")
+		f, err := strconv.ParseFloat(v, 64)
+		if v == "" || err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+			return ""
+		}
+		return v
+	case "date":
+		return sanitizeDateValue(val)
+	case "month":
+		return sanitizeMonthValue(val)
+	case "week":
+		return sanitizeWeekValue(val)
+	case "time":
+		return sanitizeTimeValue(val)
+	case "datetime-local":
+		return sanitizeDatetimeLocalValue(val)
+	case "color":
+		if v, ok := parseInputColor(val); ok {
+			return v
+		}
+		return "#000000"
+	}
+	return val
+}
+
+// sanitizeInputValueNode applies value sanitization including node-dependent
+// state such as the range element's min/max defaults.
+func sanitizeInputValueNode(n *nodes.Node, val string) string {
+	if n == nil {
+		return val
+	}
+	typ := inputType(n)
+	if typ == "email" && n.HasAttr("multiple") {
+		v := sanitizeInputValue(val, typ)
+		parts := strings.Split(v, ",")
+		for i := range parts {
+			parts[i] = strings.Trim(parts[i], " \t\r\n\f")
+		}
+		return strings.Join(parts, ",")
+	}
+	if typ != "range" {
+		return sanitizeInputValue(val, typ)
+	}
+	min, max, _, _ := inputValueBounds(n, typ)
+	def := min + (max-min)/2
+	f, err := strconv.ParseFloat(val, 64)
+	if val == "" || !reInputNumber.MatchString(val) || err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		f = def
+	}
+	return formatRangeValue(n, f)
+}
+
+// formatRangeValue clamps and snaps a range value to its allowed step.
+func formatRangeValue(n *nodes.Node, f float64) string {
+	min, max, _, _ := inputValueBounds(n, "range")
+	if max < min {
+		return trimFloatString(strconv.FormatFloat(min, 'f', 10, 64))
+	}
+	step := 1.0
+	if st := strings.TrimSpace(n.Attr("step")); st != "" {
+		if v, err := strconv.ParseFloat(st, 64); err == nil && v > 0 {
+			step = v
+		}
+	}
+	if f < min {
+		f = min
+	}
+	if f > max {
+		f = max
+	}
+	f = min + math.Round((f-min)/step)*step
+	if f < min {
+		f = min
+	}
+	if f > max {
+		f = max
+	}
+	return trimFloatString(strconv.FormatFloat(f, 'f', 10, 64))
+}
+
+// trimFloatString removes trailing zeros from a fixed-point decimal string.
+func trimFloatString(s string) string {
+	if strings.Contains(s, ".") {
+		s = strings.TrimRight(s, "0")
+		s = strings.TrimRight(s, ".")
+	}
+	if s == "-0" {
+		return "0"
+	}
+	return s
+}
+
+var (
+	reInputDate     = regexp.MustCompile(`^(\d{4,})-(\d{2})-(\d{2})$`)
+	reInputMonth    = regexp.MustCompile(`^(\d{4,})-(\d{2})$`)
+	reInputWeek     = regexp.MustCompile(`^(\d{4,})-W(\d{2})$`)
+	reInputTime     = regexp.MustCompile(`^(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$`)
+	reInputDateTime = regexp.MustCompile(`^(\d{4,})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$`)
+	reInputNumber   = regexp.MustCompile(`^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?$`)
+)
+
+func sanitizeNumberValue(val string) string {
+	if val == "" || !reInputNumber.MatchString(val) {
+		return ""
+	}
+	if f, err := strconv.ParseFloat(val, 64); err != nil || math.IsNaN(f) || math.IsInf(f, 0) {
+		return ""
+	}
+	return val
+}
+
+func parseDateParts(v string) (year, month, day int, ok bool) {
+	m := reInputDate.FindStringSubmatch(strings.TrimSpace(v))
+	if m == nil {
+		return 0, 0, 0, false
+	}
+	fmt.Sscanf(m[1], "%d", &year)
+	fmt.Sscanf(m[2], "%d", &month)
+	fmt.Sscanf(m[3], "%d", &day)
+	if year < 1 || month < 1 || month > 12 || day < 1 {
+		return 0, 0, 0, false
+	}
+	t := time.Date(year, time.Month(month), day, 0, 0, 0, 0, time.UTC)
+	if t.Year() != year || int(t.Month()) != month || t.Day() != day {
+		return 0, 0, 0, false
+	}
+	return year, month, day, true
+}
+
+func sanitizeDateValue(val string) string {
+	y, m, d, ok := parseDateParts(val)
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("%04d-%02d-%02d", y, m, d)
+}
+
+func sanitizeMonthValue(val string) string {
+	m := reInputMonth.FindStringSubmatch(strings.TrimSpace(val))
+	if m == nil {
+		return ""
+	}
+	var year, month int
+	fmt.Sscanf(m[1], "%d", &year)
+	fmt.Sscanf(m[2], "%d", &month)
+	if year < 1 || month < 1 || month > 12 {
+		return ""
+	}
+	return fmt.Sprintf("%04d-%02d", year, month)
+}
+
+func weeksInISOYear(year int) int {
+	_, week := time.Date(year, 12, 28, 0, 0, 0, 0, time.UTC).ISOWeek()
+	return week
+}
+
+func sanitizeWeekValue(val string) string {
+	m := reInputWeek.FindStringSubmatch(strings.TrimSpace(val))
+	if m == nil {
+		return ""
+	}
+	var year, week int
+	fmt.Sscanf(m[1], "%d", &year)
+	fmt.Sscanf(m[2], "%d", &week)
+	if year < 1 || week < 1 || week > weeksInISOYear(year) {
+		return ""
+	}
+	return fmt.Sprintf("%04d-W%02d", year, week)
+}
+
+func parseTimeParts(h, m, s, frac string) (hour, min, sec, ms int, ok bool) {
+	fmt.Sscanf(h, "%d", &hour)
+	fmt.Sscanf(m, "%d", &min)
+	if s != "" {
+		fmt.Sscanf(s, "%d", &sec)
+	}
+	if frac != "" {
+		f := frac
+		for len(f) < 3 {
+			f += "0"
+		}
+		fmt.Sscanf(f, "%d", &ms)
+	}
+	if hour > 23 || min > 59 || sec > 59 {
+		return 0, 0, 0, 0, false
+	}
+	return hour, min, sec, ms, true
+}
+
+func formatTimeParts(hour, min, sec, ms int) string {
+	switch {
+	case ms != 0:
+		frac := strings.TrimRight(fmt.Sprintf("%03d", ms), "0")
+		return fmt.Sprintf("%02d:%02d:%02d.%s", hour, min, sec, frac)
+	case sec != 0:
+		return fmt.Sprintf("%02d:%02d:%02d", hour, min, sec)
+	}
+	return fmt.Sprintf("%02d:%02d", hour, min)
+}
+
+func sanitizeTimeValue(val string) string {
+	m := reInputTime.FindStringSubmatch(val)
+	if m == nil {
+		return ""
+	}
+	if _, _, _, _, ok := parseTimeParts(m[1], m[2], m[3], m[4]); !ok {
+		return ""
+	}
+	return val
+}
+
+func sanitizeDatetimeLocalValue(val string) string {
+	m := reInputDateTime.FindStringSubmatch(strings.TrimSpace(val))
+	if m == nil {
+		return ""
+	}
+	year, month, day, ok := parseDateParts(m[1] + "-" + m[2] + "-" + m[3])
+	if !ok {
+		return ""
+	}
+	h, mi, sec, ms, ok := parseTimeParts(m[4], m[5], m[6], m[7])
+	if !ok {
+		return ""
+	}
+	return fmt.Sprintf("%04d-%02d-%02dT%s", year, month, day, formatTimeParts(h, mi, sec, ms))
+}
+
+// parseInputColor parses the CSS color syntaxes accepted by input[type=color].
+func parseInputColor(val string) (string, bool) {
+	v := strings.ToLower(strings.TrimSpace(val))
+	if c, ok := cssSystemColor(v); ok {
+		return c, true
+	}
+	if strings.HasPrefix(v, "color(") && strings.HasSuffix(v, ")") {
+		fields := strings.Fields(strings.TrimSuffix(strings.TrimPrefix(v, "color("), ")"))
+		if len(fields) >= 4 && fields[0] == "display-p3" {
+			r, e1 := strconv.ParseFloat(fields[1], 64)
+			g, e2 := strconv.ParseFloat(fields[2], 64)
+			b, e3 := strconv.ParseFloat(fields[3], 64)
+			if e1 == nil && e2 == nil && e3 == nil {
+				lr, lg, lb := srgbDecode(r), srgbDecode(g), srgbDecode(b)
+				sr := 1.2249401*lr - 0.2249404*lg
+				sg := -0.0420569*lr + 1.0420571*lg
+				sb := -0.0196376*lr - 0.0786361*lg + 1.0982735*lb
+				rr := colorByte(srgbEncode(sr))
+				gg := colorByte(srgbEncode(sg))
+				bb := colorByte(srgbEncode(sb))
+				return fmt.Sprintf("#%02x%02x%02x", rr, gg, bb), true
+			}
+		}
+		return "", false
+	}
+	if strings.HasPrefix(v, "hsl") {
+		v = strings.ReplaceAll(v, "deg", "")
+	}
+	if c, ok := style.ColorHex(nil, v); ok {
+		return fmt.Sprintf("#%06x", uint32(c)>>8), true
+	}
+	return "", false
+}
+
+func srgbDecode(c float64) float64 {
+	if c <= 0.04045 {
+		return c / 12.92
+	}
+	return math.Pow((c+0.055)/1.055, 2.4)
+}
+
+func srgbEncode(c float64) float64 {
+	if c <= 0.0031308 {
+		return 12.92 * c
+	}
+	return 1.055*math.Pow(c, 1.0/2.4) - 0.055
+}
+
+func colorByte(c float64) int {
+	if c < 0 {
+		c = 0
+	}
+	if c > 1 {
+		c = 1
+	}
+	return int(math.Round(c * 255))
+}
+
+// cssSystemColor resolves legacy CSS system color keywords to concrete colors.
+func cssSystemColor(v string) (string, bool) {
+	colors := map[string]string{
+		"activeborder": "#ffffff", "activecaption": "#ffffff", "appworkspace": "#ffffff",
+		"background": "#ffffff", "buttonface": "#f0f0f0", "buttonhighlight": "#ffffff",
+		"buttonshadow": "#a0a0a0", "buttontext": "#000000", "captiontext": "#000000",
+		"graytext": "#808080", "highlight": "#3399ff", "highlighttext": "#ffffff",
+		"inactiveborder": "#ffffff", "inactivecaption": "#ffffff", "inactivecaptiontext": "#808080",
+		"infobackground": "#ffffe1", "infotext": "#000000", "menu": "#f0f0f0",
+		"menutext": "#000000", "scrollbar": "#c0c0c0", "threeddarkshadow": "#696969",
+		"threedface": "#f0f0f0", "threedhighlight": "#ffffff", "threedlightshadow": "#e0e0e0",
+		"threedshadow": "#a0a0a0", "window": "#ffffff", "windowframe": "#c0c0c0",
+		"windowtext": "#000000", "canvas": "#ffffff", "canvastext": "#000000",
+		"field": "#ffffff", "fieldtext": "#000000", "linktext": "#0000ee",
+		"mark": "#ffff00", "marktext": "#000000", "selecteditem": "#3399ff",
+		"selecteditemtext": "#ffffff", "accentcolor": "#0075ff", "accentcolortext": "#ffffff",
+		"visitedtext": "#551a8b", "buttonborder": "#767676",
+	}
+	c, ok := colors[v]
+	return c, ok
 }

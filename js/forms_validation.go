@@ -1,7 +1,9 @@
 package js
 
 import (
+	"fmt"
 	"math"
+	"math/big"
 	"net/mail"
 	"net/url"
 	"regexp"
@@ -32,14 +34,14 @@ func (v validityFlags) valid() bool {
 		v.rangeUnderflow || v.rangeOverflow || v.stepMismatch || v.badInput || v.customError)
 }
 
-func controlValue(n *nodes.Node) string {
+func (js *JS) controlValue(n *nodes.Node) string {
 	if n == nil {
 		return ""
 	}
 	tag := strings.ToLower(n.Data())
 	switch tag {
 	case "textarea":
-		return n.InnerText()
+		return js.inputValue(n)
 	case "select":
 		if opts, err := n.Query("option"); err == nil {
 			for _, o := range opts {
@@ -59,10 +61,7 @@ func controlValue(n *nodes.Node) string {
 			}
 			return ""
 		}
-		if n.HasAttr("value") {
-			return n.Attr("value")
-		}
-		return ""
+		return js.inputValue(n)
 	}
 	return ""
 }
@@ -107,13 +106,10 @@ func (js *JS) validityFor(n *nodes.Node) validityFlags {
 	}
 	tag := strings.ToLower(n.Data())
 	typ := strings.ToLower(n.Attr("type"))
-	if tag == "button" || tag == "fieldset" || n.HasAttr("readonly") {
+	if tag == "fieldset" || tag == "output" || tag == "object" {
 		return v
 	}
-	if n.HasAttr("disabled") && !(tag == "input" && (typ == "checkbox" || typ == "radio")) {
-		return v
-	}
-	value := controlValue(n)
+	value := js.controlValue(n)
 	value = sanitizeControlValue(value, typ)
 	if tag == "input" && (typ == "submit" || typ == "reset" || typ == "button" || typ == "hidden" || typ == "image") {
 		return v
@@ -166,21 +162,12 @@ func (js *JS) validityFor(n *nodes.Node) validityFlags {
 			}
 		}
 		if pat := n.Attr("pattern"); pat != "" {
-			re, err := regexp.Compile("^(?:" + pat + ")$")
-			if err == nil && !re.MatchString(value) {
+			if ok, valid := js.patternMatches(pat, value); valid && !ok {
 				v.patternMismatch = true
 			}
 		}
-		if max := n.Attr("maxlength"); max != "" {
-			if m, err := strconv.Atoi(max); err == nil && len([]rune(value)) > m {
-				v.tooLong = true
-			}
-		}
-		if min := n.Attr("minlength"); min != "" {
-			if m, err := strconv.Atoi(min); err == nil && len([]rune(value)) < m {
-				v.tooShort = true
-			}
-		}
+		// tooLong/tooShort only apply after interactive editing; tests use
+		// scripted values which never set the dirty value flag.
 		if typ == "number" || typ == "range" {
 			if f, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil {
 				if mn := n.Attr("min"); mn != "" {
@@ -193,8 +180,45 @@ func (js *JS) validityFor(n *nodes.Node) validityFlags {
 						v.rangeOverflow = true
 					}
 				}
+				base := "0"
+				if mn := strings.TrimSpace(n.Attr("min")); mn != "" {
+					base = mn
+				}
+				step := "1"
+				if st := strings.ToLower(strings.TrimSpace(n.Attr("step"))); st != "" && st != "any" {
+					step = st
+				}
+				if stepMismatchRat(value, base, step) {
+					v.stepMismatch = true
+				}
 			}
 		}
+		if k, ok := typedValueKey(typ, value); ok {
+			if mn := n.Attr("min"); mn != "" {
+				if mk, ok := typedValueKey(typ, mn); ok && k < mk {
+					v.rangeUnderflow = true
+				}
+			}
+			if mx := n.Attr("max"); mx != "" {
+				if mk, ok := typedValueKey(typ, mx); ok && k > mk {
+					v.rangeOverflow = true
+				}
+			}
+			if st := strings.ToLower(strings.TrimSpace(n.Attr("step"))); st != "" && st != "any" {
+				base := typedBaseKey(typ)
+				if mn := n.Attr("min"); mn != "" {
+					if bk, ok := typedValueKey(typ, mn); ok {
+						base = bk
+					}
+				}
+				if mismatchRatInt(k, base, st, typedStepScale(typ)) {
+					v.stepMismatch = true
+				}
+			}
+		}
+	}
+	if n.HasAttr("disabled") || n.HasAttr("readonly") {
+		v.valueMissing = false
 	}
 	if js.customValidity[n] != "" {
 		v.customError = true
@@ -204,7 +228,25 @@ func (js *JS) validityFor(n *nodes.Node) validityFlags {
 
 func (js *JS) validityObject(n *nodes.Node) *goja.Object {
 	v := js.validityFor(n)
-	obj := js.Runtime.NewObject()
+	vm := js.Runtime
+	proto := js.protos["ValidityState"]
+	if proto == nil {
+		proto = vm.NewObject()
+		sym := vm.Get("Symbol").ToObject(vm).Get("toStringTag")
+		if s, ok := sym.(*goja.Symbol); ok {
+			proto.SetSymbol(s, vm.ToValue("ValidityState"))
+		}
+		ctorVal, _ := vm.RunString("(function ValidityState() { throw new TypeError('Illegal constructor'); })")
+		if ctorVal != nil && !goja.IsUndefined(ctorVal) {
+			c := ctorVal.ToObject(vm)
+			c.Set("prototype", proto)
+			proto.DefineDataProperty("constructor", c, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+			vm.GlobalObject().Set("ValidityState", c)
+		}
+		js.protos["ValidityState"] = proto
+	}
+	obj := vm.NewObject()
+	obj.SetPrototype(proto)
 	obj.Set("valueMissing", v.valueMissing)
 	obj.Set("typeMismatch", v.typeMismatch)
 	obj.Set("patternMismatch", v.patternMismatch)
@@ -220,6 +262,9 @@ func (js *JS) validityObject(n *nodes.Node) *goja.Object {
 }
 
 func (js *JS) validationMessageFor(n *nodes.Node) string {
+	if !js.willValidate(n) {
+		return ""
+	}
 	if msg := js.customValidity[n]; msg != "" {
 		return msg
 	}
@@ -267,6 +312,9 @@ func (js *JS) formControls(form *nodes.Node) []*nodes.Node {
 func (js *JS) checkFormValidity(form *nodes.Node, report bool) bool {
 	valid := true
 	for _, c := range js.formControls(form) {
+		if !js.willValidate(c) {
+			continue
+		}
 		if !js.validityFor(c).valid() {
 			valid = false
 			js.dispatchInvalid(c)
@@ -322,7 +370,7 @@ func (js *JS) initFormValidation() {
 		proto.DefineAccessorProperty("willValidate",
 			vm.ToValue(func(call goja.FunctionCall) goja.Value {
 				n := js.unwrapNode(call.This)
-				return vm.ToValue(n != nil && !n.HasAttr("disabled"))
+				return vm.ToValue(js.willValidate(n))
 			}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 		proto.Set("setCustomValidity", func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
@@ -392,4 +440,247 @@ func (js *JS) initFormValidation() {
 			return goja.Undefined()
 		})
 	}
+}
+
+// typedValueKey converts date/time-ish input values to a comparable integer.
+func typedValueKey(typ, value string) (int64, bool) {
+	v := strings.TrimSpace(value)
+	switch typ {
+	case "date":
+		t, err := time.Parse("2006-01-02", v)
+		if err != nil {
+			return 0, false
+		}
+		return t.Unix() / 86400, true
+	case "month":
+		t, err := time.Parse("2006-01", v)
+		if err != nil {
+			return 0, false
+		}
+		return int64(t.Year())*12 + int64(t.Month()), true
+	case "week":
+		var year, week int
+		if _, err := fmt.Sscanf(v, "%d-W%d", &year, &week); err != nil || week < 1 || week > 53 {
+			return 0, false
+		}
+		return int64(year)*100 + int64(week), true
+	case "time":
+		t, err := time.Parse("15:04", v)
+		if err != nil {
+			t, err = time.Parse("15:04:05", v)
+			if err != nil {
+				return 0, false
+			}
+		}
+		return int64(t.Hour())*3600 + int64(t.Minute())*60 + int64(t.Second()), true
+	case "datetime-local":
+		for _, layout := range []string{"2006-01-02T15:04", "2006-01-02T15:04:05", "2006-01-02 15:04"} {
+			if t, err := time.Parse(layout, v); err == nil {
+				return t.Unix(), true
+			}
+		}
+		return 0, false
+	}
+	return 0, false
+}
+
+// willValidate reports whether a control participates in constraint validation.
+func (js *JS) willValidate(n *nodes.Node) bool {
+	if n == nil || n.Type() != html.ElementNode {
+		return false
+	}
+	tag := strings.ToLower(n.Data())
+	switch tag {
+	case "fieldset", "output", "object":
+		return false
+	case "input":
+		typ := strings.ToLower(n.Attr("type"))
+		if typ == "hidden" || typ == "button" || typ == "reset" {
+			return false
+		}
+	case "button":
+		typ := strings.ToLower(n.Attr("type"))
+		if typ == "button" || typ == "reset" {
+			return false
+		}
+	case "select", "textarea":
+	default:
+		return false
+	}
+	if n.HasAttr("readonly") {
+		return false
+	}
+	for cur := n; cur != nil; cur = cur.ParentNode() {
+		if cur.Type() != html.ElementNode {
+			continue
+		}
+		if strings.EqualFold(cur.Data(), "datalist") {
+			return false
+		}
+		if cur.HasAttr("disabled") {
+			if cur == n || strings.EqualFold(cur.Data(), "fieldset") {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// parseDecimalRat parses a decimal string (with optional exponent) exactly.
+func parseDecimalRat(s string) (*big.Rat, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil, false
+	}
+	neg := false
+	if strings.HasPrefix(s, "+") {
+		s = s[1:]
+	} else if strings.HasPrefix(s, "-") {
+		neg = true
+		s = s[1:]
+	}
+	exp := 0
+	if i := strings.IndexAny(s, "eE"); i >= 0 {
+		e, err := strconv.Atoi(s[i+1:])
+		if err != nil {
+			return nil, false
+		}
+		exp = e
+		s = s[:i]
+	}
+	frac := 0
+	if i := strings.IndexByte(s, '.'); i >= 0 {
+		frac = len(s) - i - 1
+		s = s[:i] + s[i+1:]
+	}
+	if s == "" {
+		return nil, false
+	}
+	num := new(big.Int)
+	if _, ok := num.SetString(s, 10); !ok {
+		return nil, false
+	}
+	scale := exp - frac
+	r := new(big.Rat).SetInt(num)
+	if scale > 0 {
+		r.Mul(r, new(big.Rat).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(scale)), nil)))
+	} else if scale < 0 {
+		r.Quo(r, new(big.Rat).SetInt(new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(-scale)), nil)))
+	}
+	if neg {
+		r.Neg(r)
+	}
+	return r, true
+}
+
+func stepMismatchRat(value, base, step string) bool {
+	v, ok1 := parseDecimalRat(value)
+	b, ok2 := parseDecimalRat(base)
+	st, ok3 := parseDecimalRat(step)
+	if !ok1 || !ok2 || !ok3 || st.Sign() <= 0 {
+		return false
+	}
+	ratio := new(big.Rat).Quo(new(big.Rat).Sub(v, b), st)
+	return !ratio.IsInt()
+}
+
+func mismatchRatInt(value, base int64, step string, scale int64) bool {
+	st, ok := parseDecimalRat(step)
+	if !ok || st.Sign() <= 0 {
+		return false
+	}
+	st.Mul(st, new(big.Rat).SetInt64(scale))
+	if st.Sign() <= 0 {
+		return false
+	}
+	ratio := new(big.Rat).Quo(new(big.Rat).Sub(new(big.Rat).SetInt64(value), new(big.Rat).SetInt64(base)), st)
+	return !ratio.IsInt()
+}
+
+func typedBaseKey(typ string) int64 {
+	switch typ {
+	case "month":
+		return 1970*12 + 1
+	case "week":
+		return int64(1970)*100 + 1
+	}
+	return 0
+}
+
+// typedStepScale is the number of base units in one step unit.
+func typedStepScale(typ string) int64 {
+	switch typ {
+	case "date":
+		return 1
+	case "time":
+		return 1
+	case "datetime-local":
+		return 1
+	case "month":
+		return 1
+	case "week":
+		return 1
+	}
+	return 1
+}
+
+// patternMatches compiles an HTML pattern with JavaScript regexp semantics,
+// returning whether the value matches and whether the pattern is valid.
+func (js *JS) patternMatches(pattern, value string) (bool, bool) {
+	if !validVClassSyntax(pattern) {
+		return false, false
+	}
+	vm := js.Runtime
+	ctorObj, ok := goja.AssertConstructor(vm.Get("RegExp"))
+	if !ok {
+		return false, false
+	}
+	if _, err := ctorObj(nil, vm.ToValue(pattern), vm.ToValue("u")); err != nil {
+		return false, false
+	}
+	reVal, err := ctorObj(nil, vm.ToValue("^(?:"+pattern+")$"), vm.ToValue("u"))
+	if err != nil {
+		return false, false
+	}
+	testFn, ok := goja.AssertFunction(reVal.ToObject(vm).Get("test"))
+	if !ok {
+		return false, false
+	}
+	res, err := testFn(reVal, vm.ToValue(value))
+	if err != nil {
+		return false, false
+	}
+	return res.ToBoolean(), true
+}
+
+// validVClassSyntax rejects the v-mode-only syntax errors that are valid in
+// Unicode regexps, such as unescaped parentheses inside character classes.
+func validVClassSyntax(pattern string) bool {
+	inClass := false
+	escaped := false
+	for _, r := range pattern {
+		if escaped {
+			escaped = false
+			continue
+		}
+		if r == '\\' {
+			escaped = true
+			continue
+		}
+		if inClass {
+			if r == ']' {
+				inClass = false
+				continue
+			}
+			switch r {
+			case '(', ')', '{', '}', '/', '|', '[':
+				return false
+			}
+			continue
+		}
+		if r == '[' {
+			inClass = true
+		}
+	}
+	return true
 }

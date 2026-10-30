@@ -1,11 +1,13 @@
 package js
 
 import (
+	"fmt"
 	"image"
 	"math"
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unsafe"
 
@@ -3087,6 +3089,10 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		}
 
 		if e == "HTMLFieldSetElement" {
+			proto.DefineAccessorProperty("willValidate",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					return vm.ToValue(false)
+				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 			defineBoolAttr("disabled", "disabled")
 			proto.DefineAccessorProperty("elements",
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -3183,6 +3189,10 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		}
 
 		if e == "HTMLObjectElement" {
+			proto.DefineAccessorProperty("willValidate",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					return vm.ToValue(false)
+				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 			defineResolvedURLAttr("data", "data")
 			defineStringAttr("type", "type")
 			defineStringAttr("name", "name")
@@ -3493,6 +3503,10 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		}
 
 		if e == "HTMLOutputElement" {
+			proto.DefineAccessorProperty("willValidate",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					return vm.ToValue(false)
+				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 			defineStringAttr("name", "name")
 			defineStringAttr("htmlFor", "for")
 			proto.DefineAccessorProperty("type",
@@ -4187,6 +4201,31 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 		}
 		if e == "HTMLFormElement" {
+			proto.Set("checkValidity", func(call goja.FunctionCall) goja.Value {
+				n := js.unwrapNode(call.This)
+				return vm.ToValue(js.checkFormValidity(n, false))
+			})
+			proto.Set("reportValidity", func(call goja.FunctionCall) goja.Value {
+				n := js.unwrapNode(call.This)
+				return vm.ToValue(js.checkFormValidity(n, true))
+			})
+			proto.DefineAccessorProperty("noValidate",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					return vm.ToValue(n != nil && n.HasAttr("novalidate"))
+				}),
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n != nil {
+						if call.Argument(0).ToBoolean() {
+							n.SetAttr("novalidate", "")
+						} else {
+							n.RemoveAttribute("novalidate")
+						}
+						js.handleElementAttributeMutation(n, "novalidate")
+					}
+					return goja.Undefined()
+				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 			proto.Set("submit", func(call goja.FunctionCall) goja.Value {
 				n := js.unwrapNode(call.This)
 				if n != nil {
@@ -4198,7 +4237,8 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 				return goja.Undefined()
 			})
 			proto.Set("reset", func(call goja.FunctionCall) goja.Value {
-				// TODO: reset logic if needed
+				n := js.unwrapNode(call.This)
+				js.resetForm(n)
 				return goja.Undefined()
 			})
 			proto.DefineAccessorProperty("action",
@@ -4318,11 +4358,14 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 						}
 						return vm.ToValue("")
 					}
+					if e == "HTMLInputElement" {
+						return vm.ToValue(js.inputValue(n))
+					}
+					if e == "HTMLTextAreaElement" {
+						return vm.ToValue(js.inputValue(n))
+					}
 					if raw := this.Get("__idlValue"); raw != nil && !goja.IsUndefined(raw) && !goja.IsNull(raw) {
 						return raw
-					}
-					if e == "HTMLInputElement" && inputValueSanitizesNewlines(inputType(n)) {
-						return vm.ToValue(normalizeInputValue(n.Attr("value")))
 					}
 					return vm.ToValue(n.Attr("value"))
 				}),
@@ -4334,6 +4377,13 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					}
 					arg := call.Argument(0)
 					val := arg.String()
+					if e == "HTMLInputElement" && inputType(n) == "file" {
+						if goja.IsNull(arg) || (arg != nil && !goja.IsUndefined(arg) && arg.Export() == "") {
+							js.setInputValue(n, "")
+							return goja.Undefined()
+						}
+						js.throwDOMException("InvalidStateError", "Cannot set the value of a file input")
+					}
 					if e == "HTMLSelectElement" {
 						for _, c := range n.Children {
 							if c.Data() == "option" {
@@ -4344,18 +4394,10 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 								}
 							}
 						}
+					} else if e == "HTMLInputElement" || e == "HTMLTextAreaElement" {
+						js.setInputValue(n, val)
 					} else {
-						if e == "HTMLInputElement" && inputValueSanitizesNewlines(inputType(n)) {
-							original := val
-							val = normalizeInputValue(val)
-							if val == original {
-								this.Set("__idlValue", arg)
-							} else {
-								this.Set("__idlValue", vm.ToValue(val))
-							}
-						} else {
-							this.Set("__idlValue", arg)
-						}
+						this.Set("__idlValue", vm.ToValue(val))
 						n.SetAttr("value", val)
 					}
 					return goja.Undefined()
@@ -4398,11 +4440,93 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					n := js.unwrapNode(call.This)
 					if n != nil {
 						n.SetAttr("type", call.Argument(0).String())
+						if e == "HTMLInputElement" {
+							js.applyInputTypeChange(n)
+						}
 					}
 					return goja.Undefined()
 				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 		}
 		if e == "HTMLInputElement" {
+			proto.DefineAccessorProperty("valueAsDate",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n == nil {
+						return goja.Null()
+					}
+					return js.inputValueAsDate(n)
+				}),
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n != nil {
+						js.setInputValueAsDate(call, n)
+					}
+					return goja.Undefined()
+				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+			proto.DefineAccessorProperty("valueAsNumber",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n == nil {
+						return vm.ToValue(math.NaN())
+					}
+					return js.inputValueAsNumber(n)
+				}),
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n != nil {
+						js.setInputValueAsNumber(call, n)
+					}
+					return goja.Undefined()
+				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+			proto.DefineAccessorProperty("list",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n == nil {
+						return goja.Null()
+					}
+					id := n.Attr("list")
+					if id == "" {
+						return goja.Null()
+					}
+					doc := n.OwnerDocument()
+					if doc == nil {
+						return goja.Null()
+					}
+					if found := js.findByID(doc, id); found != nil {
+						return js.wrapNode(found)
+					}
+					return goja.Null()
+				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+			js.defineInputSelection(proto)
+			proto.DefineAccessorProperty("files",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n == nil || !strings.EqualFold(inputType(n), "file") {
+						return goja.Null()
+					}
+					obj := vm.NewObject()
+					if p := js.protos["FileList"]; p != nil {
+						obj.SetPrototype(p)
+					}
+					obj.Set("length", 0)
+					return obj
+				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+			proto.Set("stepUp", func(call goja.FunctionCall) goja.Value {
+				n := js.unwrapNode(call.This)
+				if n == nil {
+					return goja.Undefined()
+				}
+				js.inputStep(call, n, 1)
+				return goja.Undefined()
+			})
+			proto.Set("stepDown", func(call goja.FunctionCall) goja.Value {
+				n := js.unwrapNode(call.This)
+				if n == nil {
+					return goja.Undefined()
+				}
+				js.inputStep(call, n, -1)
+				return goja.Undefined()
+			})
 			proto.DefineAccessorProperty("checked",
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
 					n := js.unwrapNode(call.This)
@@ -5183,4 +5307,65 @@ func (js *JS) elementInvalid(n *nodes.Node) bool {
 		return val == ""
 	}
 	return false
+}
+
+func parseInputTime(layout, val string) (time.Time, bool) {
+	t, err := time.Parse(layout, strings.TrimSpace(val))
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// formatStepValue serializes an input value after stepUp/stepDown.
+func formatStepValue(typ string, t time.Time) string {
+	switch typ {
+	case "date":
+		return t.Format("2006-01-02")
+	case "month":
+		return t.Format("2006-01")
+	case "week":
+		year, week := t.ISOWeek()
+		return fmt.Sprintf("%04d-W%02d", year, week)
+	case "time":
+		if t.Second() == 0 && t.Nanosecond() == 0 {
+			return t.Format("15:04")
+		}
+		return t.Format("15:04:05")
+	case "datetime-local":
+		if t.Nanosecond() == 0 {
+			return t.Format("2006-01-02T15:04:05")
+		}
+		return t.Format("2006-01-02T15:04:05.999")
+	}
+	return ""
+}
+
+func parseTypedTime(typ, val string) (time.Time, bool) {
+	switch typ {
+	case "date":
+		return parseInputTime("2006-01-02", val)
+	case "month":
+		return parseInputTime("2006-01", val)
+	case "time":
+		for _, layout := range []string{"15:04", "15:04:05", "15:04:05.999"} {
+			if t, ok := parseInputTime(layout, val); ok {
+				return t, true
+			}
+		}
+	case "datetime-local":
+		for _, layout := range []string{"2006-01-02T15:04", "2006-01-02T15:04:05", "2006-01-02T15:04:05.999"} {
+			if t, ok := parseInputTime(layout, val); ok {
+				return t, true
+			}
+		}
+	case "week":
+		var year, week int
+		if _, err := fmt.Sscanf(strings.TrimSpace(val), "%d-W%d", &year, &week); err == nil {
+			jan4 := time.Date(year, 1, 4, 0, 0, 0, 0, time.UTC)
+			off := (int(jan4.Weekday()) + 6) % 7
+			return jan4.AddDate(0, 0, -off+7*(week-1)), true
+		}
+	}
+	return time.Time{}, false
 }

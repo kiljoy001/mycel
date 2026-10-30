@@ -101,6 +101,7 @@ type JS struct {
 	focusedNode               *nodes.Node
 	customDefs                map[string]goja.Value
 	customValidity            map[*nodes.Node]string
+	inputValues               map[*nodes.Node]string
 	activeObservers           []*goja.Object
 	mutationQueues            map[*goja.Object][]*goja.Object
 	observerTargets           map[*goja.Object][]observation

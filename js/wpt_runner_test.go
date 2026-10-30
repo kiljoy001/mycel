@@ -768,6 +768,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 			if (!val) throw new Error("Assertion failed: " + (msg || "expected true, got " + val));
 		}
 		function assert_equals(a, b, msg) {
+			if (typeof a === "number" && typeof b === "number" && isNaN(a) && isNaN(b)) return;
 			if (a !== b) throw new Error("Assertion failed: " + (msg || "") + "\n  actual: " + a + "\n  expected: " + b);
 		}
 		function assert_object_equals(a, b, msg) {
@@ -799,6 +800,9 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 				throw new Error("Expected " + errType.name + " but got " + e);
 			}
 			throw new Error("Expected " + errType.name + " but no error was thrown");
+		}
+		function on_event(object, event, callback) {
+			object.addEventListener(event, callback, false);
 		}
 		function assert_throws_dom(code, ctorOrFn, maybeFn) {
 			var fn = (typeof maybeFn === "function") ? maybeFn : ctorOrFn;
