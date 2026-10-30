@@ -673,6 +673,11 @@ func (js *JS) eventConstructor(name string, proto *goja.Object) func(goja.Constr
 		ns := time.Now().UnixNano()
 		coarseNs := (ns / 5000) * 5000
 		obj.Set("_timeStamp", float64(coarseNs)/1e6)
+		if name == "InputEvent" {
+			obj.Set("_data", goja.Null())
+			obj.Set("_isComposing", false)
+			obj.Set("_inputType", "")
+		}
 		if name == "CommandEvent" {
 			obj.Set("_command", "")
 			obj.Set("_source", goja.Null())
@@ -761,6 +766,16 @@ func (js *JS) eventConstructor(name string, proto *goja.Object) func(goja.Constr
 							obj.Set("_lengthComputable", v.ToBoolean())
 						} else if name == "ProgressEvent" && k == "loaded" {
 							obj.Set("_loaded", v.ToNumber())
+						} else if name == "InputEvent" && k == "data" {
+							if goja.IsUndefined(v) {
+								obj.Set("_data", goja.Null())
+							} else {
+								obj.Set("_data", v)
+							}
+						} else if name == "InputEvent" && k == "isComposing" {
+							obj.Set("_isComposing", v.ToBoolean())
+						} else if name == "InputEvent" && k == "inputType" {
+							obj.Set("_inputType", v.String())
 						} else if name == "CommandEvent" && k == "command" {
 							if goja.IsUndefined(v) {
 								obj.Set("_command", "")
@@ -794,11 +809,51 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 	_ = createProto("CustomEvent", eventProto)
 	uiEventProto := createProto("UIEvent", eventProto)
 	mouseEventProto := createProto("MouseEvent", uiEventProto)
+	inputEventProto := createProto("InputEvent", uiEventProto)
 	commandEventProto := createProto("CommandEvent", eventProto)
 	_ = createProto("PointerEvent", mouseEventProto)
 	_ = createProto("TouchEvent", uiEventProto)
 	_ = createProto("FocusEvent", uiEventProto)
-	_ = createProto("InputEvent", uiEventProto)
+	inputEventProto = js.protos["InputEvent"]
+	textEventProto := createProto("TextEvent", uiEventProto)
+	textEventProto.DefineAccessorProperty("data",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			v := call.This.ToObject(vm).Get("_data")
+			if v == nil || goja.IsUndefined(v) {
+				return vm.ToValue("")
+			}
+			return v
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	textEventProto.Set("initTextEvent", func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		if len(call.Arguments) == 0 {
+			panic(vm.NewTypeError("initTextEvent requires a type"))
+		}
+		this.Set("_type", call.Argument(0).String())
+		// The legacy init method takes (type, bubbles, cancelable, view, data).
+		bubbles := false
+		cancelable := false
+		if len(call.Arguments) > 1 {
+			bubbles = call.Argument(1).ToBoolean()
+		}
+		if len(call.Arguments) > 2 {
+			cancelable = call.Argument(2).ToBoolean()
+		}
+		this.Set("_bubbles", bubbles)
+		this.Set("_cancelable", cancelable)
+		if len(call.Arguments) > 3 && !goja.IsUndefined(call.Argument(3)) && !goja.IsNull(call.Argument(3)) {
+			this.Set("view", call.Argument(3))
+		} else {
+			this.Set("view", goja.Null())
+		}
+		if len(call.Arguments) > 4 {
+			this.Set("_data", call.Argument(4).String())
+		} else {
+			this.Set("_data", "undefined")
+		}
+		this.Set("_initialized", true)
+		return goja.Undefined()
+	})
 	_ = createProto("KeyboardEvent", uiEventProto)
 	_ = createProto("WheelEvent", mouseEventProto)
 	_ = createProto("CompositionEvent", uiEventProto)
@@ -1053,11 +1108,14 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 	})
 
 	mouseEventProto.Set("initMouseEvent", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			panic(vm.NewTypeError("initMouseEvent requires a type"))
+		}
 		this := call.This.ToObject(vm)
 		props := []string{"type", "bubbles", "cancelable", "view", "detail", "screenX", "screenY", "clientX", "clientY", "ctrlKey", "altKey", "shiftKey", "metaKey", "button", "relatedTarget"}
 		for i, name := range props {
 			if len(call.Arguments) > i {
-				this.Set(name, call.Arguments[i])
+				setLegacyEventProp(this, name, call.Arguments[i])
 			}
 		}
 		this.Set("_initialized", true)
@@ -1083,11 +1141,14 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	uiEventProto.Set("initUIEvent", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			panic(vm.NewTypeError("initUIEvent requires a type"))
+		}
 		this := call.This.ToObject(vm)
 		props := []string{"type", "bubbles", "cancelable", "view", "detail"}
 		for i, name := range props {
 			if len(call.Arguments) > i {
-				this.Set(name, call.Arguments[i])
+				setLegacyEventProp(this, name, call.Arguments[i])
 			}
 		}
 		this.Set("_initialized", true)
@@ -1095,11 +1156,14 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 	})
 
 	js.protos["KeyboardEvent"].Set("initKeyboardEvent", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			panic(vm.NewTypeError("initKeyboardEvent requires a type"))
+		}
 		this := call.This.ToObject(vm)
 		props := []string{"type", "bubbles", "cancelable", "view", "key", "location", "modifiersList", "repeat", "locale"}
 		for i, name := range props {
 			if len(call.Arguments) > i {
-				this.Set(name, call.Arguments[i])
+				setLegacyEventProp(this, name, call.Arguments[i])
 			}
 		}
 		this.Set("_initialized", true)
@@ -1141,8 +1205,35 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 	progressEventProto.DefineAccessorProperty("total",
 		progressGetter("_total", vm.ToValue(0)), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
+	inputEventProto.DefineAccessorProperty("data",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			v := call.This.ToObject(vm).Get("_data")
+			if v == nil || goja.IsUndefined(v) {
+				return goja.Null()
+			}
+			return v
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	inputEventProto.DefineAccessorProperty("isComposing",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			v := call.This.ToObject(vm).Get("_isComposing")
+			if v == nil || goja.IsUndefined(v) {
+				return vm.ToValue(false)
+			}
+			return v
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	inputEventProto.DefineAccessorProperty("inputType",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			v := call.This.ToObject(vm).Get("_inputType")
+			if v == nil || goja.IsUndefined(v) {
+				return vm.ToValue("")
+			}
+			return v
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	inputEventProto.DefineAccessorProperty("dataTransfer",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value { return goja.Null() }), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	setupCtor := func(name string, proto *goja.Object) {
 		ctor := vm.ToValue(js.eventConstructor(name, proto)).ToObject(vm)
+		ctor.DefineDataProperty("length", vm.ToValue(1), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
 		ctor.Set("prototype", proto)
 		proto.Set("constructor", ctor)
 		vm.Set(name, ctor)
@@ -1166,6 +1257,17 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 	setupCtor("TransitionEvent", js.protos["TransitionEvent"])
 	setupCtor("ProgressEvent", progressEventProto)
 	setupCtor("CommandEvent", commandEventProto)
+	setupCtor("TextEvent", textEventProto)
+	if _, err := vm.RunString(`(function(){
+		var p = TextEvent.prototype;
+		var f = function TextEvent() { throw new TypeError("Illegal constructor"); };
+		f.prototype = p;
+		p.constructor = f;
+		TextEvent = f;
+		window.TextEvent = f;
+	})();`); err != nil {
+		log.Errorf("TextEvent constructor setup failed: %v", err)
+	}
 
 	// Add constants to constructors too
 	for _, name := range []string{"Event", "CustomEvent", "UIEvent", "MouseEvent", "PointerEvent", "TouchEvent", "FocusEvent", "InputEvent", "KeyboardEvent", "WheelEvent", "CompositionEvent", "ErrorEvent", "ProgressEvent", "CommandEvent"} {
@@ -1406,4 +1508,19 @@ func (js *JS) DefineEventHandler(proto *goja.Object, name string) {
 			this.Set("__"+prop, val)
 			return goja.Undefined()
 		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+}
+
+// setLegacyEventProp stores legacy init*() arguments in the backing fields used
+// by the event getters.
+func setLegacyEventProp(obj *goja.Object, name string, v goja.Value) {
+	switch name {
+	case "type":
+		obj.Set("_type", v.String())
+	case "bubbles":
+		obj.Set("_bubbles", v.ToBoolean())
+	case "cancelable":
+		obj.Set("_cancelable", v.ToBoolean())
+	default:
+		obj.Set(name, v)
+	}
 }

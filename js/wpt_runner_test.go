@@ -1973,11 +1973,43 @@ const wptTestdriverVendorJS = `
   }
   var clickStreak = 0;
   var downButton = 0;
+  var eventDetail = 0;
+  var downElements = {};
+  var lastOverElement = null;
+  function fireBoundary(next, x, y) {
+    var prev = lastOverElement;
+    if (prev === next) return;
+    eventDetail = 0;
+    var prevChain = [];
+    for (var a = prev; a; a = a.parentElement) prevChain.push(a);
+    var nextChain = [];
+    for (var b = next; b; b = b.parentElement) nextChain.push(b);
+    var common = null;
+    for (var i = 0; i < prevChain.length && !common; i++) {
+      if (nextChain.indexOf(prevChain[i]) >= 0) common = prevChain[i];
+    }
+    if (prev) {
+      fireNoBubble(prev, "mouseout", x, y, true, false);
+      for (var p = prev; p && p !== common; p = p.parentElement) {
+        fireNoBubble(p, "mouseleave", x, y, false, true);
+      }
+    }
+    if (next) {
+      fireNoBubble(next, "mouseover", x, y, true, false);
+      var enters = [];
+      for (var n = next; n && n !== common; n = n.parentElement) enters.push(n);
+      enters.reverse();
+      for (var k = 0; k < enters.length; k++) {
+        fireNoBubble(enters[k], "mouseenter", x, y, false, true);
+      }
+    }
+  }
   function fireNoBubble(el, type, x, y, cancelable, noBubble) {
     if (!el || !el.dispatchEvent) return;
+    var composed = type !== "mouseenter" && type !== "mouseleave";
     var ev = type.indexOf("pointer") === 0 && typeof PointerEvent === "function"
-      ? new PointerEvent(type, {bubbles: !noBubble, cancelable: cancelable, clientX: x, clientY: y, button: 0})
-      : new MouseEvent(type, {bubbles: !noBubble, cancelable: cancelable, clientX: x, clientY: y, button: 0});
+      ? new PointerEvent(type, {bubbles: !noBubble, cancelable: cancelable, composed: composed, clientX: x, clientY: y, button: 0, detail: eventDetail})
+      : new MouseEvent(type, {bubbles: !noBubble, cancelable: cancelable, composed: composed, clientX: x, clientY: y, button: 0, detail: eventDetail});
     ev._isTrusted = true;
     el.dispatchEvent(ev);
   }
@@ -1989,7 +2021,7 @@ const wptTestdriverVendorJS = `
     } else if (type.indexOf("pointer") === 0 && typeof PointerEvent === "function") {
       ev = new PointerEvent(type, {bubbles: true, cancelable: cancelable, clientX: x, clientY: y, button: 0});
     } else {
-      ev = new MouseEvent(type, {bubbles: true, cancelable: cancelable, clientX: x, clientY: y, button: 0});
+      ev = new MouseEvent(type, {bubbles: true, cancelable: cancelable, composed: true, clientX: x, clientY: y, button: 0, detail: eventDetail});
     }
     ev._isTrusted = true;
     el.dispatchEvent(ev);
@@ -2038,14 +2070,14 @@ const wptTestdriverVendorJS = `
       var isMouse = type === "mousedown" || type === "mouseup" || type === "click";
       if (boundary && isMouse) {
         if (element === boundary) return;
-        var ev = new MouseEvent(type, {bubbles: false, cancelable: true, clientX: x, clientY: y, button: 0});
+        var ev = new MouseEvent(type, {bubbles: false, cancelable: true, composed: true, clientX: x, clientY: y, button: 0});
         ev._isTrusted = true;
         element.dispatchEvent(ev);
         return;
       }
       var ev = isPointer && typeof PointerEvent === "function"
-        ? new PointerEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0})
-        : new MouseEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0});
+        ? new PointerEvent(type, {bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0})
+        : new MouseEvent(type, {bubbles: true, cancelable: true, composed: true, clientX: x, clientY: y, button: 0});
       ev._isTrusted = true;
       element.dispatchEvent(ev);
     });
@@ -2114,6 +2146,9 @@ const wptTestdriverVendorJS = `
     } catch (e) {}
   }
   internal.action_sequence = function(actions, context) {
+    clickStreak = 0;
+    downElements = {};
+    eventDetail = 0;
     const positions = {};
     const types = {};
     for (const src of (actions || [])) {
@@ -2169,6 +2204,11 @@ const wptTestdriverVendorJS = `
           }
           positions[id] = [x, y, originEl];
           const el = elementAt(x, y, originEl);
+          if (el !== lastOverElement) {
+            fireBoundary(el, x, y);
+            lastOverElement = el;
+          }
+          eventDetail = 0;
           if (ptype === "touch") {
             fire(el, "touchmove", x, y, !passive("touchmove", el));
             fire(el, "pointermove", x, y, true);
@@ -2193,7 +2233,13 @@ const wptTestdriverVendorJS = `
             fire(el, "touchstart", x, y, !passive("touchstart", el));
           }
           focusIfNeeded(el);
+          if (el !== lastOverElement) {
+            fireBoundary(el, x, y);
+            lastOverElement = el;
+          }
           downButton = (a.button !== undefined ? a.button : 0);
+          downElements[id] = el;
+          eventDetail = clickStreak + 1;
           fire(el, "pointerdown", x, y, true);
           var downBoundary = disabledBoundary(el);
           if (!(downBoundary && el === downBoundary)) {
@@ -2213,17 +2259,40 @@ const wptTestdriverVendorJS = `
             fire(el, "touchend", x, y, true);
           }
           var button = downButton;
-          var boundary = disabledBoundary(el);
-          var isHidden = boundary && el === boundary;
-          var noBubble = boundary && el !== boundary;
-          fire(el, "pointerup", x, y, true);
+          var upEl = el;
+          var clickEl = upEl;
+          var downEl = downElements[id];
+          if (downEl && upEl) {
+            var chain = [];
+            for (var an = upEl; an; an = an.parentElement) chain.push(an);
+            for (var dn = downEl; dn; dn = dn.parentElement) {
+              if (chain.indexOf(dn) >= 0) { clickEl = dn; break; }
+            }
+          }
+          var boundary = disabledBoundary(clickEl);
+          var isHidden = boundary && clickEl === boundary;
+          var noBubble = boundary && clickEl !== boundary;
+          clickStreak++;
           if (button !== 0) {
-            fire(el, "auxclick", x, y, true);
+            eventDetail = clickStreak;
+            fire(upEl, "pointerup", x, y, true);
+            fireNoBubble(upEl, "mouseup", x, y, true, false);
+            fire(clickEl, "auxclick", x, y, true);
           } else if (!isHidden) {
-            fireNoBubble(el, "mouseup", x, y, true, noBubble);
-            fireNoBubble(el, "click", x, y, true, noBubble);
-            clickStreak++;
-            if (clickStreak >= 2) { fireNoBubble(el, "dblclick", x, y, true, noBubble); clickStreak = 0; }
+            eventDetail = clickStreak;
+            fire(upEl, "pointerup", x, y, true);
+            fireNoBubble(upEl, "mouseup", x, y, true, noBubble);
+            eventDetail = clickStreak;
+            fireNoBubble(clickEl, "click", x, y, true, noBubble);
+            if (clickStreak >= 2) {
+              eventDetail = 2;
+              fireNoBubble(clickEl, "dblclick", x, y, true, noBubble);
+              clickStreak = 0;
+            }
+          } else {
+            eventDetail = clickStreak;
+            fire(upEl, "pointerup", x, y, true);
+            fireNoBubble(upEl, "mouseup", x, y, true, noBubble);
           }
           window.__mycelDragSelection = null;
         }
