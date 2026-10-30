@@ -28,10 +28,11 @@ func serializeLegacyComputedColor(val string) string {
 			}
 			parts := strings.Fields(inner)
 			if len(parts) >= 3 {
+				r, g, b := roundRGBChannel(parts[0]), roundRGBChannel(parts[1]), roundRGBChannel(parts[2])
 				if alpha != "" {
-					return fmt.Sprintf("rgba(%s, %s, %s, %s)", parts[0], parts[1], parts[2], alpha)
+					return fmt.Sprintf("rgba(%s, %s, %s, %s)", r, g, b, alpha)
 				}
-				return fmt.Sprintf("rgb(%s, %s, %s)", parts[0], parts[1], parts[2])
+				return fmt.Sprintf("rgb(%s, %s, %s)", r, g, b)
 			}
 		}
 	}
@@ -453,6 +454,9 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 					}
 				}
 			}
+		}
+		if computed {
+			val = normalizeLeadingDecimal(val)
 		}
 		return vm.ToValue(val)
 	})
@@ -5393,4 +5397,30 @@ func domNodeEmpty(n *html.Node) bool {
 		}
 	}
 	return true
+}
+
+func roundRGBChannel(s string) string {
+	if strings.HasSuffix(s, "%") {
+		if f, err := strconv.ParseFloat(strings.TrimSuffix(s, "%"), 64); err == nil {
+			f = f * 2.55
+			return strconv.FormatInt(int64(math.Round(f)), 10)
+		}
+		return s
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return s
+	}
+	if f < 0 {
+		f = 0
+	}
+	if f > 255 {
+		f = 255
+	}
+	return strconv.FormatInt(int64(math.Round(f)), 10)
+}
+
+// normalizeLeadingDecimal serializes leading-dot decimals as 0.x.
+func normalizeLeadingDecimal(v string) string {
+	return reLeadingDecimal.ReplaceAllString(v, "${1}${2}0.${3}")
 }
