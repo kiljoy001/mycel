@@ -292,10 +292,18 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 		// This ensures named properties take precedence over prototype properties
 		if prop != "" {
 			items := getCollectionItems(target)
+			var matches []*nodes.Node
 			for _, n := range items {
 				if namedMatches(n, prop) {
-					return js.wrapNode(n)
+					matches = append(matches, n)
 				}
+			}
+			if len(matches) > 0 {
+				marker := target.Get("__isFormControls")
+				if len(matches) > 1 && marker != nil && !goja.IsUndefined(marker) && marker.ToBoolean() {
+					return js.newRadioNodeList(matches)
+				}
+				return js.wrapNode(matches[0])
 			}
 		}
 
@@ -1135,6 +1143,42 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 	}
 
 	nodeListProto := createProto("NodeList", nil)
+	radioNodeListProto := createProto("RadioNodeList", nodeListProto)
+	radioNodeListProto.DefineAccessorProperty("value",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			obj := call.This.ToObject(vm)
+			items := func() []*nodes.Node {
+				if raw := obj.Get("__collection"); raw != nil && !goja.IsUndefined(raw) {
+					if ns, ok := raw.Export().([]*nodes.Node); ok {
+						return ns
+					}
+				}
+				return nil
+			}()
+			for _, n := range items {
+				if strings.EqualFold(inputType(n), "radio") && js.inputChecked(n) {
+					return vm.ToValue(n.Attr("value"))
+				}
+			}
+			if len(items) > 0 {
+				return vm.ToValue(items[0].Attr("value"))
+			}
+			return vm.ToValue("")
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			obj := call.This.ToObject(vm)
+			val := call.Argument(0).String()
+			if raw := obj.Get("__collection"); raw != nil && !goja.IsUndefined(raw) {
+				if ns, ok := raw.Export().([]*nodes.Node); ok {
+					for _, n := range ns {
+						if n.Attr("value") == val {
+							js.setInputChecked(n, true)
+						}
+					}
+				}
+			}
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	js.initCollection(nodeListProto, true)
 	nodeListProto.Set("forEach", func(call goja.FunctionCall) goja.Value {
 		this := call.This.ToObject(vm)
@@ -1205,6 +1249,7 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 	}
 
 	htmlCollectionProto := createProto("HTMLCollection", nil)
+	createProto("HTMLFormControlsCollection", htmlCollectionProto)
 	js.initCollection(htmlCollectionProto, false)
 }
 
@@ -1382,6 +1427,7 @@ func (js *JS) initCollection(proto *goja.Object, isNodeList bool) {
 			}
 			itemFn, _ := goja.AssertFunction(this.Get("item"))
 
+			var matches []*nodes.Node
 			count := 0
 			for {
 				val, _ := itemFn(this, vm.ToValue(count))
@@ -1391,13 +1437,20 @@ func (js *JS) initCollection(proto *goja.Object, isNodeList bool) {
 				nodeObj := val.ToObject(vm)
 				if node := js.unwrapNode(nodeObj); node != nil {
 					if node.Attr("id") == name {
-						return val
-					}
-					if node.Attr("name") == name && js.elementNamespace(node) == htmlNamespace {
-						return val
+						matches = append(matches, node)
+					} else if node.Attr("name") == name && js.elementNamespace(node) == htmlNamespace {
+						matches = append(matches, node)
 					}
 				}
 				count++
+			}
+			if len(matches) > 1 {
+				if marker := this.Get("__isFormControls"); marker != nil && !goja.IsUndefined(marker) && marker.ToBoolean() {
+					return js.newRadioNodeList(matches)
+				}
+			}
+			if len(matches) > 0 {
+				return js.wrapNode(matches[0])
 			}
 			return goja.Null()
 		})
@@ -1481,4 +1534,57 @@ func (js *JS) removeAttrAt(n *nodes.Node, idx int) goja.Value {
 	js.handleElementAttributeMutation(n, a.Key)
 	js.markDirty()
 	return w
+}
+
+// wrapFormControlsCollection returns a live HTMLFormControlsCollection for a form.
+func (js *JS) wrapFormControlsCollection(form *nodes.Node) goja.Value {
+	filter := func(c *nodes.Node) bool {
+		if c.Type() != html.ElementNode {
+			return false
+		}
+		tag := strings.ToLower(c.Data())
+		switch tag {
+		case "button", "fieldset", "input", "object", "output", "select", "textarea":
+			if tag == "input" && strings.EqualFold(inputType(c), "image") {
+				return false
+			}
+		default:
+			if !strings.Contains(tag, "-") {
+				return false
+			}
+		}
+		return js.formOwner(c) == form
+	}
+	vm := js.Runtime
+	obj := vm.NewObject()
+	if p := js.protos["HTMLFormControlsCollection"]; p != nil {
+		obj.SetPrototype(p)
+	} else {
+		obj.SetPrototype(js.protos["HTMLCollection"])
+	}
+	root := form
+	if doc := form.OwnerDocument(); doc != nil {
+		root = doc
+	}
+	obj.Set("__parent", js.wrapNode(root))
+	obj.Set("__filter", filter)
+	obj.Set("__recursive", true)
+	obj.Set("__isHTMLCollection", true)
+	obj.Set("__isFormControls", true)
+	return js.wrapCollectionWithProxy(obj)
+}
+
+// newRadioNodeList builds a RadioNodeList from a set of elements.
+func (js *JS) newRadioNodeList(ns []*nodes.Node) goja.Value {
+	vm := js.Runtime
+	obj := vm.NewObject()
+	if p := js.protos["RadioNodeList"]; p != nil {
+		obj.SetPrototype(p)
+	}
+	obj.Set("__collection", ns)
+	for i, n := range ns {
+		obj.Set(strconv.Itoa(i), js.wrapNode(n))
+	}
+	obj.Set("length", len(ns))
+	return obj
 }

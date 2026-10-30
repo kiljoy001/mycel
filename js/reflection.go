@@ -120,6 +120,9 @@ func (js *JS) reflectGet(spec reflectSpec, call goja.FunctionCall) goja.Value {
 		return vm.ToValue(buttonEffectiveType(n))
 	}
 	raw := n.Attr(spec.attr)
+	if spec.prop == "autocomplete" && (spec.proto == "HTMLInputElement" || spec.proto == "HTMLSelectElement" || spec.proto == "HTMLTextAreaElement") {
+		return vm.ToValue(js.autocompleteValue(n, raw))
+	}
 	if spec.kind == refURL {
 		raw = toUSVString(js.stripURLChars(raw))
 	}

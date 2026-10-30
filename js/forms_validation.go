@@ -473,14 +473,27 @@ func (js *JS) initFormValidation() {
 			if n == nil {
 				return goja.Undefined()
 			}
+			var submitter *nodes.Node
+			if len(call.Arguments) > 0 && !goja.IsUndefined(call.Argument(0)) && !goja.IsNull(call.Argument(0)) {
+				submitter = js.unwrapNode(call.Argument(0))
+				if submitter == nil || !js.isSubmitButton(submitter) {
+					panic(vm.NewTypeError("requestSubmit requires a submit button"))
+				}
+				if js.formOwner(submitter) != n {
+					js.throwDOMException("NotFoundError", "The submit button is not owned by this form")
+				}
+			}
 			if !n.HasAttr("novalidate") && !js.checkFormValidity(n, true) {
 				return goja.Undefined()
 			}
 			ctor, _ := goja.AssertConstructor(vm.Get("Event"))
 			ev, _ := ctor(nil, vm.ToValue("submit"), vm.ToValue(map[string]any{"bubbles": true, "cancelable": true}))
+			if submitter != nil && ev != nil {
+				ev.ToObject(vm).Set("submitter", js.wrapNode(submitter))
+			}
 			ok := js.dispatchEventJS(goja.FunctionCall{This: js.wrapNode(n), Arguments: []goja.Value{ev}})
 			if ok.ToBoolean() && js.OnSubmit != nil {
-				js.OnSubmit(n, nil)
+				js.OnSubmit(n, submitter)
 			}
 			return goja.Undefined()
 		})

@@ -433,6 +433,13 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 	}
 
 	obj.Set("__node", n)
+	if strings.EqualFold(n.Data(), "form") && js.elementNamespace(n) == xhtmlNamespace {
+		proxy := js.wrapFormNamedAccess(obj, n)
+		if proxy != nil {
+			js.nodeCache[n] = proxy
+			return proxy
+		}
+	}
 	return obj
 }
 

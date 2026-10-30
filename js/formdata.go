@@ -517,7 +517,11 @@ func (js *JS) formOwner(n *nodes.Node) *nodes.Node {
 	if n == nil {
 		return nil
 	}
-	if id := n.Attr("form"); id != "" {
+	if n.HasAttr("form") {
+		id := n.Attr("form")
+		if id == "" {
+			return nil
+		}
 		if doc := n.OwnerDocument(); doc != nil {
 			if owner := js.findByID(doc, id); owner != nil && owner.Type() == html.ElementNode && strings.ToLower(owner.Data()) == "form" {
 				return owner
@@ -534,8 +538,7 @@ func isSubmitButton(n *nodes.Node) bool {
 	}
 	switch strings.ToLower(n.Data()) {
 	case "button":
-		t := strings.ToLower(strings.TrimSpace(n.Attr("type")))
-		return t == "" || t == "submit"
+		return buttonEffectiveType(n) == "submit"
 	case "input":
 		t := inputType(n)
 		return t == "submit" || t == "image"
@@ -989,4 +992,66 @@ func cssSystemColor(v string) (string, bool) {
 	}
 	c, ok := colors[v]
 	return c, ok
+}
+
+var autocompleteFields = map[string]bool{
+	"on": true, "off": true, "name": true, "honorific-prefix": true,
+	"given-name": true, "additional-name": true, "family-name": true,
+	"honorific-suffix": true, "nickname": true, "username": true,
+	"new-password": true, "current-password": true, "one-time-code": true,
+	"organization-title": true, "organization": true, "street-address": true,
+	"address-line1": true, "address-line2": true, "address-line3": true,
+	"address-level4": true, "address-level3": true, "address-level2": true,
+	"address-level1": true, "country": true, "country-name": true,
+	"postal-code": true, "cc-name": true, "cc-given-name": true,
+	"cc-additional-name": true, "cc-family-name": true, "cc-number": true,
+	"cc-exp": true, "cc-exp-month": true, "cc-exp-year": true, "cc-csc": true,
+	"cc-type": true, "transaction-currency": true, "transaction-amount": true,
+	"language": true, "bday": true, "bday-day": true, "bday-month": true,
+	"bday-year": true, "sex": true, "url": true, "photo": true, "tel": true,
+	"tel-country-code": true, "tel-national": true, "tel-area-code": true,
+	"tel-local": true, "tel-local-prefix": true, "tel-local-suffix": true,
+	"tel-extension": true, "email": true, "impp": true, "webauthn": true,
+}
+
+// autocompleteValue normalizes an autocomplete attribute per the HTML token
+// grammar, returning "" for invalid values.
+func (js *JS) autocompleteValue(n *nodes.Node, raw string) string {
+	tokens := strings.Fields(strings.ToLower(raw))
+	if len(tokens) == 0 || len(tokens) > 5 {
+		return ""
+	}
+	i := 0
+	var out []string
+	if i < len(tokens) && strings.HasPrefix(tokens[i], "section-") && len(tokens[i]) > len("section-") {
+		out = append(out, tokens[i])
+		i++
+	}
+	if i < len(tokens) && (tokens[i] == "shipping" || tokens[i] == "billing") {
+		out = append(out, tokens[i])
+		i++
+	}
+	if i < len(tokens) && (tokens[i] == "home" || tokens[i] == "work" || tokens[i] == "mobile" || tokens[i] == "fax" || tokens[i] == "pager") {
+		out = append(out, tokens[i])
+		i++
+	}
+	if i != len(tokens)-1 && !(i+1 == len(tokens)-1 && tokens[i+1] == "webauthn") {
+		return ""
+	}
+	field := tokens[i]
+	if !autocompleteFields[field] {
+		return ""
+	}
+	if n != nil && strings.EqualFold(inputType(n), "hidden") && (field == "on" || field == "off") {
+		return ""
+	}
+	out = append(out, field)
+	if i+1 < len(tokens) {
+		if tokens[i+1] == "webauthn" {
+			out = append(out, "webauthn")
+		} else {
+			return ""
+		}
+	}
+	return strings.Join(out, " ")
 }

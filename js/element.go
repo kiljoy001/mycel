@@ -3173,7 +3173,13 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 						}
 						switch strings.ToLower(c.Data()) {
 						case "button", "fieldset", "input", "object", "output", "select", "textarea":
-							return true
+						default:
+							return false
+						}
+						for p := c.ParentNode(); p != nil; p = p.ParentNode() {
+							if p == n {
+								return true
+							}
 						}
 						return false
 					}, true)
@@ -4381,16 +4387,25 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					if n == nil {
 						return goja.Null()
 					}
-					return js.wrapLiveHTMLCollection(n, func(c *nodes.Node) bool {
-						if c.Type() != html.ElementNode {
-							return false
-						}
-						tag := strings.ToLower(c.Data())
-						if tag == "input" || tag == "button" || tag == "select" || tag == "textarea" {
-							return c.Ancestor("form") == n
-						}
-						return false
-					}, true)
+					this := call.This.ToObject(vm)
+					if v := this.Get("__elementsCollection"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+						return v
+					}
+					v := js.wrapFormControlsCollection(n)
+					this.Set("__elementsCollection", v)
+					return v
+				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+			proto.DefineAccessorProperty("length",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n == nil {
+						return vm.ToValue(0)
+					}
+					col := js.wrapFormControlsCollection(n)
+					if obj, ok := col.(*goja.Object); ok {
+						return obj.Get("length")
+					}
+					return vm.ToValue(0)
 				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 		}
 		if e == "HTMLInputElement" || e == "HTMLButtonElement" || e == "HTMLTextAreaElement" || e == "HTMLSelectElement" {

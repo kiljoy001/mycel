@@ -366,7 +366,7 @@ func (js *JS) setupBridge() {
 	// Global constructors
 	for _, name := range []string{
 		"Attr", "DocumentType", "EventTarget", "Node", "Element", "Document",
-		"Text", "Comment", "CharacterData", "NodeList", "HTMLCollection",
+		"Text", "Comment", "CharacterData", "NodeList", "HTMLCollection", "HTMLFormControlsCollection", "RadioNodeList",
 		"XPathResult", "DOMParser", "XMLSerializer", "HTMLDocument", "XMLDocument",
 		"DocumentFragment", "ShadowRoot", "Range", "Headers", "Request", "Response", "HTMLElement", "XMLHttpRequest", "XMLHttpRequestUpload",
 		"Blob", "File",
