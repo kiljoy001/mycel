@@ -1660,6 +1660,9 @@ func (f *WPTFetcher) Get(u *url.URL) (buf []byte, contentType mycel.ContentType,
 		return
 	}
 	contentType, err = mycel.NewContentType("", u)
+	if strings.HasSuffix(strings.ToLower(path), ".css") {
+		buf = []byte(wptSubstitute(string(buf), u.String()))
+	}
 	return
 }
 
@@ -2289,6 +2292,13 @@ func wptSubstitute(code, rawSrc string) string {
 	}
 	replacements := map[string]string{
 		"{{host}}":             "localhost",
+		"{{hosts[][]}}":        "localhost",
+		"{{hosts[][www]}}":     "www.localhost",
+		"{{hosts[][www1]}}":    "www1.localhost",
+		"{{hosts[][www2]}}":    "www2.localhost",
+		"{{hosts[alt][www]}}":  "www.alt.localhost",
+		"{{domains[www]}}":     "www.localhost",
+		"{{ports[ws][0]}}":     "8888",
 		"{{ports[http][0]}}":   "8888",
 		"{{ports[http][1]}}":   "8080",
 		"{{ports[https][0]}}":  "443",

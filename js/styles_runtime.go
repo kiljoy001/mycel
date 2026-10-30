@@ -1,6 +1,7 @@
 package js
 
 import (
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -154,6 +155,7 @@ func (js *JS) collectDocumentStyles(doc *nodes.Node) []string {
 						cssText = strings.Join(sheetRulesValue(so.Get("__rules")), "\n")
 					}
 				}
+				cssText = rewriteCSSURLsAgainst(js.documentBaseURL(doc), cssText)
 				if strings.TrimSpace(cssText) != "" {
 					csss = append(csss, cssText)
 				}
@@ -205,7 +207,7 @@ func (js *JS) collectDocumentStyles(doc *nodes.Node) []string {
 			}
 			if ct.IsCSS() {
 				if js.isInitialNode(n) || js.loadedStyleLink(n) {
-					csss = append(csss, string(buf))
+					csss = append(csss, rewriteCSSURLsAgainst(u, string(buf)))
 				}
 				js.dispatchLinkEvent(n, "load")
 				return
@@ -214,7 +216,7 @@ func (js *JS) collectDocumentStyles(doc *nodes.Node) []string {
 			trimmed := strings.TrimSpace(string(buf))
 			if ct.IsEmpty() && (strings.HasSuffix(lp, ".css") || strings.HasPrefix(trimmed, "/*")) {
 				if js.isInitialNode(n) || js.loadedStyleLink(n) {
-					csss = append(csss, string(buf))
+					csss = append(csss, rewriteCSSURLsAgainst(u, string(buf)))
 				}
 				js.dispatchLinkEvent(n, "load")
 				return
@@ -2599,4 +2601,30 @@ func (js *JS) loadedStyleLink(n *nodes.Node) bool {
 	js.mu.Lock()
 	defer js.mu.Unlock()
 	return js.loadedStyleLinks[n]
+}
+
+// rewriteCSSURLsAgainst resolves relative url() references against base.
+func rewriteCSSURLsAgainst(base *url.URL, cssText string) string {
+	if base == nil || !strings.Contains(strings.ToLower(cssText), "url(") {
+		return cssText
+	}
+	return reCSSURLValue.ReplaceAllStringFunc(cssText, func(m string) string {
+		sub := reCSSURLValue.FindStringSubmatch(m)
+		ref := ""
+		for i := 1; i < len(sub); i++ {
+			if sub[i] != "" {
+				ref = sub[i]
+				break
+			}
+		}
+		ref = strings.TrimSpace(ref)
+		if ref == "" || strings.HasPrefix(ref, "#") || strings.HasPrefix(strings.ToLower(ref), "data:") {
+			return m
+		}
+		u, err := url.Parse(ref)
+		if err != nil || u.IsAbs() {
+			return m
+		}
+		return `url("` + base.ResolveReference(u).String() + `")`
+	})
 }

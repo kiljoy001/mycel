@@ -420,12 +420,11 @@ func (js *JS) wrapCSSStyleDeclaration(n *nodes.Node, computed bool) *goja.Object
 				}
 				val = serializeLegacyComputedColor(val)
 			}
-			if cssProp == "background-image" {
-				if strings.TrimSpace(val) == "" {
-					val = "none"
-				} else {
-					val = js.resolveComputedURLs(n, cssProp, val)
-				}
+			if cssProp == "background-image" && strings.TrimSpace(val) == "" {
+				val = "none"
+			}
+			if strings.Contains(strings.ToLower(val), "url(") {
+				val = js.resolveComputedURLs(n, cssProp, val)
 			}
 			if strings.HasPrefix(cssProp, "--") && strings.TrimSpace(val) == "" {
 				reg, ok := n.Map.Registered[cssProp]
@@ -2124,12 +2123,11 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 					val = strconv.FormatFloat(math.Floor(f+0.5), 'f', 0, 64)
 				}
 			}
-			if prop == "background-image" {
-				if strings.TrimSpace(val) == "" {
-					val = "none"
-				} else {
-					val = js.resolveComputedURLs(n, prop, val)
-				}
+			if prop == "background-image" && strings.TrimSpace(val) == "" {
+				val = "none"
+			}
+			if strings.Contains(strings.ToLower(val), "url(") {
+				val = js.resolveComputedURLs(n, prop, val)
 			}
 			if prop == "min-width" || prop == "min-height" {
 				val = resolvedMinSize(n, prop, val)
@@ -4121,7 +4119,7 @@ func (js *JS) syncStandaloneStyleToRule(obj *goja.Object) {
 	js.refreshDocumentStyles()
 }
 
-var reCSSURLValue = regexp.MustCompile(`(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s][^)]*?))\s*\)`)
+var reCSSURLValue = regexp.MustCompile(`(?i)url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*?))\s*\)`)
 
 func (js *JS) resolveSheetURLs(sheet *goja.Object, text string) string {
 	if sheet == nil {
@@ -5044,7 +5042,7 @@ func (js *JS) resolveComputedURLs(n *nodes.Node, prop, val string) string {
 	}
 	baseStr := js.inlinePropertyBaseURLFor(n, prop)
 	base, _ := url.Parse(baseStr)
-	return reCSSURLValue.ReplaceAllStringFunc(val, func(m string) string {
+	result := reCSSURLValue.ReplaceAllStringFunc(val, func(m string) string {
 		sub := reCSSURLValue.FindStringSubmatch(m)
 		ref := ""
 		for i := 1; i < len(sub); i++ {
@@ -5078,6 +5076,10 @@ func (js *JS) resolveComputedURLs(n *nodes.Node, prop, val string) string {
 		}
 		return `url("` + resolved.String() + `")`
 	})
+	if prop == "cursor" {
+		result = regexp.MustCompile(`,\s*`).ReplaceAllString(result, ", ")
+	}
+	return result
 }
 
 var reComputedSinglePercent = regexp.MustCompile(`^calc\(([+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)%)\)$`)

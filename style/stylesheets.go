@@ -1348,6 +1348,10 @@ func (cs Map) ApplyChildStyle(ccs Map, copyAll bool) (res Map) {
 	}
 
 	for k, v := range cs.Declarations {
+		if strings.HasPrefix(k, "--") {
+			res.Declarations[k] = v
+			continue
+		}
 		switch k {
 		// https://www.w3.org/TR/CSS21/propidx.html
 		case "azimuth", "border-collapse", "border-spacing", "caption-side", "color", "cursor", "direction", "elevation", "empty-cells", "font-family", "font-size", "font-style", "font-variant", "font-weight", "font", "letter-spacing", "line-height", "list-style-image", "list-style-position", "list-style-type", "list-style", "orphans", "pitch-range", "pitch", "quotes", "richness", "speak-header", "speak-numeral", "speak-punctuation", "speak", "speech-rate", "stress", "text-align", "text-indent", "text-transform", "visibility", "voice-family", "volume", "white-space", "widows", "word-spacing", "writing-mode", "interpolate-size":
