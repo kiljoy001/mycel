@@ -45,6 +45,9 @@ func (n *Node) path() (p string, ok bool) {
 func normalizeSelector(s string) string {
 	s = strings.ReplaceAll(s, ":popover-open", "[data-popover-open]")
 	s = strings.ReplaceAll(s, ":modal", "[data-modal]")
+	s = strings.ReplaceAll(s, ":focus-within", "[data-mycel-focus-within]")
+	s = strings.ReplaceAll(s, ":focus-visible", "[data-mycel-focus]")
+	s = strings.ReplaceAll(s, ":focus", "[data-mycel-focus]")
 	return s
 }
 

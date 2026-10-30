@@ -109,6 +109,14 @@ type JS struct {
 	adoptedSheetArrays        map[*nodes.Node]*goja.Object
 	loadedStyleLinks          map[*nodes.Node]bool
 	nonceValues               map[*nodes.Node]string
+	pointerCapture            map[int64]*nodes.Node
+	optionSelected            map[*nodes.Node]bool
+	slotSignatures            map[*nodes.Node]string
+	atomicMove                int
+	constructingNode          *nodes.Node
+	rafCallbacks              []goja.Callable
+	rafPumpScheduled          bool
+	fullscreenElement         *nodes.Node
 	collectionCache           map[string]goja.Value
 	ariaSingle                map[*nodes.Node]map[string]*nodes.Node
 	ariaLists                 map[*nodes.Node]map[string][]*nodes.Node
@@ -552,11 +560,21 @@ func (js *JS) OnMutation(parent, child *nodes.Node, offset int, removal bool) {
 	// mutation can change the visible (in-scope) members.
 	js.ariaListCache = nil
 
+	atomic := js.inAtomicMove()
 	if removal {
-		js.cancelResourceLoads(child)
+		if !atomic {
+			js.cancelResourceLoads(child)
+		}
+		js.updateSelectAfterRemoval(parent, child, offset)
 	} else {
 		js.maybeExecuteInsertedNode(child)
+		if !atomic {
+			clearNonceAttributes(child)
+			js.releasePointerCaptureIn(child)
+		}
+		js.updateSelectAfterInsertion(parent, child)
 	}
+	js.refreshSlotSignatures(child)
 	js.maybeRefreshStylesForMutation(child)
 	js.maybeRefreshStylesForMutation(parent)
 	js.markLayoutDirty()

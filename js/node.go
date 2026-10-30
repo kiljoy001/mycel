@@ -897,6 +897,38 @@ func (js *JS) addParentNodeMethods(proto *goja.Object) {
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 }
 
+func (js *JS) relocateMoveBefore() {
+	node := js.protos["Node"]
+	if node == nil {
+		return
+	}
+	fn := node.Get("moveBefore")
+	if fn == nil || goja.IsUndefined(fn) {
+		return
+	}
+	_ = node.Delete("moveBefore")
+	wrapVal, err := js.Runtime.RunString(`(function(f) { return function moveBefore(node, child) {
+		if (arguments.length < 2) throw new TypeError("Node.moveBefore requires 2 arguments");
+		return f.call(this, node, child);
+	}; })`)
+	if err != nil {
+		return
+	}
+	wrapFn, ok := goja.AssertFunction(wrapVal)
+	if !ok {
+		return
+	}
+	wrapped, err := wrapFn(goja.Undefined(), fn)
+	if err != nil {
+		return
+	}
+	for _, name := range []string{"Element", "Document", "DocumentFragment"} {
+		if p := js.protos[name]; p != nil {
+			p.Set("moveBefore", wrapped)
+		}
+	}
+}
+
 func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Object) {
 	vm := js.Runtime
 	nodeProto := createProto("Node", js.protos["EventTarget"])
@@ -917,6 +949,12 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		nodeCtor.Set(k, v)
 		nodeProto.Set(k, v)
 	}
+
+	nodeProto.DefineAccessorProperty("isConnected",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			return vm.ToValue(n != nil && js.isConnectedNode(n))
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	nodeProto.DefineAccessorProperty("textContent",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -1021,7 +1059,9 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		js.handleSubtreeAdoption(other, oldDoc)
 		js.maybeExecuteInsertedNode(other)
 		js.applyDeclarativeShadowRoots(other)
-		js.notifyCustomLifecycle(other, true)
+		if js.isConnectedNode(other) {
+			js.notifyCustomLifecycle(other, true)
+		}
 		js.markDirty()
 		return arg
 	})
@@ -1043,6 +1083,85 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		n.RemoveChild(other)
 		js.markDirty()
 		return arg
+	})
+
+	nodeProto.Set("moveBefore", func(call goja.FunctionCall) goja.Value {
+		parent := js.unwrapNode(call.This)
+		if parent == nil {
+			panic(vm.NewTypeError("Value of 'this' is not a Node"))
+		}
+		if len(call.Arguments) < 2 {
+			panic(vm.NewTypeError("Node.moveBefore requires 2 arguments"))
+		}
+		newArg := call.Argument(0)
+		newNode := js.unwrapNode(newArg)
+		if newNode == nil {
+			panic(vm.NewTypeError("Argument 1 of Node.moveBefore is not a Node"))
+		}
+		refArg := call.Argument(1)
+		var refNode *nodes.Node
+		if !goja.IsNull(refArg) && !goja.IsUndefined(refArg) {
+			refNode = js.unwrapNode(refArg)
+			if refNode == nil {
+				panic(vm.NewTypeError("Argument 2 of Node.moveBefore is not a Node"))
+			}
+		}
+		// Pre-move validity.
+		if parent.Type() != html.DocumentNode && parent.Type() != html.NodeType(11) && parent.Type() != html.ElementNode {
+			js.throwDOMException("HierarchyRequestError", "Node cannot be moved into this parent type")
+		}
+		t := newNode.Type()
+		if t != html.ElementNode && t != html.TextNode && t != html.CommentNode && t != html.NodeType(7) && t != html.NodeType(4) {
+			js.throwDOMException("HierarchyRequestError", "Only Element and CharacterData nodes can be moved")
+		}
+		if newNode.Contains(parent) {
+			js.throwDOMException("HierarchyRequestError", "The new child is an ancestor of the parent")
+		}
+		if shadowIncludingRoot(parent) != shadowIncludingRoot(newNode) {
+			js.throwDOMException("HierarchyRequestError", "The nodes are in different trees")
+		}
+		if refNode != nil && refNode.ParentNode() != parent {
+			js.throwDOMException("NotFoundError", "Reference node not found in parent")
+		}
+		if newNode == refNode {
+			return goja.Undefined()
+		}
+		if newNode.ParentNode() == parent && newNode.NextSibling() == refNode {
+			return goja.Undefined()
+		}
+		if parent.Type() == html.DocumentNode {
+			js.checkPreInsertionValidity(parent, newNode, refNode, false, false)
+		}
+		_ = newNode.ParentNode()
+		wasConnected := js.isConnectedNode(newNode)
+		oldDoc := newNode.OwnerDocument()
+		js.applyDeclarativeShadowRoots(newNode)
+		js.beginAtomicMove()
+		parent.InsertBefore(newNode, refNode)
+		js.endAtomicMove()
+		if js.focusedNode != nil && nodeContains(newNode, js.focusedNode) {
+			js.refreshFocusMarkers()
+			focused := js.focusedNode
+			js.QueueJob(func() {
+				if js.focusedNode == focused && !js.focusElementRenderable(focused) {
+					js.clearFocusedNode(nil)
+				}
+			})
+		}
+		if wasConnected && js.isConnectedNode(parent) && oldDoc == parent.OwnerDocument() {
+			js.notifyCustomMove(newNode)
+		}
+		if wasConnected && oldDoc == parent.OwnerDocument() {
+			// Preserve render-blocking state: do not re-run insertion steps for
+			// scripts/styles that were already connected.
+			js.refreshDocumentStyles()
+		} else {
+			js.noteStyleInsertionBeforeInsert(newNode)
+			js.maybeExecuteInsertedNode(newNode)
+			js.applyDeclarativeShadowRoots(newNode)
+		}
+		js.markDirty()
+		return goja.Undefined()
 	})
 
 	nodeProto.Set("insertBefore", func(call goja.FunctionCall) goja.Value {
@@ -1079,7 +1198,9 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		js.handleSubtreeAdoption(newNode, oldDoc)
 		js.maybeExecuteInsertedNode(newNode)
 		js.applyDeclarativeShadowRoots(newNode)
-		js.notifyCustomLifecycle(newNode, true)
+		if js.isConnectedNode(newNode) {
+			js.notifyCustomLifecycle(newNode, true)
+		}
 		js.markDirty()
 		return newArg
 	})

@@ -926,11 +926,46 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		return vm.ToValue(out)
 	})
 
+	docProto.DefineAccessorProperty("fullscreenElement",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			js.mu.Lock()
+			n := js.fullscreenElement
+			js.mu.Unlock()
+			if n == nil {
+				return goja.Null()
+			}
+			return js.wrapNode(n)
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	docProto.DefineAccessorProperty("fullscreenEnabled",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			return vm.ToValue(true)
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	docProto.Set("exitFullscreen", func(call goja.FunctionCall) goja.Value {
+		js.mu.Lock()
+		js.fullscreenElement = nil
+		js.mu.Unlock()
+		promise, resolve, _ := vm.NewPromise()
+		js.QueueJob(func() {
+			js.fireFullscreenChange()
+			resolve(goja.Undefined())
+		})
+		return vm.ToValue(promise)
+	})
 	docProto.Set("elementFromPoint", func(call goja.FunctionCall) goja.Value {
 		js.ensureLayout()
 		x := int(call.Argument(0).ToInteger())
 		y := int(call.Argument(1).ToInteger())
 		root := js.unwrapNode(call.This)
+		// A modal dialog occupies the top layer and captures hit testing for
+		// the whole viewport.
+		js.mu.Lock()
+		for n := range js.topLayer {
+			if n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "dialog") && n.HasAttr("open") {
+				js.mu.Unlock()
+				return js.wrapNode(n)
+			}
+		}
+		js.mu.Unlock()
 		var found *nodes.Node
 		var walk func(*nodes.Node)
 		walk = func(n *nodes.Node) {

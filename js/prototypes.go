@@ -82,6 +82,7 @@ func (js *JS) initPrototypes() {
 	js.initDocumentExtras()
 	js.initDocumentFragmentPrototype(createProto)
 	js.initShadowRootPrototype(createProto)
+	js.relocateMoveBefore()
 	js.initCharacterDataPrototype(createProto)
 	js.initDocumentTypePrototype(createProto)
 	js.initProcessingInstructionPrototype(createProto)

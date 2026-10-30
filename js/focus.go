@@ -142,18 +142,16 @@ func (js *JS) setFocusedNode(n *nodes.Node) {
 	if old == n {
 		return
 	}
+	js.clearFocusMarkers(old)
 	js.focusedNode = n
+	js.markFocusNode(n)
 	js.activeElement = js.wrapNode(js.retargetToDocument(n)).ToObject(js.Runtime)
 	if old != nil {
-		js.QueueJob(func() {
-			js.TriggerEvent(js.wrapNode(old).ToObject(js.Runtime), "blur")
-			js.fireBubblingEvent(old, "focusout")
-		})
+		js.TriggerEvent(js.wrapNode(old).ToObject(js.Runtime), "blur")
+		js.fireBubblingEvent(old, "focusout")
 	}
-	js.QueueJob(func() {
-		js.TriggerEvent(js.wrapNode(n).ToObject(js.Runtime), "focus")
-		js.fireBubblingEvent(n, "focusin")
-	})
+	js.TriggerEvent(js.wrapNode(n).ToObject(js.Runtime), "focus")
+	js.fireBubblingEvent(n, "focusin")
 }
 
 func (js *JS) clearFocusedNode(n *nodes.Node) {
@@ -166,10 +164,9 @@ func (js *JS) clearFocusedNode(n *nodes.Node) {
 	old := js.focusedNode
 	js.focusedNode = nil
 	js.activeElement = nil
-	js.QueueJob(func() {
-		js.TriggerEvent(js.wrapNode(old).ToObject(js.Runtime), "blur")
-		js.fireBubblingEvent(old, "focusout")
-	})
+	js.refreshFocusMarkers()
+	js.TriggerEvent(js.wrapNode(old).ToObject(js.Runtime), "blur")
+	js.fireBubblingEvent(old, "focusout")
 }
 
 func nodeContains(parent, child *nodes.Node) bool {
@@ -179,4 +176,70 @@ func nodeContains(parent, child *nodes.Node) bool {
 		}
 	}
 	return false
+}
+
+// markFocusNode applies the selector state markers used to implement
+// :focus and :focus-within.
+func (js *JS) refreshFocusMarkers() {
+	if js.Root == nil {
+		return
+	}
+	var walk func(*nodes.Node)
+	walk = func(n *nodes.Node) {
+		if n == nil {
+			return
+		}
+		if n.Type() == html.ElementNode {
+			n.RemoveAttribute("data-mycel-focus-within")
+			n.RemoveAttribute("data-mycel-focus")
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+		if n.ShadowRootNode != nil {
+			walk(n.ShadowRootNode)
+		}
+	}
+	walk(js.Root)
+	if js.focusedNode != nil {
+		js.markFocusNode(js.focusedNode)
+	}
+}
+
+// focusElementRenderable reports whether a focused element is still in a
+// rendered, non-inert subtree.
+func (js *JS) focusElementRenderable(n *nodes.Node) bool {
+	if n == nil {
+		return false
+	}
+	for cur := n; cur != nil; cur = cur.ParentNode() {
+		if cur.HasAttr("inert") {
+			return false
+		}
+	}
+	return js.elementRendered == nil || js.elementRendered(n)
+}
+
+func (js *JS) markFocusNode(n *nodes.Node) {
+	for cur := n; cur != nil; cur = cur.ParentNode() {
+		if cur.Type() == html.ElementNode {
+			cur.SetAttr("data-mycel-focus-within", "")
+		}
+	}
+	if n != nil && n.Type() == html.ElementNode {
+		n.SetAttr("data-mycel-focus", "")
+	}
+}
+
+// clearFocusMarkers removes the selector state markers added by markFocusNode.
+func (js *JS) clearFocusMarkers(n *nodes.Node) {
+	if n == nil {
+		return
+	}
+	n.RemoveAttribute("data-mycel-focus")
+	for cur := n; cur != nil; cur = cur.ParentNode() {
+		if cur.Type() == html.ElementNode {
+			cur.RemoveAttribute("data-mycel-focus-within")
+		}
+	}
 }

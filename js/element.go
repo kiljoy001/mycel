@@ -416,6 +416,15 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 				js.refreshDocumentStyles()
 				js.stylesDirty = false
 			}
+			if p := n.ParentNode(); p != nil && p.ShadowRootNode != nil {
+				// Light children of a shadow host render only when assigned to
+				// a slot that is itself rendered.
+				slot := assignedSlotOf(n)
+				if slot == nil {
+					return false
+				}
+				return js.elementRendered(slot)
+			}
 			for cur := n; cur != nil; cur = cur.ParentNode() {
 				if cur.NonRendered || cur.HasAttr("hidden") {
 					return false
@@ -776,6 +785,14 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 
 	elementProto.Set("attachShadow", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
+		if n == nil && js.constructingNode != nil {
+			// Custom element constructors run before the wrapper is bound to
+			// the element; resolve the element being upgraded.
+			n = js.constructingNode
+			if obj, ok := call.This.(*goja.Object); ok {
+				obj.Set("__node", js.wrapNode(n))
+			}
+		}
 		if n == nil {
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
@@ -865,6 +882,53 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			return goja.Null()
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
+	elementProto.Set("setPointerCapture", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			panic(vm.NewTypeError("Value of 'this' is not an Element"))
+		}
+		id := call.Argument(0).ToInteger()
+		js.mu.Lock()
+		if js.pointerCapture == nil {
+			js.pointerCapture = make(map[int64]*nodes.Node)
+		}
+		js.pointerCapture[id] = n
+		js.mu.Unlock()
+		return goja.Undefined()
+	})
+	elementProto.Set("releasePointerCapture", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		id := call.Argument(0).ToInteger()
+		js.mu.Lock()
+		if js.pointerCapture[id] == n {
+			delete(js.pointerCapture, id)
+		}
+		js.mu.Unlock()
+		return goja.Undefined()
+	})
+	elementProto.Set("hasPointerCapture", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		id := call.Argument(0).ToInteger()
+		js.mu.Lock()
+		held := js.pointerCapture[id] == n
+		js.mu.Unlock()
+		return vm.ToValue(held)
+	})
+	elementProto.Set("requestFullscreen", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			panic(vm.NewTypeError("Value of 'this' is not an Element"))
+		}
+		js.mu.Lock()
+		js.fullscreenElement = n
+		js.mu.Unlock()
+		promise, resolve, _ := vm.NewPromise()
+		js.QueueJob(func() {
+			js.fireFullscreenChange()
+			resolve(goja.Undefined())
+		})
+		return vm.ToValue(promise)
+	})
 	js.initAnimationSupport(elementProto)
 	elementProto.Set("computedStyleMap", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
@@ -4072,23 +4136,21 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 						return vm.ToValue("")
 					}
 					if e == "HTMLSelectElement" {
-						for _, c := range n.Children {
-							if c.Data() == "option" && c.HasAttr("selected") {
+						opts := selectOptionList(n)
+						for _, c := range opts {
+							if js.optionSelectedness(c) {
 								if c.HasAttr("value") {
 									return vm.ToValue(c.Attr("value"))
 								}
 								return vm.ToValue(c.InnerText())
 							}
 						}
-						if len(n.Children) > 0 {
-							for _, c := range n.Children {
-								if c.Data() == "option" {
-									if c.HasAttr("value") {
-										return vm.ToValue(c.Attr("value"))
-									}
-									return vm.ToValue(c.InnerText())
-								}
+						if len(opts) > 0 {
+							c := opts[0]
+							if c.HasAttr("value") {
+								return vm.ToValue(c.Attr("value"))
 							}
+							return vm.ToValue(c.InnerText())
 						}
 						return vm.ToValue("")
 					}
@@ -4306,15 +4368,15 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			proto.DefineAccessorProperty("selected",
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
 					n := js.unwrapNode(call.This)
-					return vm.ToValue(n != nil && n.HasAttr("selected"))
+					return vm.ToValue(js.optionSelectedness(n))
 				}),
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
 					n := js.unwrapNode(call.This)
 					if n != nil {
-						if call.Argument(0).ToBoolean() {
-							n.SetAttr("selected", "selected")
-						} else {
-							n.RemoveAttribute("selected")
+						selected := call.Argument(0).ToBoolean()
+						js.setOptionSelectedness(n, selected)
+						if sel := nearestSelect(n); sel != nil {
+							js.resetSelect(sel, n)
 						}
 					}
 					return goja.Undefined()
@@ -4324,8 +4386,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 
 	slotProto := js.protos["HTMLSlotElement"]
 	if slotProto != nil {
-		var assigned func(goja.FunctionCall, bool) goja.Value
-		assigned = func(call goja.FunctionCall, elementsOnly bool) goja.Value {
+		assigned := func(call goja.FunctionCall, elementsOnly bool) goja.Value {
 			slot := js.unwrapNode(call.This)
 			if slot == nil {
 				return js.wrapNodeList(nil)
@@ -4336,82 +4397,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					flatten = v.ToBoolean()
 				}
 			}
-			root := slot.ParentNode()
-			for root != nil && !root.IsShadowRoot() {
-				root = root.ParentNode()
-			}
-			var out []*nodes.Node
-			if root != nil && root.ShadowHost != nil {
-				name := slot.Attr("name")
-				for _, c := range root.ShadowHost.Children {
-					if c.Attr("slot") != name {
-						continue
-					}
-					if c.Type() != html.ElementNode {
-						if elementsOnly || strings.TrimSpace(c.Text) == "" {
-							continue
-						}
-						out = append(out, c)
-						continue
-					}
-					out = append(out, c)
-				}
-			}
-			flattenSlot := func(c *nodes.Node) []*nodes.Node {
-				sub := assigned(goja.FunctionCall{
-					This:      js.wrapNode(c),
-					Arguments: []goja.Value{vm.ToValue(map[string]any{"flatten": true})},
-				}, elementsOnly)
-				obj := sub.ToObject(vm)
-				if obj == nil {
-					return nil
-				}
-				arr, _ := obj.Get("__list").Export().([]*nodes.Node)
-				return arr
-			}
-			if len(out) > 0 {
-				if !flatten {
-					return js.wrapNodeList(out)
-				}
-				var flat []*nodes.Node
-				for _, c := range out {
-					if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "slot") {
-						r := c.ParentNode()
-						for r != nil && !r.IsShadowRoot() {
-							r = r.ParentNode()
-						}
-						if r != nil {
-							flat = append(flat, flattenSlot(c)...)
-							continue
-						}
-					}
-					flat = append(flat, c)
-				}
-				return js.wrapNodeList(flat)
-			}
-			if !flatten {
-				return js.wrapNodeList(nil)
-			}
-			if slot.ParentNode() == nil {
-				return js.wrapNodeList(nil)
-			}
-			var addFallback func(parent *nodes.Node)
-			addFallback = func(parent *nodes.Node) {
-				for _, c := range parent.Children {
-					if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "slot") {
-						out = append(out, flattenSlot(c)...)
-						continue
-					}
-					if c.Type() != html.ElementNode {
-						if elementsOnly || strings.TrimSpace(c.Text) == "" {
-							continue
-						}
-					}
-					out = append(out, c)
-				}
-			}
-			addFallback(slot)
-			return js.wrapNodeList(out)
+			return js.wrapNodeList(assignedNodesForSlot(slot, elementsOnly, flatten))
 		}
 		slotProto.Set("assignedNodes", func(call goja.FunctionCall) goja.Value {
 			return assigned(call, false)

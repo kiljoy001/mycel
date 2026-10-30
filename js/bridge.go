@@ -362,7 +362,31 @@ func (js *JS) setupBridge() {
 	windowCtor := windowCtorValue.ToObject(vm)
 	windowProtoTarget.DefineDataProperty("constructor", windowCtor, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
 	windowProto := windowProtoTarget
-	makeProxyVal, _ := vm.RunString("(function(t) { return new Proxy(t, { setPrototypeOf: function(target, value) { return Object.getPrototypeOf(target) === value; } }); })")
+	makeProxyVal, _ := vm.RunString(`(function(t) { return new Proxy(t, {
+		get: function(target, prop, recv) {
+			if (Reflect.has(target, prop)) return Reflect.get(target, prop, recv);
+			if (typeof prop === "string" && prop !== "undefined" && prop !== "null") {
+				var fn = globalThis.__mycelNamedLookup;
+				if (typeof fn === "function") {
+					var v = fn(prop);
+					if (v !== null && v !== undefined) return v;
+				}
+			}
+			return undefined;
+		},
+		has: function(target, prop) {
+			if (Reflect.has(target, prop)) return true;
+			if (typeof prop === "string") {
+				var fn = globalThis.__mycelNamedLookup;
+				if (typeof fn === "function") {
+					var v = fn(prop);
+					if (v !== null && v !== undefined) return true;
+				}
+			}
+			return false;
+		},
+		setPrototypeOf: function(target, value) { return Object.getPrototypeOf(target) === value; }
+	}); })`)
 	if makeProxy, ok := goja.AssertFunction(makeProxyVal); ok {
 		if pv, err := makeProxy(goja.Undefined(), windowProtoTarget); err == nil {
 			windowProto = pv.ToObject(vm)
@@ -371,6 +395,15 @@ func (js *JS) setupBridge() {
 	windowCtor.DefineDataProperty("prototype", windowProto, goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_FALSE)
 	windowCtor.SetPrototype(vm.Get("EventTarget").ToObject(vm))
 	window.DefineDataProperty("Window", windowCtor, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+	vm.Set("__mycelNamedLookup", func(call goja.FunctionCall) goja.Value {
+		if len(call.Arguments) == 0 {
+			return goja.Null()
+		}
+		if n := js.findNamedElement(js.Root, call.Argument(0).String()); n != nil {
+			return js.wrapNode(n)
+		}
+		return goja.Null()
+	})
 	window.SetPrototype(windowProto)
 	if sym, ok := symToStringTag.(*goja.Symbol); ok {
 		window.SetSymbol(sym, vm.ToValue("Window"))
@@ -1302,24 +1335,13 @@ func (js *JS) setupBridge() {
 			js.mu.Lock()
 			js.timerID++
 			id := js.timerID
+			js.rafCallbacks = append(js.rafCallbacks, cb)
+			schedule := !js.rafPumpScheduled
+			js.rafPumpScheduled = true
 			js.mu.Unlock()
-			var runFrame func()
-			runFrame = func() {
-				if js.hasPendingRenderBlockers() {
-					time.AfterFunc(5*time.Millisecond, func() { js.QueueJob(runFrame) })
-					return
-				}
-				if js.renderBlockingTest {
-					js.parseVisibilityBoundary = js.parseVisibilityLimit()
-					js.parseVisibilityActive = true
-					defer func() {
-						js.parseVisibilityActive = false
-						js.parseVisibilityBoundary = nil
-					}()
-				}
-				cb(goja.Undefined(), vm.ToValue(float64(time.Now().UnixNano())/1e6))
+			if schedule {
+				js.QueueJob(func() { js.pumpAnimationFrames() })
 			}
-			js.QueueJob(runFrame)
 			return vm.ToValue(id)
 		}
 		return goja.Undefined()
@@ -1767,4 +1789,77 @@ func (js *JS) registerDocumentIDs() {
 		}
 	}
 	walk(js.Root)
+}
+
+// findNamedElement resolves Window named access (id/name) to an element.
+func (js *JS) findNamedElement(root *nodes.Node, name string) *nodes.Node {
+	if root == nil || name == "" {
+		return nil
+	}
+	var found *nodes.Node
+	var walk func(*nodes.Node)
+	walk = func(n *nodes.Node) {
+		if n == nil || found != nil {
+			return
+		}
+		if n.Type() == html.ElementNode {
+			if n.Attr("id") == name {
+				found = n
+				return
+			}
+			switch strings.ToLower(n.Data()) {
+			case "iframe", "embed", "object", "form", "img":
+				if n.Attr("name") == name {
+					found = n
+					return
+				}
+			}
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
+	return found
+}
+
+// pumpAnimationFrames runs pending requestAnimationFrame callbacks in
+// registration order, waiting until render-blocking resources settle.
+func (js *JS) pumpAnimationFrames() {
+	if js.hasPendingRenderBlockers() {
+		time.AfterFunc(5*time.Millisecond, func() {
+			js.QueueJob(func() { js.pumpAnimationFrames() })
+		})
+		return
+	}
+	js.mu.Lock()
+	callbacks := js.rafCallbacks
+	js.rafCallbacks = nil
+	js.rafPumpScheduled = false
+	js.mu.Unlock()
+	if len(callbacks) == 0 {
+		return
+	}
+	if js.renderBlockingTest {
+		js.parseVisibilityBoundary = js.parseVisibilityLimit()
+		js.parseVisibilityActive = true
+		defer func() {
+			js.parseVisibilityActive = false
+			js.parseVisibilityBoundary = nil
+		}()
+	}
+	now := goja.Undefined()
+	timestamp := js.Runtime.ToValue(float64(time.Now().UnixNano()) / 1e6)
+	for _, cb := range callbacks {
+		_, _ = cb(now, timestamp)
+	}
+	js.mu.Lock()
+	schedule := len(js.rafCallbacks) > 0 && !js.rafPumpScheduled
+	if schedule {
+		js.rafPumpScheduled = true
+	}
+	js.mu.Unlock()
+	if schedule {
+		js.QueueJob(func() { js.pumpAnimationFrames() })
+	}
 }

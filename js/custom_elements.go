@@ -18,7 +18,13 @@ func (js *JS) customElementConstructor(name string) goja.Value {
 }
 
 func (js *JS) isConnectedNode(n *nodes.Node) bool {
-	if n == nil || js.Root == nil {
+	if n == nil {
+		return false
+	}
+	if n.Type() == html.DocumentNode {
+		return true
+	}
+	if js.Root == nil {
 		return false
 	}
 	for cur := n; cur != nil; cur = cur.ParentNode() {
@@ -50,7 +56,12 @@ func (js *JS) upgradeCustomElement(n *nodes.Node) {
 
 	if construct, ok := goja.AssertConstructor(ctor); ok {
 		func() {
-			defer func() { _ = recover() }()
+			prevConstructing := js.constructingNode
+			js.constructingNode = n
+			defer func() {
+				js.constructingNode = prevConstructing
+				_ = recover()
+			}()
 			if inst, err := construct(nil); err == nil && inst != nil {
 				for _, k := range inst.Keys() {
 					if k == "__node" || k == "__customUpgraded" {
@@ -118,6 +129,59 @@ func (js *JS) notifyCustomLifecycle(root *nodes.Node, connected bool) {
 				if fn, ok := goja.AssertFunction(cb); ok {
 					_, _ = fn(obj)
 				}
+			}
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+		if n.ShadowRootNode != nil {
+			walk(n.ShadowRootNode)
+		}
+	}
+	walk(root)
+}
+
+// shadowIncludingRoot returns the root of n's shadow-including tree.
+func shadowIncludingRoot(n *nodes.Node) *nodes.Node {
+	if n == nil {
+		return nil
+	}
+	for n.ParentNode() != nil {
+		n = n.ParentNode()
+	}
+	for n.IsShadowRoot() && n.ShadowHost != nil {
+		n = shadowIncludingRoot(n.ShadowHost)
+	}
+	return n
+}
+
+// notifyCustomMove invokes connectedMoveCallback, or disconnectedCallback and
+// connectedCallback when no move callback is defined.
+func (js *JS) notifyCustomMove(root *nodes.Node) {
+	if root == nil {
+		return
+	}
+	var walk func(*nodes.Node)
+	walk = func(n *nodes.Node) {
+		if n.Type() == html.ElementNode && js.customElementConstructor(n.Data()) != nil {
+			obj := js.wrapNode(n).ToObject(js.Runtime)
+			invoke := func(name string) bool {
+				cb := obj.Get(name)
+				if cb == nil || goja.IsUndefined(cb) || goja.IsNull(cb) {
+					return false
+				}
+				fn, ok := goja.AssertFunction(cb)
+				if !ok {
+					return false
+				}
+				_, _ = fn(obj)
+				return true
+			}
+			if invoke("connectedMoveCallback") {
+				// handled
+			} else {
+				invoke("disconnectedCallback")
+				invoke("connectedCallback")
 			}
 		}
 		for _, c := range n.Children {

@@ -707,6 +707,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 			}
 		}
 		globalThis.test = function(fn, name) {
+			try { var __ae = document.activeElement; if (__ae && __ae.blur) __ae.blur(); } catch (e) {}
 			var cleaners = [];
 			var t = {
 				step_func: function(f) { var self = this; return function() { return f.apply(self, arguments); }; },
@@ -986,6 +987,7 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		}
 		function promise_test(fn, name) {
 			var execute = function() {
+				try { var __ae = document.activeElement; if (__ae && __ae.blur) __ae.blur(); } catch (e) {}
 				var cleaners = [];
 				var runCleaners = function() {
 					cleaners.forEach(function(c) { try { c(); } catch (e) {} });
@@ -1380,6 +1382,12 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 		runDeferred := func() {
 			if sn != nil {
 				if !s.isInMainDocument(sn) {
+					return
+				}
+				if s.scriptExecuted(sn) {
+					// The document engine owns external script loading; do not
+					// execute the same script a second time here.
+					s.clearRenderBlocker(sn)
 					return
 				}
 				defer s.clearRenderBlocker(sn)

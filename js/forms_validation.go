@@ -300,6 +300,17 @@ func (js *JS) initFormValidation() {
 		if proto == nil {
 			continue
 		}
+		proto.DefineAccessorProperty("form",
+			vm.ToValue(func(call goja.FunctionCall) goja.Value {
+				n := js.unwrapNode(call.This)
+				if n == nil {
+					return goja.Null()
+				}
+				if owner := js.formOwner(n); owner != nil {
+					return js.wrapNode(owner)
+				}
+				return goja.Null()
+			}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 		proto.DefineAccessorProperty("validity",
 			vm.ToValue(func(call goja.FunctionCall) goja.Value {
 				return js.validityObject(js.unwrapNode(call.This))
