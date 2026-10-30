@@ -130,7 +130,10 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if n == nil {
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
-		ns := call.Argument(0).String()
+		ns := ""
+		if arg := call.Argument(0); !goja.IsNull(arg) && !goja.IsUndefined(arg) {
+			ns = arg.String()
+		}
 		name := call.Argument(1).String()
 		if val, ok := n.AttributeNS(ns, name); ok {
 			return vm.ToValue(val)
@@ -163,7 +166,10 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if n == nil {
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
-		ns := call.Argument(0).String()
+		ns := ""
+		if arg := call.Argument(0); !goja.IsNull(arg) && !goja.IsUndefined(arg) {
+			ns = arg.String()
+		}
 		name := call.Argument(1).String()
 		_, localName := splitQualifiedName(name)
 		if !n.HasAttributeNS(ns, localName) {
@@ -180,7 +186,10 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if n == nil {
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
-		ns := call.Argument(0).String()
+		ns := ""
+		if arg := call.Argument(0); !goja.IsNull(arg) && !goja.IsUndefined(arg) {
+			ns = arg.String()
+		}
 		name := call.Argument(1).String()
 		return vm.ToValue(n.HasAttributeNS(ns, name))
 	})
@@ -254,10 +263,13 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if js.isHTMLDocument(n.OwnerDocument()) {
 			name = strings.ToLower(name)
 		}
-		if !n.HasAttr(name) {
+		idx := js.findAttributeIndex(n, name)
+		if idx < 0 {
 			return goja.Undefined()
 		}
-		n.RemoveAttribute(name)
+		a := n.DomSubtree.Attr[idx]
+		n.NotifyAttributeChange(a.Key, a.Val)
+		n.DomSubtree.Attr = append(n.DomSubtree.Attr[:idx], n.DomSubtree.Attr[idx+1:]...)
 		js.handleElementAttributeMutation(n, name)
 		js.markDirty()
 		return goja.Undefined()
@@ -273,7 +285,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if js.isHTMLDocument(n.OwnerDocument()) {
 			name = strings.ToLower(name)
 		}
-		return vm.ToValue(n.HasAttr(name))
+		return vm.ToValue(js.findAttributeIndex(n, name) >= 0)
 	})
 	elementProto.DefineAccessorProperty("attributes",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -341,7 +353,13 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if js.isHTMLDocument(n.OwnerDocument()) {
 			name = strings.ToLower(name)
 		}
-		n.SetAttr(name, val)
+		if idx := js.findAttributeIndex(n, name); idx >= 0 {
+			a := n.DomSubtree.Attr[idx]
+			n.NotifyAttributeChange(a.Key, a.Val)
+			n.DomSubtree.Attr[idx].Val = val
+		} else {
+			n.SetAttrNS("", name, val)
+		}
 		js.handleElementAttributeMutation(n, name)
 		js.markDirty()
 		return goja.Undefined()
@@ -363,13 +381,15 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			name = strings.ToLower(name)
 		}
 
-		hasAttr := n.HasAttr(name)
+		attrIdx := js.findAttributeIndex(n, name)
 
 		if len(call.Arguments) > 1 {
 			force := call.Argument(1).ToBoolean()
-			if hasAttr {
+			if attrIdx >= 0 {
 				if !force {
-					n.RemoveAttribute(name)
+					a := n.DomSubtree.Attr[attrIdx]
+					n.NotifyAttributeChange(a.Key, a.Val)
+					n.DomSubtree.Attr = append(n.DomSubtree.Attr[:attrIdx], n.DomSubtree.Attr[attrIdx+1:]...)
 					js.handleElementAttributeMutation(n, name)
 					js.markDirty()
 					return vm.ToValue(false)
@@ -386,17 +406,18 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			}
 		}
 
-		if hasAttr {
-			n.RemoveAttribute(name)
+		if attrIdx >= 0 {
+			a := n.DomSubtree.Attr[attrIdx]
+			n.NotifyAttributeChange(a.Key, a.Val)
+			n.DomSubtree.Attr = append(n.DomSubtree.Attr[:attrIdx], n.DomSubtree.Attr[attrIdx+1:]...)
 			js.handleElementAttributeMutation(n, name)
 			js.markDirty()
 			return vm.ToValue(false)
-		} else {
-			n.SetAttr(name, "")
-			js.handleElementAttributeMutation(n, name)
-			js.markDirty()
-			return vm.ToValue(true)
 		}
+		n.SetAttrNS("", name, "")
+		js.handleElementAttributeMutation(n, name)
+		js.markDirty()
+		return vm.ToValue(true)
 	})
 
 	if js.elementRendered == nil {
@@ -506,8 +527,8 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if js.isHTMLDocument(n.OwnerDocument()) {
 			name = strings.ToLower(name)
 		}
-		if n.HasAttr(name) {
-			return vm.ToValue(n.Attr(name))
+		if idx := js.findAttributeIndex(n, name); idx >= 0 {
+			return vm.ToValue(n.DomSubtree.Attr[idx].Val)
 		}
 		return goja.Null()
 	})

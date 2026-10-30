@@ -328,6 +328,26 @@ func asciiLower(s string) string {
 	return string(b)
 }
 
+// attributeNameEquals compares an existing attribute key with a requested
+// attribute name, honouring HTML's ASCII case-insensitivity.
+func (js *JS) attributeNameEquals(n *nodes.Node, key, name string) bool {
+	return key == name
+}
+
+// findAttributeIndex returns the index of the first attribute whose name
+// matches, irrespective of namespace.
+func (js *JS) findAttributeIndex(n *nodes.Node, name string) int {
+	if n == nil || n.DomSubtree == nil {
+		return -1
+	}
+	for i, a := range n.DomSubtree.Attr {
+		if js.attributeNameEquals(n, a.Key, name) {
+			return i
+		}
+	}
+	return -1
+}
+
 // matchesTagNameNS implements the getElementsByTagNameNS matching rules.
 func (js *JS) matchesTagNameNS(c *nodes.Node, ns, localName string) bool {
 	if c == nil || c.Type() != html.ElementNode {

@@ -73,6 +73,11 @@ func (js *JS) initPrototypes() {
 
 	js.initEventTargetPrototype(createProto)
 	js.initNodePrototype(createProto)
+	for name, length := range map[string]int{"appendChild": 1, "insertBefore": 2, "replaceChild": 2, "removeChild": 1} {
+		if fn := js.protos["Node"].Get(name); fn != nil && !goja.IsUndefined(fn) {
+			fn.ToObject(vm).DefineDataProperty("length", vm.ToValue(length), goja.FLAG_TRUE, goja.FLAG_FALSE, goja.FLAG_TRUE)
+		}
+	}
 	js.initAttrPrototype(createProto)
 	js.initElementPrototype(createProto)
 	js.initHTMLElementPrototype(createProto)
@@ -110,6 +115,29 @@ func (js *JS) initPrototypes() {
 	js.initFormData(createProto)
 	js.initDOMParsingPrototypes(createProto)
 	js.initReflectedAttributes()
+
+	defineUnscopables := func(protoName string, names ...string) {
+		proto := js.protos[protoName]
+		if proto == nil {
+			return
+		}
+		sym, ok := vm.Get("Symbol").ToObject(vm).Get("unscopables").(*goja.Symbol)
+		if !ok {
+			return
+		}
+		obj := vm.NewObject()
+		for _, n := range names {
+			obj.Set(n, true)
+		}
+		proto.SetSymbol(sym, obj)
+	}
+	childNodeUnscopables := []string{"before", "after", "replaceWith", "remove"}
+	defineUnscopables("Element", append(append([]string{}, childNodeUnscopables...), "prepend", "append")...)
+	defineUnscopables("CharacterData", childNodeUnscopables...)
+	defineUnscopables("DocumentType", childNodeUnscopables...)
+	defineUnscopables("Document", "prepend", "append", "replaceChildren")
+	defineUnscopables("DocumentFragment", "prepend", "append", "replaceChildren")
+	defineUnscopables("ShadowRoot", "prepend", "append", "replaceChildren")
 }
 
 func (js *JS) DefineReadOnlyProperty(obj *goja.Object, name string, getter func(goja.FunctionCall) goja.Value) {

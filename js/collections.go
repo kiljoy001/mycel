@@ -85,6 +85,16 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 		return int(i), true
 	}
 
+	namedMatches := func(n *nodes.Node, prop string) bool {
+		if n == nil || prop == "" {
+			return false
+		}
+		if n.Attr("id") == prop {
+			return true
+		}
+		return n.Attr("name") == prop && js.elementNamespace(n) == htmlNamespace
+	}
+
 	// Helper to get collection items
 	getCollectionItems := func(target *goja.Object) []*nodes.Node {
 		// Check for live collection
@@ -139,18 +149,16 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 		seen := make(map[string]bool)
 		var names []string
 		for _, n := range items {
-			// Only elements in HTML namespace contribute named properties
-			ns := n.DomSubtree.Namespace
-			if ns != "" && ns != htmlNamespace {
-				continue
-			}
+			// Any element's id contributes a named property.
 			if id := n.Attr("id"); id != "" && !seen[id] {
 				seen[id] = true
 				names = append(names, id)
 			}
+			// Only HTML-namespace elements contribute name attributes.
+			if js.elementNamespace(n) != htmlNamespace {
+				continue
+			}
 			if name := n.Attr("name"); name != "" && !seen[name] {
-				// Only include name for elements that support it (a, applet, button, embed, form, etc.)
-				// For simplicity, include all name attributes for now
 				seen[name] = true
 				names = append(names, name)
 			}
@@ -282,14 +290,9 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 		// 5. Named item (for non-empty strings) - CHECK BEFORE PROTOTYPE LOOKUP
 		// This ensures named properties take precedence over prototype properties
 		if prop != "" {
-			// Get named item with HTML namespace check
 			items := getCollectionItems(target)
 			for _, n := range items {
-				ns := n.DomSubtree.Namespace
-				if ns != "" && ns != htmlNamespace {
-					continue // Skip non-HTML namespace elements
-				}
-				if n.Attr("id") == prop || n.Attr("name") == prop {
+				if namedMatches(n, prop) {
 					return js.wrapNode(n)
 				}
 			}
@@ -334,15 +337,10 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 			return vm.ToValue(false)
 		}
 
-		// Check named item - only HTML namespace elements
 		if prop != "" {
 			items := getCollectionItems(target)
 			for _, n := range items {
-				ns := n.DomSubtree.Namespace
-				if ns != "" && ns != htmlNamespace {
-					continue // Skip non-HTML namespace elements
-				}
-				if n.Attr("id") == prop || n.Attr("name") == prop {
+				if namedMatches(n, prop) {
 					return vm.ToValue(true)
 				}
 			}
@@ -372,12 +370,18 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 			}
 		}
 
-		// 2. Named properties (id/name attributes)
-		names := getNamedItemKeys(target)
-		for _, name := range names {
-			if !seen[name] {
-				seen[name] = true
-				keys = append(keys, vm.ToValue(name))
+		// 2. Named properties (id/name attributes); HTMLCollection only.
+		isHTMLCollection := false
+		if v := target.Get("__isHTMLCollection"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+			isHTMLCollection = v.ToBoolean()
+		}
+		if isHTMLCollection {
+			names := getNamedItemKeys(target)
+			for _, name := range names {
+				if !seen[name] {
+					seen[name] = true
+					keys = append(keys, vm.ToValue(name))
+				}
 			}
 		}
 
@@ -392,8 +396,11 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 			}
 		}
 
-		// 4. Target's own properties (length, item, etc), filtering internal ones
+		// 4. Target's own properties, filtering internals and WebIDL "length"
 		for _, k := range target.Keys() {
+			if k == "length" {
+				continue
+			}
 			if !strings.HasPrefix(k, "__") && !seen[k] {
 				keys = append(keys, vm.ToValue(k))
 				seen[k] = true
@@ -443,15 +450,10 @@ func (js *JS) wrapCollectionWithProxy(obj *goja.Object) goja.Value {
 			return desc
 		}
 
-		// Check named items - only HTML namespace elements
 		if prop != "" {
 			items := getCollectionItems(target)
 			for _, n := range items {
-				ns := n.DomSubtree.Namespace
-				if ns != "" && ns != htmlNamespace {
-					continue // Skip non-HTML namespace elements
-				}
-				if n.Attr("id") == prop || n.Attr("name") == prop {
+				if namedMatches(n, prop) {
 					desc := vm.NewObject()
 					desc.Set("value", js.wrapNode(n))
 					desc.Set("writable", false)
@@ -1064,6 +1066,59 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 		return goja.Undefined()
 	})
 
+	makeIterator := func(this *goja.Object, kind string) goja.Value {
+		idx := 0
+		iter := vm.NewObject()
+		iter.Set("next", func(call goja.FunctionCall) goja.Value {
+			length := int(this.Get("length").ToInteger())
+			res := vm.NewObject()
+			if idx >= length {
+				res.Set("done", true)
+				res.Set("value", goja.Undefined())
+				return res
+			}
+			val := this.Get(strconv.Itoa(idx))
+			res.Set("done", false)
+			switch kind {
+			case "keys":
+				res.Set("value", vm.ToValue(idx))
+			case "entries":
+				res.Set("value", vm.NewArray(vm.ToValue(idx), val))
+			default:
+				res.Set("value", val)
+			}
+			idx++
+			return res
+		})
+		return iter
+	}
+	nodeListProto.Set("values", func(call goja.FunctionCall) goja.Value {
+		return makeIterator(call.This.ToObject(vm), "values")
+	})
+	nodeListProto.Set("entries", func(call goja.FunctionCall) goja.Value {
+		return makeIterator(call.This.ToObject(vm), "entries")
+	})
+	nodeListProto.Set("keys", func(call goja.FunctionCall) goja.Value {
+		return makeIterator(call.This.ToObject(vm), "keys")
+	})
+
+	// WebIDL iterable<Node> declarations expose Array.prototype methods.
+	if arrProtoVal := vm.Get("Array"); arrProtoVal != nil && !goja.IsUndefined(arrProtoVal) {
+		if arrProto := arrProtoVal.ToObject(vm).Get("prototype"); arrProto != nil && !goja.IsUndefined(arrProto) {
+			arrProtoObj := arrProto.ToObject(vm)
+			for _, name := range []string{"forEach", "keys", "values", "entries"} {
+				if m := arrProtoObj.Get(name); m != nil && !goja.IsUndefined(m) {
+					nodeListProto.Set(name, m)
+				}
+			}
+			if sym, ok := vm.Get("Symbol").ToObject(vm).Get("iterator").(*goja.Symbol); ok {
+				if m := arrProtoObj.GetSymbol(sym); m != nil && !goja.IsUndefined(m) {
+					nodeListProto.SetSymbol(sym, m)
+				}
+			}
+		}
+	}
+
 	htmlCollectionProto := createProto("HTMLCollection", nil)
 	js.initCollection(htmlCollectionProto, false)
 }
@@ -1250,16 +1305,10 @@ func (js *JS) initCollection(proto *goja.Object, isNodeList bool) {
 				}
 				nodeObj := val.ToObject(vm)
 				if node := js.unwrapNode(nodeObj); node != nil {
-					// Only HTML namespace elements contribute named properties
-					ns := node.DomSubtree.Namespace
-					if ns != "" && ns != htmlNamespace {
-						count++
-						continue
-					}
-					if id := node.Attr("id"); id == name {
+					if node.Attr("id") == name {
 						return val
 					}
-					if nameAttr := node.Attr("name"); nameAttr == name {
+					if node.Attr("name") == name && js.elementNamespace(node) == htmlNamespace {
 						return val
 					}
 				}

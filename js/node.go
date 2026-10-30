@@ -420,8 +420,7 @@ func (js *JS) wrapStaticNodeList(ns []*nodes.Node) *goja.Object {
 	vm := js.Runtime
 	obj := vm.NewObject()
 	obj.SetPrototype(js.protos["NodeList"])
-	obj.Set("__list", ns)
-	obj.DefineDataProperty("length", vm.ToValue(len(ns)), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	obj.DefineDataProperty("__list", vm.ToValue(ns), goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
 	for i, n := range ns {
 		obj.DefineDataProperty(strconv.Itoa(i), js.wrapNode(n), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	}
@@ -737,7 +736,13 @@ func (js *JS) addChildNodeMethods(proto *goja.Object) {
 			} else {
 				parent.RemoveChild(n)
 			}
+		} else if node != nil {
+			// `this` was one of the arguments; insert the converted nodes
+			// before the viable next sibling instead.
+			js.checkPreInsertionValidity(parent, node, viableNextSibling, false, false)
+			parent.InsertBefore(node, viableNextSibling)
 		}
+		js.markDirty()
 		return goja.Undefined()
 	})
 
@@ -1071,6 +1076,14 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			if n == nil {
 				return goja.Undefined()
 			}
+			if obj, ok := call.This.(*goja.Object); ok {
+				if cached := obj.Get("__childNodes"); cached != nil && !goja.IsUndefined(cached) {
+					return cached
+				}
+				list := js.wrapLiveNodeList(n)
+				obj.Set("__childNodes", list)
+				return list
+			}
 			return js.wrapLiveNodeList(n)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
@@ -1232,6 +1245,9 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		if n == nil {
 			panic(vm.NewTypeError("Value of 'this' is not a Node"))
 		}
+		if len(call.Arguments) < 2 {
+			panic(vm.NewTypeError("Node.insertBefore requires 2 arguments"))
+		}
 		newArg := call.Argument(0)
 		newNode := js.unwrapNode(newArg)
 		if newNode == nil {
@@ -1244,6 +1260,17 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		refNode := js.unwrapNode(refArg)
 		if !goja.IsNull(refArg) && !goja.IsUndefined(refArg) && refNode == nil {
 			panic(vm.NewTypeError("Argument 2 of Node.insertBefore is not a Node"))
+		}
+		if refNode != nil && refNode == newNode {
+			return newArg
+		}
+		// The DOM pre-insertion algorithm validates the parent and the new
+		// node before checking the reference child.
+		if n.Type() != html.DocumentNode && n.Type() != html.NodeType(11) && n.Type() != html.ElementNode {
+			js.throwDOMException("HierarchyRequestError", "Node cannot be inserted into this parent type")
+		}
+		if newNode.Contains(n) {
+			js.throwDOMException("HierarchyRequestError", "The new child is an ancestor of the parent")
 		}
 		if refNode != nil && refNode.ParentNode() != n {
 			js.throwDOMException("NotFoundError", "Reference node not found in parent")
@@ -1273,6 +1300,9 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		if n == nil {
 			panic(vm.NewTypeError("Value of 'this' is not a Node"))
 		}
+		if len(call.Arguments) < 2 {
+			panic(vm.NewTypeError("Node.replaceChild requires 2 arguments"))
+		}
 		newArg := call.Argument(0)
 		newChild := js.unwrapNode(newArg)
 		if newChild == nil {
@@ -1285,6 +1315,12 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		oldChild := js.unwrapNode(oldArg)
 		if oldChild == nil {
 			panic(vm.NewTypeError("Argument 2 of Node.replaceChild is not a Node"))
+		}
+		if n.Type() != html.DocumentNode && n.Type() != html.NodeType(11) && n.Type() != html.ElementNode {
+			js.throwDOMException("HierarchyRequestError", "Node cannot be replaced in this parent type")
+		}
+		if newChild.Contains(n) {
+			js.throwDOMException("HierarchyRequestError", "The new child is an ancestor of the parent")
 		}
 		if oldChild.ParentNode() != n {
 			js.throwDOMException("NotFoundError", "Old child not found in parent")
@@ -1522,6 +1558,9 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		}
 		deep := call.Argument(0).ToBoolean()
 		clone := js.cloneHTMLNode(n, deep)
+		if doc := n.OwnerDocument(); doc != nil {
+			clone.SetOwner(doc)
+		}
 		js.markSubtreeScriptsExecuted(clone)
 		return js.wrapNode(clone)
 	})

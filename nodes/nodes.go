@@ -714,6 +714,12 @@ func (n *Node) RemoveAttribute(k string) {
 	}
 }
 
+// NotifyAttributeChange reports an upcoming attribute change to the document
+// listener so observers can record the old value.
+func (n *Node) NotifyAttributeChange(key, oldValue string) {
+	n.notifyBeforeAttributeChange(key, oldValue)
+}
+
 // notifyBeforeAttributeChange gives the document listener a chance to capture
 // the previous attribute value before it is replaced or removed.
 func (n *Node) notifyBeforeAttributeChange(key, oldValue string) {
@@ -1181,6 +1187,7 @@ func (n *Node) Clone(deep bool) *Node {
 		Map:           n.Map,
 		NullNamespace: n.NullNamespace,
 		IsCDATA:       n.IsCDATA,
+		Owner:         n.Owner,
 	}
 
 	if deep {
