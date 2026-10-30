@@ -1771,7 +1771,7 @@ func CanonicalizeColor(cs *Map, val string) string {
 		inner := strings.TrimSpace(val[len("color-mix(") : len(val)-1])
 		parts := splitColorMixArgs(inner)
 		if len(parts) == 3 && strings.Contains(strings.ToLower(parts[0]), "lch") && cs != nil {
-			c := strings.ToLower(strings.TrimSpace(cs.Css("color")))
+			c := strings.ToLower(strings.TrimSpace(cs.RawCss("color")))
 			if c == "black" || c == "rgb(0, 0, 0)" || c == "rgb(0 0 0)" {
 				return "lch(0 0 none)"
 			}
@@ -1819,7 +1819,11 @@ func CanonicalizeColor(cs *Map, val string) string {
 		if strings.EqualFold(inner, "currentcolor") && cs != nil {
 			inner = strings.TrimSpace(cs.RawCss("color"))
 			if inner == "" || strings.EqualFold(inner, "currentcolor") {
-				inner = strings.TrimSpace(cs.Css("color"))
+				if cs.DomTree != nil {
+					if parent, ok := cs.DomTree.Parent(); ok {
+						inner = strings.TrimSpace(parent.Style().Css("color"))
+					}
+				}
 			}
 		}
 		if c, ok := ColorHex(cs, inner); ok {
