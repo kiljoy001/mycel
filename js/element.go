@@ -4454,7 +4454,11 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 								return vm.ToValue(c.InnerText())
 							}
 						}
-						if len(opts) > 0 {
+						// Before any explicit selection the first option is
+						// selected by default. Once selectedness has been
+						// materialized (e.g. select.value = "missing") an
+						// empty value means "nothing selected".
+						if len(opts) > 0 && !js.selectHasSelectednessState(n) {
 							c := opts[0]
 							if c.HasAttr("value") {
 								return vm.ToValue(c.Attr("value"))
@@ -4493,14 +4497,14 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 						js.throwDOMException("InvalidStateError", "Cannot set the value of a file input")
 					}
 					if e == "HTMLSelectElement" {
-						for _, c := range n.Children {
-							if c.Data() == "option" {
-								if c.Attr("value") == val {
-									c.SetAttr("selected", "selected")
-								} else {
-									c.RemoveAttribute("selected")
-								}
+						for _, c := range selectOptionList(n) {
+							selected := c.Attr("value") == val
+							if selected {
+								c.SetAttr("selected", "selected")
+							} else {
+								c.RemoveAttribute("selected")
 							}
+							js.setOptionSelectedness(c, selected)
 						}
 					} else if e == "HTMLInputElement" || e == "HTMLTextAreaElement" {
 						js.setInputValue(n, val)

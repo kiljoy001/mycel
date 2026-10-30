@@ -119,6 +119,19 @@ func (js *JS) optionSelectedness(opt *nodes.Node) bool {
 	return false
 }
 
+// selectHasSelectednessState reports whether any option in sel has had its
+// selectedness materialized (by user/script selection or structural changes).
+func (js *JS) selectHasSelectednessState(sel *nodes.Node) bool {
+	js.mu.Lock()
+	defer js.mu.Unlock()
+	for _, o := range selectOptionList(sel) {
+		if _, ok := js.optionSelected[o]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 func (js *JS) setOptionSelectedness(opt *nodes.Node, selected bool) {
 	js.stylesDirty = true
 	if opt == nil {

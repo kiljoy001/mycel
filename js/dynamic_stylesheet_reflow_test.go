@@ -79,7 +79,7 @@ func TestDynamicStyleElementTriggersStyleReflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunString failed: %v", err)
 	}
-	if got := v.String(); got != "true|rgb(1 2 3)" {
+	if got := v.String(); got != "true|rgb(1, 2, 3)" {
 		t.Fatalf("unexpected reflow result: %q", got)
 	}
 }
@@ -106,7 +106,7 @@ func TestDynamicLinkStylesheetTriggersStyleReflow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunString failed: %v", err)
 	}
-	if got := v.String(); got != "rgb(4 5 6)" {
+	if got := v.String(); got != "rgb(4, 5, 6)" {
 		t.Fatalf("link stylesheet reflow mismatch: %q", got)
 	}
 }
@@ -125,7 +125,7 @@ func TestStyleSheetInsertRuleUpdatesComputedStyle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunString failed: %v", err)
 	}
-	if got := v.String(); got != "rgb(7 8 9)" {
+	if got := v.String(); got != "rgb(7, 8, 9)" {
 		t.Fatalf("insertRule did not update computed style: %q", got)
 	}
 }
@@ -145,7 +145,7 @@ func TestClassMutationRecalculatesStyles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunString failed: %v", err)
 	}
-	if got := v.String(); got != "rgb(10 11 12)" {
+	if got := v.String(); got != "rgb(10, 11, 12)" {
 		t.Fatalf("class mutation did not trigger style recalc: %q", got)
 	}
 }
@@ -165,7 +165,7 @@ func TestIDMutationRecalculatesStyles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunString failed: %v", err)
 	}
-	if got := v.String(); got != "rgb(20 21 22)" {
+	if got := v.String(); got != "rgb(20, 21, 22)" {
 		t.Fatalf("id mutation did not trigger style recalc: %q", got)
 	}
 }
@@ -182,7 +182,7 @@ func TestInlineStyleAttributeMutationRecalculatesStyles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("RunString failed: %v", err)
 	}
-	if got := v.String(); got != "rgb(13 14 15)" {
+	if got := v.String(); got != "rgb(13, 14, 15)" {
 		t.Fatalf("inline style attribute mutation did not recalc: %q", got)
 	}
 }

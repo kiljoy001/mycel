@@ -90,13 +90,18 @@ func TestDomBasics(t *testing.T) {
 
 		// Active Element
 		const target = document.getElementById("target");
+		// A plain div is not focusable; only elements with tabindex (or
+		// naturally focusable controls) can become the active element.
+		target.focus();
+		if (document.activeElement === target) throw "non-focusable div became active";
+		target.setAttribute("tabindex", "0");
 		target.focus();
 		if (document.activeElement !== target) throw "activeElement focus fail";
 		target.blur();
 		if (document.activeElement === target) throw "activeElement blur fail";
 
 		// MutationObserver
-		let mutationCount = 0;
+		var mutationCount = 0;
 		const observer = new MutationObserver((mutations) => {
 			mutationCount += mutations.length;
 		});

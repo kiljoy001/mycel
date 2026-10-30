@@ -1296,7 +1296,10 @@ func rangeBoundaryLength(n *nodes.Node) int {
 		return 0
 	}
 	switch n.Type() {
-	case html.TextNode, html.CommentNode, html.NodeType(7), html.NodeType(12):
+	case html.NodeType(7):
+		// ProcessingInstruction stores its character data in the data attribute.
+		return utf16StringLen(n.Attr("data"))
+	case html.TextNode, html.CommentNode, html.NodeType(12):
 		return utf16StringLen(n.Data())
 	default:
 		return len(n.Children)
@@ -2543,7 +2546,11 @@ func appendAllText(b *strings.Builder, n *nodes.Node) {
 		return
 	}
 	if isCharacterDataNode(n) {
-		b.WriteString(n.Data())
+		if n.Type() == html.NodeType(7) {
+			b.WriteString(n.Attr("data"))
+		} else {
+			b.WriteString(n.Data())
+		}
 		return
 	}
 	for _, c := range n.Children {

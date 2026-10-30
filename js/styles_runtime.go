@@ -206,7 +206,7 @@ func (js *JS) collectDocumentStyles(doc *nodes.Node) []string {
 				return
 			}
 			if ct.IsCSS() {
-				if js.isInitialNode(n) || js.loadedStyleLink(n) {
+				if js.isInitialNode(n) || js.loadedStyleLink(n) || !js.delayDynamicResources {
 					csss = append(csss, rewriteCSSURLsAgainst(u, string(buf)))
 				}
 				js.dispatchLinkEvent(n, "load")
@@ -215,7 +215,7 @@ func (js *JS) collectDocumentStyles(doc *nodes.Node) []string {
 			lp := strings.ToLower(u.Path)
 			trimmed := strings.TrimSpace(string(buf))
 			if ct.IsEmpty() && (strings.HasSuffix(lp, ".css") || strings.HasPrefix(trimmed, "/*")) {
-				if js.isInitialNode(n) || js.loadedStyleLink(n) {
+				if js.isInitialNode(n) || js.loadedStyleLink(n) || !js.delayDynamicResources {
 					csss = append(csss, rewriteCSSURLsAgainst(u, string(buf)))
 				}
 				js.dispatchLinkEvent(n, "load")

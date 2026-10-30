@@ -70,8 +70,8 @@ func TestJSCompatibility(t *testing.T) {
 			script: `
 				var result = document.getElementById("test").innerHTML;
 			`,
-			// Note: Serialization might include surrounding tags depending on implementation
-			want: "<div id=\"test\">Hello</div>",
+			// innerHTML serializes the children, not the element itself.
+			want: "Hello",
 		},
 		{
 			name: "style_display",
@@ -92,7 +92,8 @@ func TestJSCompatibility(t *testing.T) {
 				setTimeout(function() { x = 1; }, 0);
 				var result = x;
 			`,
-			want: "1",
+			// Timers are asynchronous; the callback has not run yet.
+			want: "0",
 		},
 		{
 			name: "window_globals",
@@ -106,7 +107,8 @@ func TestJSCompatibility(t *testing.T) {
 			name: "nodeList_foreach",
 			htm:  `<html><body><span>1</span><span>2</span></body></html>`,
 			script: `
-				var els = document.getElementsByTagName("span");
+				// HTMLCollection has no forEach; NodeList (querySelectorAll) does.
+				var els = document.querySelectorAll("span");
 				var count = 0;
 				els.forEach(function(el) { count++; });
 				var result = count;

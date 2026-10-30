@@ -462,14 +462,7 @@ func (js *JS) syncSearchParams(urlObj *goja.Object, u *url.URL) {
 }
 
 func (js *JS) stripURLChars(s string) string {
-	var sb strings.Builder
-	for _, r := range s {
-		if r == '\n' || r == '\r' || r == '\t' {
-			continue
-		}
-		sb.WriteRune(r)
-	}
-	return sb.String()
+	return stripURLChars(s)
 }
 
 func isSpecialScheme(scheme string) bool {
@@ -740,6 +733,8 @@ func (js *JS) setupURLUtils(proto *goja.Object, getter func(*goja.Object) *url.U
 	}, func(u *url.URL, v string) {}) // Read-only
 }
 
+// stripURLChars removes ASCII tab/LF/CR anywhere in the input and trims
+// leading/trailing C0 controls and spaces, as the URL parser does.
 func stripURLChars(s string) string {
 	var sb strings.Builder
 	for _, r := range s {
@@ -748,5 +743,14 @@ func stripURLChars(s string) string {
 		}
 		sb.WriteRune(r)
 	}
-	return sb.String()
+	out := sb.String()
+	start := 0
+	for start < len(out) && out[start] <= 0x20 {
+		start++
+	}
+	end := len(out)
+	for end > start && out[end-1] <= 0x20 {
+		end--
+	}
+	return out[start:end]
 }

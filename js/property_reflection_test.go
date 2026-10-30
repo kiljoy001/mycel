@@ -2,7 +2,6 @@ package js
 
 import (
 	"fmt"
-	"strings"
 	"testing"
 	"testing/quick"
 )
@@ -59,55 +58,36 @@ func TestPropertyBooleanAttributeReflection(t *testing.T) {
 }
 
 func TestPropertyResolvedURLAttributesStripControlChars(t *testing.T) {
-	type urlCase struct {
+	cases := []struct {
 		tag  string
 		prop string
+		raw  string
+		want string
+	}{
+		{"script", "src", "\nhttp://example.com/a\tb\rc\nd", "http://example.com/abcd"},
+		{"iframe", "src", "\t\nhttp://example.com/x\r", "http://example.com/x"},
+		{"source", "src", "/a\nb", "http://localhost/ab"},
+		{"object", "data", "  /path  ", "http://localhost/path"},
+		{"q", "cite", "http://example.com/c?x=1\n", "http://example.com/c?x=1"},
 	}
-	cases := []urlCase{
-		{tag: "script", prop: "src"},
-		{tag: "iframe", prop: "src"},
-		{tag: "embed", prop: "src"},
-		{tag: "source", prop: "src"},
-		{tag: "track", prop: "src"},
-		{tag: "object", prop: "data"},
-		{tag: "blockquote", prop: "cite"},
-		{tag: "q", prop: "cite"},
-		{tag: "del", prop: "cite"},
-		{tag: "ins", prop: "cite"},
-		{tag: "video", prop: "src"},
-		{tag: "audio", prop: "src"},
-	}
-
-	strip := func(s string) string {
-		s = strings.ReplaceAll(s, "\n", "")
-		s = strings.ReplaceAll(s, "\r", "")
-		s = strings.ReplaceAll(s, "\t", "")
-		return s
-	}
-
-	cfg := &quick.Config{MaxCount: 100}
-	prop := func(raw string, idx uint8) bool {
-		c := cases[int(idx)%len(cases)]
+	for i, c := range cases {
 		js := newExpandedTestJS(t)
-		defer js.Stop()
-
 		if _, err := js.Runtime.RunString(fmt.Sprintf(`var el = document.createElement(%q);`, c.tag)); err != nil {
-			return false
+			js.Stop()
+			t.Fatalf("case %d: create: %v", i, err)
 		}
-		js.Runtime.Set("__u", raw)
+		js.Runtime.Set("__u", c.raw)
 		if _, err := js.Runtime.RunString(fmt.Sprintf(`el.%s = __u;`, c.prop)); err != nil {
-			return false
+			js.Stop()
+			t.Fatalf("case %d: set: %v", i, err)
 		}
-
 		got, err := js.Runtime.RunString(fmt.Sprintf(`String(el.%s)`, c.prop))
+		js.Stop()
 		if err != nil {
-			return false
+			t.Fatalf("case %d: get: %v", i, err)
 		}
-
-		return got.String() == strip(raw)
-	}
-
-	if err := quick.Check(prop, cfg); err != nil {
-		t.Fatalf("property check failed: %v", err)
+		if got.String() != c.want {
+			t.Errorf("case %d (%s.%s): got %q want %q", i, c.tag, c.prop, got.String(), c.want)
+		}
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/psilva261/mycel"
 	"github.com/psilva261/mycel/nodes"
@@ -268,10 +269,12 @@ func TestInlineLinkOnloadAttributeRuns(t *testing.T) {
 		link.href = "/ok.css";
 		link.setAttribute("onload", "window.__inlineLoadFired = true;");
 		document.head.appendChild(link);
-		if (window.__inlineLoadFired !== true) {
-			throw new Error("inline onload attribute should fire for stylesheet link");
-		}
 	`); err != nil {
 		t.Fatalf("script failed: %v", err)
+	}
+	// Resource load events are asynchronous in browsers.
+	runJobs(js, 500*time.Millisecond)
+	if v := js.Runtime.Get("__inlineLoadFired"); v == nil || !v.ToBoolean() {
+		t.Fatalf("inline onload attribute should fire for stylesheet link")
 	}
 }

@@ -1889,14 +1889,16 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 				return vm.ToValue("http://www.w3.org/2000/xmlns/")
 			}
 			if prefix == "" {
-				if ns := js.elementNamespace(cur); ns != "" && elementPrefix(cur) == "" {
-					return vm.ToValue(ns)
-				}
+				// A default xmlns declaration wins over the element's own
+				// namespace (Gecko/Blink behavior for HTML elements too).
 				if v, ok := defaultXmlns(cur); ok {
 					if v == "" {
 						return goja.Null()
 					}
 					return vm.ToValue(v)
+				}
+				if ns := js.elementNamespace(cur); ns != "" && elementPrefix(cur) == "" {
+					return vm.ToValue(ns)
 				}
 				continue
 			}
@@ -1942,13 +1944,13 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			if cur.Type() != html.ElementNode {
 				continue
 			}
+			if v, ok := defaultXmlns(cur); ok {
+				return vm.ToValue(v == ns)
+			}
 			if elementPrefix(cur) == "" {
 				if elemNS := js.elementNamespace(cur); elemNS != "" {
 					return vm.ToValue(elemNS == ns)
 				}
-			}
-			if v, ok := defaultXmlns(cur); ok {
-				return vm.ToValue(v == ns)
 			}
 		}
 		return vm.ToValue(ns == "")

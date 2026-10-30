@@ -187,9 +187,11 @@ func (js *JS) saveLocalStorage() {
 		return
 	}
 
+	// The C libtab rejects typed columns through AddRow; store the encrypted
+	// payload (with its "encrypted:" prefix) in an untyped cell instead.
 	cols := []libtab.Column{
 		{Name: "key"},
-		{Name: "value", Type: "ENCRYPTED"},
+		{Name: "value"},
 	}
 	table := libtab.Create(path, "localstorage", cols)
 
@@ -199,10 +201,12 @@ func (js *JS) saveLocalStorage() {
 			log.Errorf("saveLocalStorage: failed to encrypt value for key %q: %v", k, err)
 			continue
 		}
-		_, _ = table.AddRow(map[string]string{
+		if _, err := table.AddRow(map[string]string{
 			"key":   k,
 			"value": encVal,
-		})
+		}); err != nil {
+			log.Errorf("saveLocalStorage: add row for %q: %v", k, err)
+		}
 	}
 
 	if err := table.Commit(); err != nil {

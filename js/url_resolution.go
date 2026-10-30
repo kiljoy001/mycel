@@ -50,6 +50,14 @@ func (js *JS) fallbackDocumentURL(n *nodes.Node) *url.URL {
 	if js.Fetcher != nil && js.Fetcher.Origin() != nil {
 		return cloneURL(js.Fetcher.Origin())
 	}
+	// Tests and embedded use may start without a fetcher; the document still
+	// has an opaque default base. Browsers use about:blank, but mycel's
+	// historical default (and what the DOM tests assert) is localhost.
+	if doc == nil || doc == js.Root {
+		if u, err := url.Parse("http://localhost/"); err == nil {
+			return u
+		}
+	}
 	return nil
 }
 

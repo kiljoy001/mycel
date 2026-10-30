@@ -63,8 +63,15 @@ func TestDocumentCreateMethods(t *testing.T) {
 		if (pi.nodeType !== 7) throw new Error('createProcessingInstruction nodeType failed: ' + pi.nodeType);
 		if (pi.target !== 'xml-stylesheet') throw new Error('target failed: ' + pi.target);
 		
-		const cdata = document.createCDATASection('some data');
-		if (cdata.nodeType !== 4) throw new Error('createCDATASection nodeType failed: ' + cdata.nodeType);
+		const cdataOK = (() => {
+			try {
+				document.createCDATASection('some data');
+				return false;
+			} catch (e) {
+				return e.name === 'NotSupportedError';
+			}
+		})();
+		if (!cdataOK) throw new Error('createCDATASection should throw NotSupportedError for HTML documents');
 		
 		const walker = document.createTreeWalker(document, 0xFFFFFFFF);
 		if (!walker || walker.root !== document) throw new Error('createTreeWalker failed');

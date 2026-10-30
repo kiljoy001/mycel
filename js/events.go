@@ -1233,7 +1233,8 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 		vm.ToValue(func(call goja.FunctionCall) goja.Value { return goja.Null() }), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 	setupCtor := func(name string, proto *goja.Object) {
 		ctor := vm.ToValue(js.eventConstructor(name, proto)).ToObject(vm)
-		ctor.DefineDataProperty("length", vm.ToValue(1), goja.FLAG_FALSE, goja.FLAG_FALSE, goja.FLAG_TRUE)
+		// Function length is { writable: false, configurable: true, enumerable: false }.
+		ctor.DefineDataProperty("length", vm.ToValue(1), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_FALSE)
 		ctor.Set("prototype", proto)
 		proto.Set("constructor", ctor)
 		vm.Set(name, ctor)
@@ -1263,8 +1264,7 @@ func (js *JS) initEventPrototypes(createProto func(string, *goja.Object) *goja.O
 		var f = function TextEvent() { throw new TypeError("Illegal constructor"); };
 		f.prototype = p;
 		p.constructor = f;
-		TextEvent = f;
-		window.TextEvent = f;
+		globalThis.TextEvent = f;
 	})();`); err != nil {
 		log.Errorf("TextEvent constructor setup failed: %v", err)
 	}

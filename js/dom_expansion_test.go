@@ -42,14 +42,16 @@ func TestDOMExpansion(t *testing.T) {
 	if box == nil {
 		t.Fatalf("could not find box div")
 	}
-	box.Rectangular = mockRect{r: image.Rect(10, 20, 110, 70)}
-
 	js, _, _, err := Start(nil, nt)
 	if err != nil {
 		t.Fatal(err)
 	}
 	js.Width = 1024
 	js.Height = 768
+	// Start (and the browser layout hook) computes real geometry for the
+	// tree; install the deterministic mock afterwards for this API test.
+	js.layoutDirty = false
+	box.Rectangular = mockRect{r: image.Rect(10, 20, 110, 70)}
 
 	scripts := []string{
 		`

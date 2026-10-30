@@ -103,8 +103,8 @@ func TestAdvancedDom(t *testing.T) {
 		p.addEventListener("test", function(e) {
 			var path = e.composedPath();
 			window.pathLen = path.length;
-			// path should be at least [p, body, html, document]
-			window.pathOk = path.length >= 2 && path[0] === p && path[path.length-1] === document;
+			// Chromium's path is [p, body, html, document, window].
+			window.pathOk = path.length >= 3 && path[0] === p && path[path.length-1] === window;
 		}, { bubbles: true });
 
 		// Trigger event from JS
