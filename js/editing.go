@@ -118,7 +118,7 @@ func (js *JS) initSelectionEditing() {
 			rObj.Set("__startOffset", anchorOffset)
 			rObj.Set("__endContainer", focus)
 			rObj.Set("__endOffset", focusOffset)
-			js.registerActiveRange(rObj)
+			js.registerActiveRange(rObj, true)
 			this.Set("__ranges", vm.ToValue([]goja.Value{rObj}))
 			return goja.Undefined()
 		})

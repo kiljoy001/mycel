@@ -1653,9 +1653,12 @@ func (js *JS) processMetaInsertion(n *nodes.Node) {
 }
 
 // registerActiveRange adds r to the set of live ranges adjusted on mutations.
-func (js *JS) registerActiveRange(r *goja.Object) {
+func (js *JS) registerActiveRange(r *goja.Object, selection bool) {
 	if r == nil {
 		return
+	}
+	if selection {
+		r.Set("__isSelectionRange", true)
 	}
 	js.mu.Lock()
 	js.activeRanges = append(js.activeRanges, r)

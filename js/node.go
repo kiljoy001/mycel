@@ -1235,13 +1235,25 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		if parent.Type() == html.DocumentNode {
 			js.checkPreInsertionValidity(parent, newNode, refNode, false, false)
 		}
-		_ = newNode.ParentNode()
+		oldParent := newNode.ParentNode()
+		oldIndex := -1
+		if oldParent != nil {
+			for i, c := range oldParent.Children {
+				if c == newNode {
+					oldIndex = i
+					break
+				}
+			}
+		}
 		wasConnected := js.isConnectedNode(newNode)
 		oldDoc := newNode.OwnerDocument()
 		js.applyDeclarativeShadowRoots(newNode)
+		selReplacement, selFlags := js.captureMoveSelection(newNode, oldParent, oldIndex)
 		js.beginAtomicMove()
 		parent.InsertBefore(newNode, refNode)
 		js.endAtomicMove()
+		js.applyMoveSelection(selFlags, selReplacement, newNode)
+		js.normalizeSelectionRanges()
 		if js.focusedNode != nil && nodeContains(newNode, js.focusedNode) {
 			js.refreshFocusMarkers()
 			focused := js.focusedNode
@@ -2776,7 +2788,7 @@ func (js *JS) initSelectionPrototype(createProto func(string, *goja.Object) *goj
 			if proto, ok := js.protos["Range"]; ok {
 				rObj.SetPrototype(proto)
 			}
-			js.registerActiveRange(rObj)
+			js.registerActiveRange(rObj, true)
 			rList = append(rList, rObj)
 		}
 		rObj.Set("__endContainer", node)
@@ -2797,7 +2809,7 @@ func (js *JS) initSelectionPrototype(createProto func(string, *goja.Object) *goj
 		rObj.Set("__startOffset", offset)
 		rObj.Set("__endContainer", node)
 		rObj.Set("__endOffset", offset)
-		js.registerActiveRange(rObj)
+		js.registerActiveRange(rObj, true)
 		this.Set("__ranges", vm.ToValue([]goja.Value{rObj}))
 		return goja.Undefined()
 	})
@@ -2817,7 +2829,7 @@ func (js *JS) initSelectionPrototype(createProto func(string, *goja.Object) *goj
 		rObj.Set("__startOffset", 0)
 		rObj.Set("__endContainer", nVal)
 		rObj.Set("__endOffset", len(n.Children))
-		js.registerActiveRange(rObj)
+		js.registerActiveRange(rObj, true)
 		this.Set("__ranges", vm.ToValue([]goja.Value{rObj}))
 		return goja.Undefined()
 	})
@@ -2935,5 +2947,134 @@ func (js *JS) defineDocumentLocation(obj *goja.Object, n *nodes.Node) {
 	setterObj.DefineDataProperty("length", vm.ToValue(1), goja.FLAG_FALSE, goja.FLAG_TRUE, goja.FLAG_FALSE)
 	if err := obj.DefineAccessorProperty("location", getterVal, setterVal, goja.FLAG_FALSE, goja.FLAG_TRUE); err != nil {
 		return
+	}
+}
+
+// firstTextDescendant returns the first meaningful text node inside n.
+func firstTextDescendant(n *nodes.Node) *nodes.Node {
+	if n == nil {
+		return nil
+	}
+	if n.Type() == html.TextNode || n.Type() == html.NodeType(12) {
+		if strings.TrimSpace(n.Data()) == "" {
+			return nil
+		}
+		return n
+	}
+	for _, c := range n.Children {
+		if t := firstTextDescendant(c); t != nil {
+			return t
+		}
+	}
+	return nil
+}
+
+type moveSelectionFlag struct {
+	r          *goja.Object
+	start, end bool
+}
+
+// captureMoveSelection records selection/range boundaries that lie inside the
+// node being moved, and the position they should snap to.
+func (js *JS) captureMoveSelection(moved, oldParent *nodes.Node, oldIndex int) (*nodes.Node, []moveSelectionFlag) {
+	if moved == nil || oldParent == nil {
+		return nil, nil
+	}
+	var replacement *nodes.Node
+	for prev := moved.PrevSibling(); prev != nil; prev = prev.PrevSibling() {
+		if t := firstTextDescendant(prev); t != nil {
+			replacement = t
+			break
+		}
+	}
+	if replacement == nil {
+		for next := moved.NextSibling(); next != nil; next = next.NextSibling() {
+			if t := firstTextDescendant(next); t != nil {
+				replacement = t
+				break
+			}
+		}
+	}
+	if replacement == nil {
+		replacement = firstTextDescendant(oldParent)
+	}
+	if replacement == nil {
+		return nil, nil
+	}
+	js.mu.Lock()
+	ranges := make([]*goja.Object, len(js.activeRanges))
+	copy(ranges, js.activeRanges)
+	js.mu.Unlock()
+	var flags []moveSelectionFlag
+	for _, r := range ranges {
+		if m := r.Get("__isSelectionRange"); m == nil || goja.IsUndefined(m) || !m.ToBoolean() {
+			continue
+		}
+		startC := js.unwrapNode(r.Get("__startContainer"))
+		endC := js.unwrapNode(r.Get("__endContainer"))
+		startOff := int(r.Get("__startOffset").ToInteger())
+		endOff := int(r.Get("__endOffset").ToInteger())
+		startIn := (startC != nil && js.isDescendantOrSelf(startC, moved)) || (startC == oldParent && oldIndex >= 0 && startOff == oldIndex)
+		endIn := (endC != nil && js.isDescendantOrSelf(endC, moved)) || (endC == oldParent && oldIndex >= 0 && endOff == oldIndex)
+		if startIn || endIn {
+			flags = append(flags, moveSelectionFlag{r: r, start: startIn, end: endIn})
+		}
+	}
+	return replacement, flags
+}
+
+func (js *JS) applyMoveSelection(flags []moveSelectionFlag, replacement, moved *nodes.Node) {
+	if replacement == nil {
+		return
+	}
+	nodeVal := js.wrapNode(replacement)
+	for _, f := range flags {
+		if f.start {
+			f.r.Set("__startContainer", nodeVal)
+			f.r.Set("__startOffset", 0)
+		}
+		if f.end {
+			f.r.Set("__endContainer", nodeVal)
+			f.r.Set("__endOffset", 0)
+		}
+		startC := js.unwrapNode(f.r.Get("__startContainer"))
+		endC := js.unwrapNode(f.r.Get("__endContainer"))
+		startOff := int(f.r.Get("__startOffset").ToInteger())
+		endOff := int(f.r.Get("__endOffset").ToInteger())
+		collapse := startC != nil && endC != nil && compareBoundaryPoint(startC, startOff, endC, endOff) > 0
+		if !collapse && f.end && !f.start && moved != nil && startC != nil {
+			if moved.ParentNode() == startC || compareBoundaryPoint(moved, 0, startC, startOff) < 0 {
+				collapse = true
+			}
+		}
+		if collapse {
+			f.r.Set("__startContainer", f.r.Get("__endContainer"))
+			f.r.Set("__startOffset", endOff)
+		}
+	}
+}
+
+// normalizeSelectionRanges collapses inverted selection ranges onto their
+// later boundary, matching the selection range normalisation step.
+func (js *JS) normalizeSelectionRanges() {
+	js.mu.Lock()
+	ranges := make([]*goja.Object, len(js.activeRanges))
+	copy(ranges, js.activeRanges)
+	js.mu.Unlock()
+	for _, r := range ranges {
+		if m := r.Get("__isSelectionRange"); m == nil || goja.IsUndefined(m) || !m.ToBoolean() {
+			continue
+		}
+		startC := js.unwrapNode(r.Get("__startContainer"))
+		endC := js.unwrapNode(r.Get("__endContainer"))
+		if startC == nil || endC == nil {
+			continue
+		}
+		startOff := int(r.Get("__startOffset").ToInteger())
+		endOff := int(r.Get("__endOffset").ToInteger())
+		if compareBoundaryPoint(startC, startOff, endC, endOff) > 0 {
+			r.Set("__endContainer", r.Get("__startContainer"))
+			r.Set("__endOffset", startOff)
+		}
 	}
 }
