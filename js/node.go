@@ -2744,6 +2744,15 @@ func (js *JS) initSelectionPrototype(createProto func(string, *goja.Object) *goj
 		if rangesVal != nil && !goja.IsUndefined(rangesVal) {
 			rList = rangesVal.Export().([]goja.Value)
 		}
+		rObj := newRange.ToObject(vm)
+		startC := js.unwrapNode(rObj.Get("__startContainer"))
+		endC := js.unwrapNode(rObj.Get("__endContainer"))
+		if startC == nil || endC == nil || !nodeConnectedToDocument(startC) || !nodeConnectedToDocument(endC) {
+			return goja.Undefined()
+		}
+		if !js.nodeInSelectionDocument(startC) || !js.nodeInSelectionDocument(endC) {
+			return goja.Undefined()
+		}
 		if len(rList) > 0 {
 			return goja.Undefined()
 		}
@@ -3085,4 +3094,27 @@ func (js *JS) normalizeSelectionRanges() {
 			r.Set("__endOffset", startOff)
 		}
 	}
+}
+
+// nodeInSelectionDocument reports whether x belongs to the document that owns
+// the selection (shadow trees included, other documents excluded).
+func (js *JS) nodeInSelectionDocument(x *nodes.Node) bool {
+	rootOf := func(v *nodes.Node) *nodes.Node {
+		for v.ParentNode() != nil {
+			v = v.ParentNode()
+		}
+		return v
+	}
+	r := rootOf(x)
+	for r != nil {
+		if r == js.Root {
+			return true
+		}
+		if r.IsShadowRoot() && r.ShadowHost != nil {
+			r = rootOf(r.ShadowHost)
+			continue
+		}
+		return false
+	}
+	return false
 }

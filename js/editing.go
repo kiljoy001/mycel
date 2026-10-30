@@ -105,11 +105,35 @@ func (js *JS) initSelectionEditing() {
 			return goja.Undefined()
 		})
 		proto.Set("setBaseAndExtent", func(call goja.FunctionCall) goja.Value {
+			if len(call.Arguments) < 4 {
+				panic(vm.NewTypeError("setBaseAndExtent requires four arguments"))
+			}
 			anchor := call.Argument(0)
 			anchorOffset := call.Argument(1)
 			focus := call.Argument(2)
 			focusOffset := call.Argument(3)
 			this := call.This.ToObject(vm)
+			anchorNode := js.unwrapNode(anchor)
+			focusNode := js.unwrapNode(focus)
+			if anchorNode == nil || focusNode == nil {
+				panic(vm.NewTypeError("setBaseAndExtent requires nodes"))
+			}
+			checkOffset := func(n *nodes.Node, off goja.Value) {
+				i := int(off.ToInteger())
+				limit := len(n.Children)
+				if n.Type() == html.TextNode || n.Type() == html.NodeType(12) || n.Type() == html.CommentNode {
+					limit = len([]rune(n.Data()))
+				}
+				if i < 0 || i > limit {
+					js.throwDOMException("IndexSizeError", "offset is outside the node")
+				}
+			}
+			checkOffset(anchorNode, anchorOffset)
+			checkOffset(focusNode, focusOffset)
+			if !js.nodeInSelectionDocument(anchorNode) || !js.nodeInSelectionDocument(focusNode) {
+				this.Set("__ranges", vm.ToValue([]goja.Value{}))
+				return goja.Undefined()
+			}
 			rObj := vm.NewObject()
 			if p, ok := js.protos["Range"]; ok {
 				rObj.SetPrototype(p)
