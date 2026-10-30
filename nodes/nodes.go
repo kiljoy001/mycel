@@ -642,6 +642,9 @@ func (n *Node) ContentSize(prop string) (float64, bool) {
 }
 
 func (n *Node) Attr(k string) string {
+	if n == nil || n.DomSubtree == nil {
+		return ""
+	}
 	for _, a := range n.DomSubtree.Attr {
 		if a.Namespace == "" && a.Key == k {
 			return a.Val

@@ -112,6 +112,16 @@ func createFlexNode(n *nodes.Node) *flex.Node {
 			ws := n.Style().WhiteSpace()
 			txt := n.ContentString(ws == "pre")
 			if strings.TrimSpace(txt) == "" && ws != "pre" {
+				// A collapsed whitespace run between inline boxes is still one
+				// visible word separator. Keeping a zero width here glues
+				// adjacent inline elements together ("one" + " " + "two").
+				if inlineWhitespaceRun(n) {
+					if font := n.Font(); font != nil {
+						if w := font.StringWidth(" "); w > 0 {
+							return flex.Size{Width: float32(w), Height: 0}
+						}
+					}
+				}
 				return flex.Size{Width: 0, Height: 0}
 			}
 
@@ -358,6 +368,38 @@ func applyStyles(n *nodes.Node, fn *flex.Node) {
 	}
 	if maxH, err := n.CssPx("max-height"); err == nil {
 		fn.StyleSetMaxHeight(float32(maxH))
+	}
+
+	// Box model spacing. Yoga positions children using margins and offsets the
+	// content box by padding, so both are needed for inline gaps (e.g. HN's
+	// .hnname margin) and cell/table spacing.
+	edges := []struct {
+		prop string
+		edge flex.Edge
+	}{
+		{"margin-left", flex.EdgeLeft},
+		{"margin-top", flex.EdgeTop},
+		{"margin-right", flex.EdgeRight},
+		{"margin-bottom", flex.EdgeBottom},
+	}
+	for _, e := range edges {
+		if v, err := n.CssPx(e.prop); err == nil {
+			fn.StyleSetMargin(e.edge, float32(v))
+		}
+	}
+	paddings := []struct {
+		prop string
+		edge flex.Edge
+	}{
+		{"padding-left", flex.EdgeLeft},
+		{"padding-top", flex.EdgeTop},
+		{"padding-right", flex.EdgeRight},
+		{"padding-bottom", flex.EdgeBottom},
+	}
+	for _, e := range paddings {
+		if v, err := n.CssPx(e.prop); err == nil {
+			fn.StyleSetPadding(e.edge, float32(v))
+		}
 	}
 
 	// Aspect Ratio
@@ -678,6 +720,39 @@ const (
 // isInlineLevel returns true if a node is inline-level per CSS spec.
 // Text nodes are always inline. Elements are inline if their display is
 // inline/inline-block/inline-flex, or if they are known inline HTML tags.
+// inlineWhitespaceRun reports whether a whitespace-only text node is part of
+// an inline run (as opposed to indentation between block boxes).
+func inlineWhitespaceRun(n *nodes.Node) bool {
+	if n == nil || n.Type() != html.TextNode {
+		return false
+	}
+	for s := n.PrevSibling(); s != nil; s = s.PrevSibling() {
+		if s.Type() == html.CommentNode {
+			continue
+		}
+		if s.Type() == html.TextNode && strings.TrimSpace(s.Text) == "" {
+			continue
+		}
+		if isInlineLevel(s) {
+			return true
+		}
+		break
+	}
+	for s := n.NextSibling(); s != nil; s = s.NextSibling() {
+		if s.Type() == html.CommentNode {
+			continue
+		}
+		if s.Type() == html.TextNode && strings.TrimSpace(s.Text) == "" {
+			continue
+		}
+		if isInlineLevel(s) {
+			return true
+		}
+		break
+	}
+	return false
+}
+
 func isInlineLevel(n *nodes.Node) bool {
 	if n.Type() == html.TextNode {
 		return true

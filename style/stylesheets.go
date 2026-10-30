@@ -1249,13 +1249,15 @@ func NewMap(n *html.Node) Map {
 			}
 
 			s.Declarations[a.Key] = Declaration{
-				Prop: a.Key,
-				Val:  v,
+				Prop:        a.Key,
+				Val:         v,
+				Specificity: [3]int{0, 0, 1},
 			}
 		} else if a.Key == "bgcolor" {
 			s.Declarations["background-color"] = Declaration{
-				Prop: "background-color",
-				Val:  a.Val,
+				Prop:        "background-color",
+				Val:         a.Val,
+				Specificity: [3]int{0, 0, 1},
 			}
 		} else if a.Key == "align" {
 			// Presentational align attribute on td, th, div, p, etc.
@@ -1264,8 +1266,15 @@ func NewMap(n *html.Node) Map {
 				val = "center"
 			}
 			s.Declarations["text-align"] = Declaration{
-				Prop: "text-align",
-				Val:  val,
+				Prop:        "text-align",
+				Val:         val,
+				Specificity: [3]int{0, 0, 1},
+			}
+		} else if a.Key == "valign" {
+			s.Declarations["vertical-align"] = Declaration{
+				Prop:        "vertical-align",
+				Val:         a.Val,
+				Specificity: [3]int{0, 0, 1},
 			}
 		}
 	}
@@ -2817,8 +2826,32 @@ func (cs Map) TextShadow() string {
 	return ""
 }
 
+func (cs Map) attrHint(name string) string {
+	if cs.DomTree == nil {
+		return ""
+	}
+	el, ok := cs.DomTree.(interface{ Attr(string) string })
+	if !ok {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(el.Attr(name)))
+}
+
 func (cs Map) TextAlign() duit.Halign {
 	val := cs.Css("text-align")
+	if _, own := cs.Declarations["text-align"]; !own {
+		// Presentational hint: align="left|center|right|justify". It applies
+		// to the element itself and overrides inherited values (e.g. a td
+		// with align=right inside <center>).
+		switch cs.attrHint("align") {
+		case "left":
+			return duit.HalignLeft
+		case "center":
+			return duit.HalignMiddle
+		case "right":
+			return duit.HalignRight
+		}
+	}
 	switch val {
 	case "center":
 		return duit.HalignMiddle
@@ -2831,6 +2864,15 @@ func (cs Map) TextAlign() duit.Halign {
 
 func (cs Map) VerticalAlign() duit.Valign {
 	val := cs.Css("vertical-align")
+	if _, own := cs.Declarations["vertical-align"]; !own {
+		// Presentational hint: valign="top|middle|bottom|baseline".
+		switch cs.attrHint("valign") {
+		case "middle", "center":
+			return duit.ValignMiddle
+		case "bottom":
+			return duit.ValignBottom
+		}
+	}
 	switch val {
 	case "middle":
 		return duit.ValignMiddle
@@ -3316,6 +3358,11 @@ func ParseLength(cs *Map, l string) (f float64, unit string, err error) {
 							h = fs
 						}
 					}
+				}
+				if h <= 0 {
+					// Synthetic nodes (e.g. a wrapper around <body>) have no
+					// DOM element to read the root font size from.
+					h = FontBaseSize
 				}
 				f *= h
 			}
@@ -5378,8 +5425,10 @@ func replaceDynamicPseudos(v string) string {
 		v = strings.ReplaceAll(v, ":"+name, "[data-mycel-pc-"+name+"]")
 	}
 	v = strings.ReplaceAll(v, ":-webkit-autofill", "[data-mycel-pc-autofill]")
-	v = strings.ReplaceAll(v, ":any-link", "[data-mycel-pc-link]")
-	v = strings.ReplaceAll(v, ":link", "[data-mycel-pc-link]")
+	// cascadia implements :link natively (any element with an href), while
+	// :any-link is not understood, so lower it to :link. Rewriting :link to
+	// an attribute marker would disable author styles on ordinary links.
+	v = strings.ReplaceAll(v, ":any-link", ":link")
 	v = regexp.MustCompile(`(?i):dir\(\s*(ltr|rtl)\s*\)`).ReplaceAllString(v, "[data-mycel-dir-$1]")
 	v = strings.ReplaceAll(v, ":focus-visible", "[data-mycel-focus]")
 	v = strings.ReplaceAll(v, ":focus-within", "[data-mycel-focus-within]")

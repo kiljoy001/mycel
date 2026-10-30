@@ -42,20 +42,20 @@ var (
 //	cmd-c, copy text
 //	\n, like button1 click, calls the Click function
 type Label struct {
-	Text           string                // Text to draw
-	Font           *draw.Font            `json:"-"` // For drawing text.
-	Click          func() (e duit.Event) `json:"-"` // Called on button1 click.
-	Selected       bool
-	WhiteSpace     string      // "normal", "pre", "nowrap"
-	Halign         duit.Halign // Horizontal alignment of text within the available width
-	LineHeight     float64     // CSS line-height multiplier (0 = default 1.2)
-	LetterSpacing  int         // Extra pixels between characters (0 = normal)
-	WordSpacing    int         // Extra pixels between words (0 = normal)
-	Underline      bool        // text-decoration: underline
-	LineThrough    bool        // text-decoration: line-through
-	Overline       bool        // text-decoration: overline
+	Text            string                // Text to draw
+	Font            *draw.Font            `json:"-"` // For drawing text.
+	Click           func() (e duit.Event) `json:"-"` // Called on button1 click.
+	Selected        bool
+	WhiteSpace      string      // "normal", "pre", "nowrap"
+	Halign          duit.Halign // Horizontal alignment of text within the available width
+	LineHeight      float64     // CSS line-height multiplier (0 = default 1.2)
+	LetterSpacing   int         // Extra pixels between characters (0 = normal)
+	WordSpacing     int         // Extra pixels between words (0 = normal)
+	Underline       bool        // text-decoration: underline
+	LineThrough     bool        // text-decoration: line-through
+	Overline        bool        // text-decoration: overline
 	DecorationColor *draw.Image `json:"-"` // color for text decoration lines
-	TextIndent     int         // CSS text-indent: offset for first line in pixels
+	TextIndent      int         // CSS text-indent: offset for first line in pixels
 
 	orig  image.Point
 	size  image.Point

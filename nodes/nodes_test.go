@@ -461,3 +461,47 @@ func TestRenderedChildrenShadowAndSlots(t *testing.T) {
 		t.Fatalf("expected fallback text node, got %d children", len(rendered))
 	}
 }
+
+func TestRemWithSyntheticRoot(t *testing.T) {
+	buf := strings.NewReader(`<body style="width: 1rem; font-size: 20px;"><p style="width: 2rem">x</p></body>`)
+	doc, err := html.Parse(buf)
+	if err != nil {
+		t.Fatalf("%v", err)
+	}
+	var body *html.Node
+	var find func(*html.Node)
+	find = func(n *html.Node) {
+		if n.Type == html.ElementNode && n.Data == "body" {
+			body = n
+			return
+		}
+		for c := n.FirstChild; c != nil; c = c.NextSibling {
+			find(c)
+		}
+	}
+	find(doc)
+	if body == nil {
+		t.Fatal("no body")
+	}
+
+	// NewNodeTree is rooted at <body> with a synthetic wrapper node, so
+	// rem resolution has to cope with a root that has no DOM element.
+	nt := NewNodeTree(body, style.Map{}, make(map[*html.Node]style.Map), &Node{})
+	if w := nt.Style().Width(); w <= 0 {
+		t.Fatalf("body width: %v", w)
+	}
+	ps, err := nt.Query("p")
+	if err != nil || len(ps) == 0 {
+		t.Fatalf("p not found: %v", err)
+	}
+	if w := ps[0].Style().Width(); w <= 0 {
+		t.Fatalf("p width: %v", w)
+	}
+}
+
+func TestAttrWithoutDomNode(t *testing.T) {
+	n := &Node{}
+	if got := n.Attr("style"); got != "" {
+		t.Fatalf("attr: %q", got)
+	}
+}

@@ -12,6 +12,7 @@ import (
 )
 
 var colorCache = make(map[draw.Color]*draw.Image)
+var backgroundImageCache = make(map[string]*draw.Image)
 var fetcher mycel.Fetcher
 
 func ClearColorCache() {
@@ -19,6 +20,28 @@ func ClearColorCache() {
 		img.Free()
 	}
 	colorCache = make(map[draw.Color]*draw.Image)
+	for _, img := range backgroundImageCache {
+		img.Free()
+	}
+	backgroundImageCache = make(map[string]*draw.Image)
+}
+
+// colorImage returns a cached 1-color draw image. Reusing these avoids
+// allocating (and leaking) an image on every layout/draw pass.
+func colorImage(c draw.Color) *draw.Image {
+	if i, ok := colorCache[c]; ok {
+		return i
+	}
+	if dui == nil {
+		return nil
+	}
+	i, err := dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, c)
+	if err != nil {
+		log.Errorf("alloc img: %v", err)
+		return nil
+	}
+	colorCache[c] = i
+	return i
 }
 
 func SetFetcher(f mycel.Fetcher) {
@@ -50,14 +73,10 @@ func (cs Map) BoxBackground() (i *draw.Image, err error) {
 
 	i, ok = colorCache[bgColor]
 	if !ok {
-		if dui == nil {
+		i = colorImage(bgColor)
+		if i == nil {
 			return nil, nil
 		}
-		i, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, bgColor)
-		if err != nil {
-			return nil, fmt.Errorf("alloc img: %w", err)
-		}
-		colorCache[bgColor] = i
 	}
 	return i, nil
 }
@@ -88,19 +107,13 @@ func (cs Map) BackgroundColor() (c draw.Color, ok bool) {
 }
 
 // BackgroundGradient is a stub implemention right now (TODO: real gradient images)
-func (cs Map) BackgroundGradient() (img *draw.Image) {
-	var err error
+func (cs Map) BackgroundGradient() *draw.Image {
 	c, ok := cs.backgroundGradient()
 	if !ok {
-		return
+		return nil
 	}
 	// Small solid image for now representing the gradient
-	img, err = dui.Display.AllocImage(image.Rect(0, 0, 10, 10), draw.ARGB32, true, c)
-	if err != nil {
-		log.Errorf("alloc img: %v", err)
-		img = nil
-	}
-	return
+	return colorImage(c)
 }
 
 func (cs Map) backgroundGradient() (c draw.Color, ok bool) {
@@ -219,7 +232,6 @@ func backgroundImageUrl(decl Declaration) (url string, ok bool) {
 		imgUrl = imgUrl[:to]
 		return imgUrl, true
 	} else {
-		log.Printf("bg img: missing ( or ) '%+v'", v)
 		return
 	}
 }
@@ -233,18 +245,25 @@ func (cs Map) backgroundImage() (i *draw.Image) {
 	if ok {
 		imgUrl, ok := backgroundImageUrl(decl)
 		if !ok {
-			log.Printf("bg img not ok")
 			return
 		}
 
 		w := cs.Width()
 		h := cs.Height()
 
+		key := fmt.Sprintf("%s|%d|%d", imgUrl, w, h)
+		if cached, ok := backgroundImageCache[key]; ok {
+			return cached
+		}
+
 		var err error
 		i, err = img.Load(dui, fetcher, imgUrl, 0, w, h, true)
 		if err != nil {
 			log.Errorf("bg img load %v: %v", imgUrl, err)
 			return
+		}
+		if i != nil && dui != nil {
+			backgroundImageCache[key] = i
 		}
 	}
 	return
