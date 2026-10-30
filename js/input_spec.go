@@ -700,7 +700,7 @@ func (js *JS) inputValue(n *nodes.Node) string {
 	}
 	tag := strings.ToLower(n.Data())
 	if tag == "textarea" {
-		return n.InnerText()
+		return normalizeTextareaValue(textareaText(n))
 	}
 	typ := inputType(n)
 	if typ == "file" {
@@ -729,7 +729,11 @@ func (js *JS) setInputValue(n *nodes.Node, val string) {
 	if js.inputValues == nil {
 		js.inputValues = make(map[*nodes.Node]string)
 	}
-	js.inputValues[n] = sanitizeInputValueNode(n, val)
+	if strings.EqualFold(n.Data(), "textarea") {
+		js.inputValues[n] = normalizeTextareaValue(val)
+	} else {
+		js.inputValues[n] = sanitizeInputValueNode(n, val)
+	}
 	js.stylesDirty = true
 }
 
@@ -969,4 +973,25 @@ func (js *JS) requestFormReset(form *nodes.Node) {
 		return
 	}
 	js.resetForm(form)
+}
+
+// textareaText returns the text content of child text nodes, excluding
+// comments and element markup, as used by textarea defaultValue/value.
+func textareaText(n *nodes.Node) string {
+	if n == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, c := range n.Children {
+		switch c.Type() {
+		case html.TextNode, html.NodeType(12):
+			b.WriteString(c.Data())
+		}
+	}
+	return b.String()
+}
+
+func normalizeTextareaValue(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return strings.ReplaceAll(s, "\r", "\n")
 }

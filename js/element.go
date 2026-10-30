@@ -4477,6 +4477,9 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					}
 					arg := call.Argument(0)
 					val := arg.String()
+					if e == "HTMLTextAreaElement" && goja.IsNull(arg) {
+						val = ""
+					}
 					if e == "HTMLInputElement" && inputType(n) == "file" {
 						if goja.IsNull(arg) || (arg != nil && !goja.IsUndefined(arg) && arg.Export() == "") {
 							js.setInputValue(n, "")
@@ -4583,13 +4586,26 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 		}
 		if e == "HTMLTextAreaElement" {
+			proto.DefineAccessorProperty("type",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					return vm.ToValue("textarea")
+				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+			proto.DefineAccessorProperty("textLength",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n == nil {
+						return vm.ToValue(0)
+					}
+					return vm.ToValue(utf16StringLen(js.inputValue(n)))
+				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+			js.defineInputSelection(proto)
 			proto.DefineAccessorProperty("defaultValue",
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
 					n := js.unwrapNode(call.This)
 					if n == nil {
 						return vm.ToValue("")
 					}
-					return vm.ToValue(n.InnerText())
+					return vm.ToValue(textareaText(n))
 				}),
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
 					n := js.unwrapNode(call.This)
