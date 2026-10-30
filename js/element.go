@@ -907,7 +907,9 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			js.mu.Unlock()
 			return vm.ToValue(fs)
 		}
-		match, err := n.MatchesWithScope(selStr, n)
+		prepared, cleanup := js.prepareDynamicSelector(n, selStr)
+		match, err := n.MatchesWithScope(prepared, n)
+		cleanup()
 		if err != nil {
 			js.throwDOMException("SyntaxError", "Invalid selector: "+selStr)
 		}
@@ -936,7 +938,10 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 					}
 					continue
 				}
-				if match, _ := curr.MatchesWithScope(sel, n); match {
+				prepared, cleanup := js.prepareDynamicSelector(curr, sel)
+				match, _ := curr.MatchesWithScope(prepared, n)
+				cleanup()
+				if match {
 					return js.wrapNode(curr)
 				}
 			}
