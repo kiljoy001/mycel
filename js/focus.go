@@ -85,7 +85,7 @@ func (js *JS) isFocusable(n *nodes.Node) bool {
 	if n == nil || n.Type() != html.ElementNode {
 		return false
 	}
-	if n.HasAttr("disabled") || n.HasAttr("inert") {
+	if n.HasAttr("inert") || js.isDisabledFocusableElement(n) {
 		return false
 	}
 	if n.HasAttr("tabindex") {

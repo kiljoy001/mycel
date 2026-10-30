@@ -748,6 +748,11 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 					cleaners.push(function() { try { c.abort(); } catch(e) {} });
 					return c.signal;
 				},
+				step_wait_func_done: function(cond, func, description, timeout) {
+					this.step_wait(cond, timeout).then(function() {
+						try { if (typeof func === "function") func(); } catch (e) { __report_test(name || "test", 1, e.message + "\nStack: " + e.stack); }
+					}, function(e) { __report_test(name || "test", 1, e.message || String(e)); });
+				},
 				unreached_func: function(msg) {
 					return function() {
 						throw new Error("Assertion failed: reached unreachable function: " + (msg || ""));
@@ -918,6 +923,10 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 			return {
 				add_cleanup: function(f) {},
 				step: function(f) { try { f.call(this, this); } catch(e) { __report_test(name, 1, e.message); } },
+				step_wait_func_done: function(cond, func, description, timeout) {
+					var self = this;
+					this.step_wait(cond, timeout).then(function() { try { if (typeof func === "function") func(); } catch(e) { __report_test(name, 1, e.message); } self.done(); });
+				},
 				done: function() { __report_test(name, 0, ""); },
 				step_func: function(f) { var self = this; return function() { return f.apply(self, arguments); }; },
 				step_timeout: function(f, timeout) { setTimeout(f, timeout); },
@@ -1027,6 +1036,11 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 						var c = new AbortController();
 						cleaners.push(function() { try { c.abort(); } catch(e) {} });
 						return c.signal;
+					},
+					step_wait_func_done: function(cond, func, description, timeout) {
+						this.step_wait(cond, timeout).then(function() {
+							try { if (typeof func === "function") func(); } catch (e) { __report_test(name || "promise_test", 1, e.message + "\nStack: " + e.stack); }
+						}, function(e) { __report_test(name || "promise_test", 1, e.message || String(e)); });
 					},
 					unreached_func: function(msg) {
 						return function() { throw new Error("Assertion failed: reached unreachable function: " + (msg || "")); };
@@ -1954,6 +1968,16 @@ const wptTestdriverVendorJS = `
     }
     return originEl || document.documentElement || document.body;
   }
+  var clickStreak = 0;
+  var downButton = 0;
+  function fireNoBubble(el, type, x, y, cancelable, noBubble) {
+    if (!el || !el.dispatchEvent) return;
+    var ev = type.indexOf("pointer") === 0 && typeof PointerEvent === "function"
+      ? new PointerEvent(type, {bubbles: !noBubble, cancelable: cancelable, clientX: x, clientY: y, button: 0})
+      : new MouseEvent(type, {bubbles: !noBubble, cancelable: cancelable, clientX: x, clientY: y, button: 0});
+    ev._isTrusted = true;
+    el.dispatchEvent(ev);
+  }
   function fire(el, type, x, y, cancelable) {
     if (!el || !el.dispatchEvent) return;
     let ev;
@@ -1987,6 +2011,17 @@ const wptTestdriverVendorJS = `
       };
     }
   } catch (e) {}
+  function disabledBoundary(el) {
+    for (var cur = el; cur && cur.nodeType === 1; cur = cur.parentElement) {
+      if (cur.hasAttribute && cur.hasAttribute("disabled")) {
+        var tag = cur.localName;
+        if (tag === "button" || tag === "input" || tag === "select" || tag === "textarea" || tag === "fieldset" || tag === "optgroup" || tag === "option" || tag.indexOf("-") >= 0) {
+          return cur;
+        }
+      }
+    }
+    return null;
+  }
   function trustedClick(element) {
     var x = 0, y = 0;
     try {
@@ -1994,8 +2029,18 @@ const wptTestdriverVendorJS = `
       x = r.left + r.width / 2;
       y = r.top + r.height / 2;
     } catch (e) {}
+    var boundary = disabledBoundary(element);
     ["pointerdown", "mousedown", "pointerup", "mouseup", "click"].forEach(function(type) {
-      var ev = type.indexOf("pointer") === 0 && typeof PointerEvent === "function"
+      var isPointer = type.indexOf("pointer") === 0;
+      var isMouse = type === "mousedown" || type === "mouseup" || type === "click";
+      if (boundary && isMouse) {
+        if (element === boundary) return;
+        var ev = new MouseEvent(type, {bubbles: false, cancelable: true, clientX: x, clientY: y, button: 0});
+        ev._isTrusted = true;
+        element.dispatchEvent(ev);
+        return;
+      }
+      var ev = isPointer && typeof PointerEvent === "function"
         ? new PointerEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0})
         : new MouseEvent(type, {bubbles: true, cancelable: true, clientX: x, clientY: y, button: 0});
       ev._isTrusted = true;
@@ -2145,8 +2190,12 @@ const wptTestdriverVendorJS = `
             fire(el, "touchstart", x, y, !passive("touchstart", el));
           }
           focusIfNeeded(el);
+          downButton = (a.button !== undefined ? a.button : 0);
           fire(el, "pointerdown", x, y, true);
-          fire(el, "mousedown", x, y, true);
+          var downBoundary = disabledBoundary(el);
+          if (!(downBoundary && el === downBoundary)) {
+            fireNoBubble(el, "mousedown", x, y, true, !!(downBoundary && el !== downBoundary));
+          }
           try {
             const r = document.caretRangeFromPoint(x, y);
             if (r) {
@@ -2160,9 +2209,19 @@ const wptTestdriverVendorJS = `
           if (ptype === "touch") {
             fire(el, "touchend", x, y, true);
           }
+          var button = downButton;
+          var boundary = disabledBoundary(el);
+          var isHidden = boundary && el === boundary;
+          var noBubble = boundary && el !== boundary;
           fire(el, "pointerup", x, y, true);
-          fire(el, "mouseup", x, y, true);
-          fire(el, "click", x, y, true);
+          if (button !== 0) {
+            fire(el, "auxclick", x, y, true);
+          } else if (!isHidden) {
+            fireNoBubble(el, "mouseup", x, y, true, noBubble);
+            fireNoBubble(el, "click", x, y, true, noBubble);
+            clickStreak++;
+            if (clickStreak >= 2) { fireNoBubble(el, "dblclick", x, y, true, noBubble); clickStreak = 0; }
+          }
           window.__mycelDragSelection = null;
         }
       }
