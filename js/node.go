@@ -3,6 +3,7 @@ package js
 import (
 	"strconv"
 	"strings"
+	"unicode/utf16"
 
 	"github.com/dop251/goja"
 	"github.com/psilva261/mycel/nodes"
@@ -50,15 +51,19 @@ func (js *JS) isEqualNode(n, other *nodes.Node) bool {
 	if n == nil || other == nil || n.Type() != other.Type() || n.Data() != other.Data() {
 		return false
 	}
-	if n.Type() == html.ElementNode {
+	switch n.Type() {
+	case html.ElementNode:
+		if js.elementNamespace(n) != js.elementNamespace(other) {
+			return false
+		}
 		if len(n.DomSubtree.Attr) != len(other.DomSubtree.Attr) {
 			return false
 		}
 		for _, a := range n.DomSubtree.Attr {
-			// Find corresponding attribute in other
+			// Find corresponding attribute in other (prefix is not compared).
 			match := false
 			for _, oa := range other.DomSubtree.Attr {
-				if oa.Namespace == a.Namespace && oa.Key == a.Key && oa.Val == a.Val {
+				if oa.Namespace == a.Namespace && localNameForKey(oa.Key) == localNameForKey(a.Key) && oa.Val == a.Val {
 					match = true
 					break
 				}
@@ -66,6 +71,14 @@ func (js *JS) isEqualNode(n, other *nodes.Node) bool {
 			if !match {
 				return false
 			}
+		}
+	case html.DoctypeNode:
+		if n.PublicID != other.PublicID || n.SystemID != other.SystemID {
+			return false
+		}
+	case html.NodeType(7):
+		if n.Attr("data") != other.Attr("data") {
+			return false
 		}
 	}
 	if len(n.Children) != len(other.Children) {
@@ -352,14 +365,21 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 				if err != nil {
 					return goja.Undefined()
 				}
+				prev := n.PrevSibling()
+				next := n.NextSibling()
+				var addedNodes []*nodes.Node
+				js.suppressMutationObservers()
 				js.withScriptExecutionSuppressed(func() {
 					for _, h := range nodes_list {
 						newNode := nodes.NewNodeTree(h, style.Map{}, make(map[*html.Node]style.Map), nil)
 						js.disableScripts(newNode)
 						parent.InsertBefore(newNode, n)
+						addedNodes = append(addedNodes, newNode)
 					}
 					n.Remove()
 				})
+				js.unsuppressMutationObservers()
+				js.queueChildListRecord(parent, addedNodes, []*nodes.Node{n}, prev, next)
 				return goja.Undefined()
 			}),
 			goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -960,6 +980,12 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
 			if n != nil {
+				switch js.domNodeType(n) {
+				case 9, 10: // Document, DocumentType
+					return goja.Null()
+				case 7: // ProcessingInstruction
+					return vm.ToValue(n.Attr("data"))
+				}
 				return vm.ToValue(n.TextContent())
 			}
 			return goja.Null()
@@ -969,12 +995,27 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			if n == nil {
 				return goja.Undefined()
 			}
-			val := call.Argument(0).String()
+			arg := call.Argument(0)
+			var u16 []uint16
+			if !goja.IsNull(arg) && !goja.IsUndefined(arg) {
+				u16 = js.valueToUtf16(arg)
+			}
+			val := ""
+			if u16 != nil {
+				val = string(utf16.Decode(u16))
+			}
 			switch js.domNodeType(n) {
-			case 3, 7, 8, 4: // CharacterData types
-				js.replaceCharacterData(n, 0, len(js.goStrToUtf16(n.Data())), js.valueToUtf16(call.Argument(0)))
+			case 9, 10: // Document, DocumentType: setter is a no-op
+				return goja.Undefined()
+			case 7:
+				n.SetAttr("data", val)
+			case 3, 8, 4: // CharacterData types (CDATA is node type 12 mapped to 4)
+				js.replaceCharacterData(n, 0, len(js.goStrToUtf16(n.Data())), u16)
 			default:
+				old := append([]*nodes.Node(nil), n.Children...)
 				n.SetTextContent(val)
+				added := append([]*nodes.Node(nil), n.Children...)
+				js.queueChildListRecord(n, added, old, nil, nil)
 			}
 			if n.Type() == html.ElementNode && strings.ToLower(n.Data()) == "style" {
 				js.maybeRefreshStylesForMutation(n)
@@ -1033,6 +1074,28 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			return js.wrapLiveNodeList(n)
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
+	// insertNodeOrFragment inserts node (possibly a DocumentFragment) into
+	// parent, coalescing the fragment's node list mutations into the records
+	// required by the DOM insert algorithm.
+	insertNodeOrFragment := func(parent, node, ref *nodes.Node) {
+		if node != nil && node.Type() == html.NodeType(11) && len(node.Children) > 0 {
+			added := append([]*nodes.Node(nil), node.Children...)
+			var prev *nodes.Node
+			if ref != nil {
+				prev = ref.PrevSibling()
+			} else if len(parent.Children) > 0 {
+				prev = parent.Children[len(parent.Children)-1]
+			}
+			js.suppressMutationObservers()
+			parent.InsertBefore(node, ref)
+			js.unsuppressMutationObservers()
+			js.queueChildListRecord(node, nil, added, nil, nil)
+			js.queueChildListRecord(parent, added, nil, prev, ref)
+			return
+		}
+		parent.InsertBefore(node, ref)
+	}
+
 	nodeProto.Set("appendChild", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
 		if n == nil {
@@ -1052,7 +1115,7 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		js.applyDeclarativeShadowRoots(other)
 		js.noteStyleInsertionBeforeInsert(other)
 		oldDoc := other.OwnerDocument()
-		n.AppendChild(other)
+		insertNodeOrFragment(n, other, nil)
 		if other.Type() == html.ElementNode && strings.EqualFold(other.Data(), "link") {
 			js.refreshDocumentStyles()
 		}
@@ -1191,7 +1254,7 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		js.applyDeclarativeShadowRoots(newNode)
 		js.noteStyleInsertionBeforeInsert(newNode)
 		oldDoc := newNode.OwnerDocument()
-		n.InsertBefore(newNode, refNode)
+		insertNodeOrFragment(n, newNode, refNode)
 		if newNode.Type() == html.ElementNode && strings.EqualFold(newNode.Data(), "link") {
 			js.refreshDocumentStyles()
 		}
@@ -1229,27 +1292,53 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 
 		js.checkPreInsertionValidity(n, newChild, oldChild, true, false)
 
-		oldIndex := 0
-		for i, c := range n.Children {
-			if c == oldChild {
-				oldIndex = i
-				break
+		if newChild == oldChild {
+			// Replacing a node with itself performs a removal followed by an
+			// insertion, like the DOM replace algorithm.
+			oldIndex := 0
+			for i, c := range n.Children {
+				if c == oldChild {
+					oldIndex = i
+					break
+				}
 			}
+			n.RemoveChild(oldChild)
+			if oldIndex > len(n.Children) {
+				oldIndex = len(n.Children)
+			}
+			if oldIndex < len(n.Children) {
+				n.InsertBefore(newChild, n.Children[oldIndex])
+			} else {
+				n.AppendChild(newChild)
+			}
+			js.maybeExecuteInsertedNode(newChild)
+			js.markDirty()
+			return oldArg
 		}
-		// Run the removal steps before the insertion so live range offsets are
-		// adjusted in the same order as the DOM replace algorithm.
-		if newChild != oldChild && newChild.ParentNode() != nil {
+
+		// The DOM replace algorithm removes the new node from its old parent
+		// (recording that mutation), then suppresses records while swapping the
+		// old child for the new node and queues a single merged record.
+		if newChild.ParentNode() != nil {
 			newChild.ParentNode().RemoveChild(newChild)
 		}
+		prev := oldChild.PrevSibling()
+		next := oldChild.NextSibling()
+		js.suppressMutationObservers()
 		n.RemoveChild(oldChild)
-		if oldIndex > len(n.Children) {
-			oldIndex = len(n.Children)
+		var added []*nodes.Node
+		if newChild.Type() == html.NodeType(11) {
+			added = append([]*nodes.Node(nil), newChild.Children...)
+		} else {
+			added = []*nodes.Node{newChild}
 		}
-		if oldIndex < len(n.Children) {
-			n.InsertBefore(newChild, n.Children[oldIndex])
+		if next != nil && next.ParentNode() == n {
+			n.InsertBefore(newChild, next)
 		} else {
 			n.AppendChild(newChild)
 		}
+		js.unsuppressMutationObservers()
+		js.queueChildListRecord(n, added, []*nodes.Node{oldChild}, prev, next)
 		js.maybeExecuteInsertedNode(newChild)
 		js.markDirty()
 		return oldArg
@@ -1279,6 +1368,15 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 	nodeProto.Set("isSameNode", func(call goja.FunctionCall) goja.Value {
 		other := js.unwrapNode(call.Argument(0))
 		n := js.unwrapNode(call.This)
+		if n == nil || other == nil {
+			// Attr (and other wrapper-only) nodes compare by object identity.
+			thisObj, ok1 := call.This.(*goja.Object)
+			otherObj, ok2 := call.Argument(0).(*goja.Object)
+			if ok1 && ok2 {
+				return vm.ToValue(thisObj.SameAs(otherObj))
+			}
+			return vm.ToValue(false)
+		}
 		return vm.ToValue(n == other)
 	})
 
@@ -1316,6 +1414,18 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 				return vm.ToValue(js.domNodeType(n))
 			}
 			return goja.Null()
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+
+	nodeProto.DefineAccessorProperty("baseURI",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			n := js.unwrapNode(call.This)
+			if n == nil {
+				return vm.ToValue("about:blank")
+			}
+			if u := js.documentBaseURL(js.documentNodeForURL(n)); u != nil {
+				return vm.ToValue(u.String())
+			}
+			return vm.ToValue("about:blank")
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
 	nodeProto.DefineAccessorProperty("nodeName",
@@ -1372,8 +1482,10 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			}
 			nt := js.domNodeType(n)
 			switch nt {
-			case 3, 7, 8: // Text, ProcessingInstruction, Comment
-				return vm.ToValue(n.Data())
+			case 7:
+				return js.utf16ToValue(js.goStrToUtf16(n.Attr("data")))
+			case 3, 4, 8: // Text, CDATA, Comment
+				return js.utf16ToValue(js.goStrToUtf16(n.Data()))
 			default:
 				return goja.Null()
 			}
@@ -1385,8 +1497,20 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			}
 			nt := js.domNodeType(n)
 			switch nt {
-			case 3, 7, 8:
-				js.replaceCharacterData(n, 0, len(js.goStrToUtf16(n.Data())), js.valueToUtf16(call.Argument(0)))
+			case 7:
+				arg := call.Argument(0)
+				val := ""
+				if !goja.IsNull(arg) {
+					val = arg.String()
+				}
+				n.SetAttr("data", val)
+			case 3, 4, 8:
+				arg := call.Argument(0)
+				var u16 []uint16
+				if !goja.IsNull(arg) {
+					u16 = js.valueToUtf16(arg)
+				}
+				js.replaceCharacterData(n, 0, len(js.goStrToUtf16(n.Data())), u16)
 			}
 			return goja.Undefined()
 		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -1638,6 +1762,9 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 		js.Runtime.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
 			if n != nil {
+				if n.Type() == html.NodeType(7) {
+					return js.utf16ToValue(js.goStrToUtf16(n.Attr("data")))
+				}
 				return js.utf16ToValue(js.goStrToUtf16(n.Data()))
 			}
 			return goja.Null()
@@ -1646,6 +1773,14 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 			n := js.unwrapNode(call.This)
 			if n != nil {
 				arg := call.Argument(0)
+				if n.Type() == html.NodeType(7) {
+					val := ""
+					if !goja.IsNull(arg) {
+						val = arg.String()
+					}
+					n.SetAttr("data", val)
+					return goja.Undefined()
+				}
 				if goja.IsNull(arg) {
 					js.replaceCharacterData(n, 0, len(js.goStrToUtf16(n.Data())), nil)
 				} else {
@@ -1661,6 +1796,9 @@ func (js *JS) initCharacterDataPrototype(createProto func(string, *goja.Object) 
 		js.Runtime.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
 			if n != nil {
+				if n.Type() == html.NodeType(7) {
+					return js.Runtime.ToValue(len(js.goStrToUtf16(n.Attr("data"))))
+				}
 				return js.Runtime.ToValue(len(js.goStrToUtf16(n.Data())))
 			}
 			return js.Runtime.ToValue(0)
@@ -2164,7 +2302,7 @@ func (js *JS) wrapAttr(attr html.Attribute, owner *nodes.Node) *goja.Object {
 		def("namespaceURI", goja.Null())
 	}
 	def("specified", vm.ToValue(true))
-	obj.Set("__node", js.wrapNode(owner))
+	obj.Set("__node", vm.ToValue(owner))
 	obj.Set("__isAttr", true)
 	obj.Set("__attrKey", attr.Key)
 	return obj

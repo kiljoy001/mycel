@@ -656,6 +656,42 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 		return token
 	}
 
+	// validateToken implements the DOMTokenList token validation steps.
+	validateToken := func(attr, token string) string {
+		if token == "" {
+			js.throwDOMException("SyntaxError", "The token provided must not be empty.")
+		}
+		for _, r := range token {
+			if r == ' ' || r == '\t' || r == '\n' || r == '\f' || r == '\r' {
+				js.throwDOMException("InvalidCharacterError", "The token provided contains HTML space characters, which are not valid in tokens.")
+			}
+		}
+		if strings.EqualFold(attr, "rel") {
+			token = strings.ToLower(token)
+		}
+		return token
+	}
+
+	// validateReplaceToken implements the two-phase DOMTokenList.replace()
+	// validation order.
+	validateReplaceToken := func(attr, token, newToken string) (string, string) {
+		if token == "" || newToken == "" {
+			js.throwDOMException("SyntaxError", "The token provided must not be empty.")
+		}
+		for _, t := range []string{token, newToken} {
+			for _, r := range t {
+				if r == ' ' || r == '\t' || r == '\n' || r == '\f' || r == '\r' {
+					js.throwDOMException("InvalidCharacterError", "The token provided contains HTML space characters, which are not valid in tokens.")
+				}
+			}
+		}
+		if strings.EqualFold(attr, "rel") {
+			token = strings.ToLower(token)
+			newToken = strings.ToLower(newToken)
+		}
+		return token, newToken
+	}
+
 	// Helper to get unique tokens from a token-list attribute (per spec)
 	getUniqueTokens := func(attrName, attrVal string) []string {
 		// Split by ASCII whitespace and deduplicate while preserving order
@@ -699,6 +735,9 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 				normalized = append(normalized, tok)
 			}
 		}
+		if len(normalized) == 0 && !n.HasAttr(attrName) {
+			return
+		}
 		n.SetAttr(attrName, strings.Join(normalized, " "))
 		js.handleElementAttributeMutation(n, attrName)
 		js.markDirty() // Trigger layout update after classList change
@@ -714,7 +753,7 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 		attrName := tokenAttrName(this)
 		tokens := getTokensFor(this, n)
 		for _, arg := range call.Arguments {
-			s := normalizeToken(attrName, arg.String())
+			s := validateToken(attrName, arg.String())
 			found := false
 			for _, t := range tokens {
 				if t == s {
@@ -739,7 +778,7 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 		attrName := tokenAttrName(this)
 		tokens := getTokensFor(this, n)
 		for _, arg := range call.Arguments {
-			s := normalizeToken(attrName, arg.String())
+			s := validateToken(attrName, arg.String())
 			var next []string
 			for _, t := range tokens {
 				if t != s {
@@ -760,7 +799,10 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 		}
 		attrName := tokenAttrName(this)
 		tokens := getTokensFor(this, n)
-		s := normalizeToken(attrName, call.Argument(0).String())
+		s := call.Argument(0).String()
+		if strings.EqualFold(attrName, "rel") {
+			s = strings.ToLower(s)
+		}
 		for _, t := range tokens {
 			if t == s {
 				return vm.ToValue(true)
@@ -795,7 +837,7 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 		}
 		attrName := tokenAttrName(this)
 		tokens := getTokensFor(this, n)
-		s := normalizeToken(attrName, call.Argument(0).String())
+		s := validateToken(attrName, call.Argument(0).String())
 		foundIdx := -1
 		for i, t := range tokens {
 			if t == s {
@@ -837,21 +879,34 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 			return vm.ToValue(false)
 		}
 		attrName := tokenAttrName(this)
-		oldToken := normalizeToken(attrName, call.Argument(0).String())
-		newToken := normalizeToken(attrName, call.Argument(1).String())
+		oldToken, newToken := validateReplaceToken(attrName, call.Argument(0).String(), call.Argument(1).String())
 		tokens := getTokensFor(this, n)
-		found := false
+		found := -1
+		exists := false
 		for i, t := range tokens {
-			if t == oldToken {
-				tokens[i] = newToken
-				found = true
-				break
+			if t == oldToken && found == -1 {
+				found = i
+			}
+			if t == newToken {
+				exists = true
 			}
 		}
-		if found {
-			setTokensFor(this, n, tokens)
+		if found == -1 {
+			return vm.ToValue(false)
 		}
-		return vm.ToValue(found)
+		_ = exists
+		tokens[found] = newToken
+		seen := make(map[string]bool, len(tokens))
+		deduped := tokens[:0]
+		for _, t := range tokens {
+			if seen[t] {
+				continue
+			}
+			seen[t] = true
+			deduped = append(deduped, t)
+		}
+		setTokensFor(this, n, deduped)
+		return vm.ToValue(true)
 	})
 
 	domTokenListProto.Set("item", func(call goja.FunctionCall) goja.Value {

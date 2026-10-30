@@ -23,11 +23,14 @@ var (
 )
 
 type observation struct {
-	target        *nodes.Node
-	childList     bool
-	subtree       bool
-	attributes    bool
-	characterData bool
+	target                *nodes.Node
+	childList             bool
+	subtree               bool
+	attributes            bool
+	characterData         bool
+	attributeOldValue     bool
+	attributeFilter       []string
+	characterDataOldValue bool
 }
 
 type JS struct {
@@ -103,6 +106,7 @@ type JS struct {
 	shadowRoots               []*nodes.Node
 	linkEventState            map[*nodes.Node]string
 	pendingAttrOld            map[*nodes.Node]map[string]string
+	pendingAttrNS             map[*nodes.Node]map[string]string
 	preferredStyleTitle       map[*nodes.Node]string
 	adoptedSheetNodes         map[*nodes.Node]bool
 	inlinePropertyBaseURL     map[*nodes.Node]map[string]string
@@ -580,7 +584,7 @@ func (js *JS) OnMutation(parent, child *nodes.Node, offset int, removal bool) {
 	js.markLayoutDirty()
 }
 
-func (js *JS) OnCharacterDataModified(node *nodes.Node) {
+func (js *JS) OnCharacterDataModified(node *nodes.Node, oldValue string) {
 	js.mu.Lock()
 	observers := make([]*goja.Object, len(js.activeObservers))
 	copy(observers, js.activeObservers)
@@ -589,7 +593,7 @@ func (js *JS) OnCharacterDataModified(node *nodes.Node) {
 	if !js.isMutationObserversSuppressed() {
 		for _, obs := range observers {
 			if js.isObserving(obs, node, "characterData") {
-				js.queueCharacterDataMutation(obs, node)
+				js.queueCharacterDataMutation(obs, node, oldValue)
 			}
 		}
 	}
@@ -613,6 +617,70 @@ func (js *JS) unsuppressMutationObservers() {
 	if js.mutationObserversSuppress > 0 {
 		js.mutationObserversSuppress--
 	}
+	js.mu.Unlock()
+}
+
+// observesAttribute applies an observation's attributeFilter to attr.
+func (js *JS) observesAttribute(obs *goja.Object, attr string) bool {
+	js.mu.Lock()
+	targets := js.observerTargets[obs]
+	js.mu.Unlock()
+	for _, o := range targets {
+		if len(o.attributeFilter) == 0 {
+			return true
+		}
+		attr = localNameForKey(attr)
+		for _, f := range o.attributeFilter {
+			if strings.EqualFold(f, attr) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// attributeNamespaceForKey resolves the namespace of an attribute by name.
+func (js *JS) attributeNamespaceForKey(n *nodes.Node, attr string) string {
+	if n == nil || n.DomSubtree == nil {
+		return ""
+	}
+	for _, a := range n.DomSubtree.Attr {
+		if a.Key == attr {
+			return a.Namespace
+		}
+	}
+	js.mu.Lock()
+	if m := js.pendingAttrNS[n]; m != nil {
+		local := localNameForKey(attr)
+		if ns, ok := m[local]; ok {
+			delete(m, local)
+			if len(m) == 0 {
+				delete(js.pendingAttrNS, n)
+			}
+			js.mu.Unlock()
+			return ns
+		}
+	}
+	js.mu.Unlock()
+	return ""
+}
+
+// setPendingAttributeNS remembers the namespace of an attribute that is about
+// to be removed.
+func (js *JS) setPendingAttributeNS(n *nodes.Node, local, ns string) {
+	if n == nil || ns == "" {
+		return
+	}
+	js.mu.Lock()
+	if js.pendingAttrNS == nil {
+		js.pendingAttrNS = make(map[*nodes.Node]map[string]string)
+	}
+	m := js.pendingAttrNS[n]
+	if m == nil {
+		m = make(map[string]string)
+		js.pendingAttrNS[n] = m
+	}
+	m[local] = ns
 	js.mu.Unlock()
 }
 
@@ -652,10 +720,61 @@ func (js *JS) isObserving(obs *goja.Object, node *nodes.Node, mType string) bool
 	return false
 }
 
-func (js *JS) queueMutation(obs *goja.Object, parent, child *nodes.Node, offset int, removal bool) {
+// newMutationRecord creates a MutationRecord instance.
+func (js *JS) newMutationRecord() *goja.Object {
 	record := js.Runtime.NewObject()
+	if proto := js.protos["MutationRecord"]; proto != nil {
+		record.SetPrototype(proto)
+	}
+	return record
+}
+
+// queueChildListRecord queues one childList MutationRecord describing a batch
+// of added and/or removed nodes.
+func (js *JS) queueChildListRecord(parent *nodes.Node, added, removed []*nodes.Node, prev, next *nodes.Node) {
+	if parent == nil || (len(added) == 0 && len(removed) == 0) || js.isMutationObserversSuppressed() {
+		return
+	}
+	js.mu.Lock()
+	observers := make([]*goja.Object, len(js.activeObservers))
+	copy(observers, js.activeObservers)
+	js.mu.Unlock()
+	for _, obs := range observers {
+		if !js.isObserving(obs, parent, "childList") {
+			continue
+		}
+		record := js.newMutationRecord()
+		record.Set("type", "childList")
+		record.Set("target", js.wrapNode(parent))
+		record.Set("addedNodes", js.wrapNodeList(added))
+		record.Set("removedNodes", js.wrapNodeList(removed))
+		record.Set("attributeName", goja.Null())
+		record.Set("attributeNamespace", goja.Null())
+		record.Set("oldValue", goja.Null())
+		if prev != nil {
+			record.Set("previousSibling", js.wrapNode(prev))
+		} else {
+			record.Set("previousSibling", goja.Null())
+		}
+		if next != nil {
+			record.Set("nextSibling", js.wrapNode(next))
+		} else {
+			record.Set("nextSibling", goja.Null())
+		}
+		js.mu.Lock()
+		js.mutationQueues[obs] = append(js.mutationQueues[obs], record)
+		js.mu.Unlock()
+		js.triggerMutationMicrotask()
+	}
+}
+
+func (js *JS) queueMutation(obs *goja.Object, parent, child *nodes.Node, offset int, removal bool) {
+	record := js.newMutationRecord()
 	record.Set("type", "childList")
 	record.Set("target", js.wrapNode(parent))
+	record.Set("attributeName", goja.Null())
+	record.Set("attributeNamespace", goja.Null())
+	record.Set("oldValue", goja.Null())
 	if removal {
 		record.Set("removedNodes", js.wrapNodeList([]*nodes.Node{child}))
 		record.Set("addedNodes", js.wrapNodeList(nil))
@@ -710,7 +829,7 @@ func (js *JS) queueReplacementMutation(parent *nodes.Node, addedNodes, removedNo
 	if !js.isMutationObserversSuppressed() {
 		for _, obs := range observers {
 			if js.isObserving(obs, parent, "childList") {
-				record := js.Runtime.NewObject()
+				record := js.newMutationRecord()
 				record.Set("type", "childList")
 				record.Set("target", js.wrapNode(parent))
 				record.Set("addedNodes", js.wrapNodeList(addedNodes))
@@ -728,11 +847,30 @@ func (js *JS) queueReplacementMutation(parent *nodes.Node, addedNodes, removedNo
 	}
 }
 
-func (js *JS) queueCharacterDataMutation(obs *goja.Object, node *nodes.Node) {
-	record := js.Runtime.NewObject()
+func (js *JS) queueCharacterDataMutation(obs *goja.Object, node *nodes.Node, oldValue string) {
+	record := js.newMutationRecord()
 	record.Set("type", "characterData")
+	record.Set("attributeName", goja.Null())
+	record.Set("attributeNamespace", goja.Null())
 	record.Set("target", js.wrapNode(node))
-	record.Set("oldValue", goja.Null())
+	record.Set("addedNodes", js.wrapNodeList(nil))
+	record.Set("removedNodes", js.wrapNodeList(nil))
+	record.Set("previousSibling", goja.Null())
+	record.Set("nextSibling", goja.Null())
+	wantOld := false
+	js.mu.Lock()
+	for _, o := range js.observerTargets[obs] {
+		if o.characterDataOldValue {
+			wantOld = true
+			break
+		}
+	}
+	js.mu.Unlock()
+	if wantOld {
+		record.Set("oldValue", oldValue)
+	} else {
+		record.Set("oldValue", goja.Null())
+	}
 
 	js.mu.Lock()
 	js.mutationQueues[obs] = append(js.mutationQueues[obs], record)
@@ -756,7 +894,7 @@ func (js *JS) triggerMutationMicrotask() {
 	vm := js.Runtime
 	promiseCtor := vm.Get("Promise").ToObject(vm)
 	if resolveFn, ok := goja.AssertFunction(promiseCtor.Get("resolve")); ok {
-		if pVal, err := resolveFn(goja.Undefined()); err == nil && pVal != nil {
+		if pVal, err := resolveFn(promiseCtor, goja.Undefined()); err == nil && pVal != nil {
 			if thenFn, ok := goja.AssertFunction(pVal.ToObject(vm).Get("then")); ok {
 				cb := vm.ToValue(func(call goja.FunctionCall) goja.Value {
 					js.flushMutations()
@@ -808,7 +946,11 @@ func (js *JS) flushMutations() {
 					log.Errorf("MutationObserver callback panic (recovered): %v", r)
 				}
 			}()
-			_, err := call(run.obs, js.Runtime.ToValue(run.records), js.Runtime.ToValue(run.obs))
+			items := make([]interface{}, len(run.records))
+			for i, rec := range run.records {
+				items[i] = rec
+			}
+			_, err := call(run.obs, js.Runtime.NewArray(items...), js.Runtime.ToValue(run.obs))
 			if err != nil {
 				log.Errorf("MutationObserver callback error: %v", err)
 			}
@@ -1130,14 +1272,32 @@ func (js *JS) navigateHistory(delta int) {
 }
 
 func (js *JS) queueAttributeMutation(obs *goja.Object, n *nodes.Node, attr string) {
-	record := js.Runtime.NewObject()
+	record := js.newMutationRecord()
 	record.Set("type", "attributes")
 	record.Set("target", js.wrapNode(n))
+	record.Set("addedNodes", js.wrapNodeList(nil))
+	record.Set("removedNodes", js.wrapNodeList(nil))
+	record.Set("previousSibling", goja.Null())
+	record.Set("nextSibling", goja.Null())
+	ns := js.attributeNamespaceForKey(n, attr)
+	attr = localNameForKey(attr)
 	record.Set("attributeName", attr)
 	record.Set("attributeNamespace", goja.Null())
+	if ns != "" {
+		record.Set("attributeNamespace", ns)
+	}
 	oldValue := goja.Null()
 	js.mu.Lock()
-	if js.pendingAttrOld != nil {
+	wantOld := false
+	if targets, ok := js.observerTargets[obs]; ok {
+		for _, o := range targets {
+			if o.attributeOldValue {
+				wantOld = true
+				break
+			}
+		}
+	}
+	if wantOld && js.pendingAttrOld != nil {
 		if m := js.pendingAttrOld[n]; m != nil {
 			if v, ok := m[attr]; ok {
 				oldValue = js.Runtime.ToValue(v)
@@ -1156,6 +1316,43 @@ func (js *JS) queueAttributeMutation(obs *goja.Object, n *nodes.Node, attr strin
 	js.mu.Unlock()
 
 	js.triggerMutationMicrotask()
+}
+
+// OnBeforeAttributeChange captures the old attribute value for observers that
+// requested attributeOldValue.
+func (js *JS) OnBeforeAttributeChange(n *nodes.Node, key, oldValue string) {
+	if n == nil || js.isMutationObserversSuppressed() {
+		return
+	}
+	js.mu.Lock()
+	observers := make([]*goja.Object, len(js.activeObservers))
+	copy(observers, js.activeObservers)
+	js.mu.Unlock()
+	for _, obs := range observers {
+		if !js.isObserving(obs, n, "attributes") {
+			continue
+		}
+		want := false
+		js.mu.Lock()
+		for _, o := range js.observerTargets[obs] {
+			if o.attributeOldValue {
+				want = true
+				break
+			}
+		}
+		js.mu.Unlock()
+		if want {
+			js.setPendingAttributeOld(n, key, oldValue)
+		}
+	}
+}
+
+// localNameForKey strips a namespace prefix from an attribute key.
+func localNameForKey(key string) string {
+	if i := strings.LastIndex(key, ":"); i >= 0 {
+		return key[i+1:]
+	}
+	return key
 }
 
 func (js *JS) setPendingAttributeOld(n *nodes.Node, attr, old string) {

@@ -33,12 +33,22 @@ func fixUnicodeEscapes(code string) string {
 	})
 }
 
+var reTranspileArguments = regexp.MustCompile(`\barguments\b`)
+
 func transpile(code string) (string, error) {
 	code = fixUnicodeEscapes(code)
-	res := api.Transform(code, api.TransformOptions{
+	opts := api.TransformOptions{
 		Target: api.ES2015,
 		Loader: api.LoaderJS,
-	})
+	}
+	if strings.Contains(code, "=>") && reTranspileArguments.MatchString(code) {
+		// goja cannot currently resolve the enclosing function's `arguments`
+		// from inside an arrow function. Disabling arrow lowering makes
+		// esbuild capture the lexical binding in a local variable while
+		// keeping other ES2015 syntax intact.
+		opts.Supported = map[string]bool{"arrow": false}
+	}
+	res := api.Transform(code, opts)
 	if len(res.Errors) > 0 {
 		return "", fmt.Errorf("esbuild errors: %v", res.Errors)
 	}
@@ -247,6 +257,113 @@ func (js *JS) domNodeType(n *nodes.Node) int {
 	}
 }
 
+const (
+	xhtmlNamespace  = "http://www.w3.org/1999/xhtml"
+	svgNamespace    = "http://www.w3.org/2000/svg"
+	mathmlNamespace = "http://www.w3.org/1998/Math/MathML"
+)
+
+// elementNamespace returns the effective namespace URI of an element.
+func (js *JS) elementNamespace(n *nodes.Node) string {
+	if n == nil || n.DomSubtree == nil {
+		return ""
+	}
+	if n.NullNamespace {
+		return ""
+	}
+	switch n.DomSubtree.Namespace {
+	case "svg":
+		return svgNamespace
+	case "math":
+		return mathmlNamespace
+	case "":
+		if n.Type() == html.ElementNode {
+			doc := n.OwnerDocument()
+			if js.isHTMLDocument(doc) {
+				return xhtmlNamespace
+			}
+			if doc != nil {
+				for _, c := range doc.Children {
+					if c.Type() == html.ElementNode && c != n {
+						if js.elementNamespace(c) == xhtmlNamespace {
+							return xhtmlNamespace
+						}
+						break
+					}
+				}
+			}
+		}
+		return ""
+	default:
+		return n.DomSubtree.Namespace
+	}
+}
+
+// isHTMLElementNode reports whether n is an element in the HTML namespace.
+func (js *JS) isHTMLElementNode(n *nodes.Node) bool {
+	return n != nil && n.Type() == html.ElementNode && js.elementNamespace(n) == xhtmlNamespace
+}
+
+// nodeTagName returns the qualified name serialization used by tagName and
+// nodeName.
+func (js *JS) nodeTagName(n *nodes.Node) string {
+	if n == nil {
+		return ""
+	}
+	name := n.Data()
+	if js.isHTMLElementNode(n) && js.isHTMLDocument(n.OwnerDocument()) {
+		return strings.ToUpper(name)
+	}
+	return name
+}
+
+// asciiLower lowercases ASCII uppercase letters only.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i := 0; i < len(b); i++ {
+		if b[i] >= 'A' && b[i] <= 'Z' {
+			b[i] += 'a' - 'A'
+		}
+	}
+	return string(b)
+}
+
+// matchesTagNameNS implements the getElementsByTagNameNS matching rules.
+func (js *JS) matchesTagNameNS(c *nodes.Node, ns, localName string) bool {
+	if c == nil || c.Type() != html.ElementNode {
+		return false
+	}
+	if ns != "*" && js.elementNamespace(c) != ns {
+		return false
+	}
+	if localName == "*" {
+		return true
+	}
+	local := c.Data()
+	if i := strings.Index(local, ":"); i >= 0 {
+		local = local[i+1:]
+	}
+	return local == localName
+}
+
+// matchesTagName implements the getElementsByTagName matching rules.
+func (js *JS) matchesTagName(c *nodes.Node, tag string) bool {
+	if c == nil || c.Type() != html.ElementNode {
+		return false
+	}
+	if tag == "*" {
+		return true
+	}
+	name := c.Data()
+	if js.isHTMLElementNode(c) && js.isHTMLDocument(c.OwnerDocument()) {
+		if strings.Contains(tag, ":") {
+			return asciiEqualFold(name, tag)
+		}
+		return name == asciiLower(tag)
+	}
+	return name == tag
+}
+
 func (js *JS) domNodeName(n *nodes.Node) string {
 	if n == nil {
 		return ""
@@ -254,11 +371,7 @@ func (js *JS) domNodeName(n *nodes.Node) string {
 	nt := js.domNodeType(n)
 	switch nt {
 	case 1: // ELEMENT_NODE
-		name := n.Data()
-		if js.isHTMLDocument(n) {
-			return strings.ToUpper(name)
-		}
-		return name
+		return js.nodeTagName(n)
 	case 3: // TEXT_NODE
 		return "#text"
 	case 4: // CDATA_SECTION_NODE

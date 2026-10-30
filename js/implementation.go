@@ -78,12 +78,10 @@ func (js *JS) initDOMImplementationPrototype(createProto func(string, *goja.Obje
 	})
 
 	proto.Set("createHTMLDocument", func(call goja.FunctionCall) goja.Value {
-		title := ""
-		if !goja.IsUndefined(call.Argument(0)) {
-			title = call.Argument(0).String()
+		h := `<!DOCTYPE html><html><head></head><body></body></html>`
+		if arg := call.Argument(0); !goja.IsUndefined(arg) {
+			h = `<!DOCTYPE html><html><head><title>` + arg.String() + `</title></head><body></body></html>`
 		}
-
-		h := `<!DOCTYPE html><html><head><title>` + title + `</title></head><body></body></html>`
 		doc, _ := html.Parse(strings.NewReader(h))
 		n := nodes.NewNodeTree(doc, style.Map{}, make(map[*html.Node]style.Map), nil)
 		n.IsSecondary = true

@@ -165,6 +165,11 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		}
 		ns := call.Argument(0).String()
 		name := call.Argument(1).String()
+		_, localName := splitQualifiedName(name)
+		if !n.HasAttributeNS(ns, localName) {
+			return goja.Undefined()
+		}
+		js.setPendingAttributeNS(n, localName, ns)
 		n.RemoveAttributeNS(ns, name)
 		js.handleElementAttributeMutation(n, name)
 		return goja.Undefined()
@@ -184,11 +189,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
 			if n != nil {
-				name := n.Data()
-				if js.isHTMLDocument(n) {
-					name = strings.ToUpper(name)
-				}
-				return vm.ToValue(name)
+				return vm.ToValue(js.nodeTagName(n))
 			}
 			return goja.Null()
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -201,23 +202,8 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 				if idx := strings.Index(localName, ":"); idx >= 0 && idx+1 < len(localName) {
 					localName = localName[idx+1:]
 				}
-				if js.isHTMLDocument(n) {
-					localName = strings.ToLower(localName)
-				}
-				return vm.ToValue(localName)
-			}
-			return goja.Null()
-		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
 
-	elementProto.DefineAccessorProperty("nodeName",
-		vm.ToValue(func(call goja.FunctionCall) goja.Value {
-			n := js.unwrapNode(call.This)
-			if n != nil {
-				name := n.Data()
-				if js.isHTMLDocument(n) {
-					name = strings.ToUpper(name)
-				}
-				return vm.ToValue(name)
+				return vm.ToValue(localName)
 			}
 			return goja.Null()
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -267,6 +253,9 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		// HTML spec: attribute names should be ASCII lowercase in HTML documents
 		if js.isHTMLDocument(n.OwnerDocument()) {
 			name = strings.ToLower(name)
+		}
+		if !n.HasAttr(name) {
+			return goja.Undefined()
 		}
 		n.RemoveAttribute(name)
 		js.handleElementAttributeMutation(n, name)
@@ -546,11 +535,16 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			} else {
 				val = arg.ToString().String()
 			}
+			old := append([]*nodes.Node(nil), n.Children...)
+			js.suppressMutationObservers()
 			js.withScriptExecutionSuppressed(func() {
 				n.SetInnerHTML(val)
 				js.disableScripts(n)
 				js.markDirty()
 			})
+			js.unsuppressMutationObservers()
+			added := append([]*nodes.Node(nil), n.Children...)
+			js.queueChildListRecord(n, added, old, nil, nil)
 			srs := js.applyDeclarativeShadowRoots(n)
 			js.applyPartialUpdates(n)
 			for _, sr := range srs {
@@ -582,10 +576,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		}
 		tag := call.Argument(0).String()
 		return js.wrapLiveHTMLCollection(n, func(c *nodes.Node) bool {
-			if tag == "*" {
-				return c.Type() == html.ElementNode
-			}
-			return c.Type() == html.ElementNode && strings.EqualFold(c.DomSubtree.Data, tag)
+			return js.matchesTagName(c, tag)
 		}, true)
 	})
 
@@ -597,18 +588,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		ns := call.Argument(0).String()
 		localName := call.Argument(1).String()
 		return js.wrapLiveHTMLCollection(n, func(c *nodes.Node) bool {
-			if c.Type() != html.ElementNode {
-				return false
-			}
-			// Check namespace
-			if ns != "*" && !namespaceMatches(c.DomSubtree.Namespace, ns) {
-				return false
-			}
-			// Check local name
-			if localName == "*" {
-				return true
-			}
-			return strings.EqualFold(c.DomSubtree.Data, localName)
+			return js.matchesTagNameNS(c, ns, localName)
 		}, true)
 	})
 
@@ -1299,7 +1279,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			return goja.Undefined()
 		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 
-	htmlElementProto.DefineAccessorProperty("classList",
+	js.protos["Element"].DefineAccessorProperty("classList",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			this := call.This.ToObject(vm)
 			if cached := this.Get("__classList"); cached != nil && !goja.IsUndefined(cached) {
@@ -1320,7 +1300,17 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			}
 			this.Set("__classList", result)
 			return result
-		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+		}),
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			// [PutForwards=value]
+			n := js.unwrapNode(call.This)
+			if n != nil {
+				n.SetAttr("class", call.Argument(0).String())
+				js.handleElementAttributeMutation(n, "class")
+				js.markDirty()
+			}
+			return goja.Undefined()
+		}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 	htmlElementProto.DefineAccessorProperty("offsetTop",
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			js.ensureLayout()
@@ -4962,4 +4952,13 @@ func hasDirectText(n *nodes.Node) bool {
 		}
 	}
 	return false
+}
+
+// splitQualifiedName splits a qualified attribute name into prefix and local
+// name.
+func splitQualifiedName(name string) (string, string) {
+	if i := strings.LastIndex(name, ":"); i >= 0 {
+		return name[:i], name[i+1:]
+	}
+	return "", name
 }

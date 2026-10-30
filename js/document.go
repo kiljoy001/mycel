@@ -329,7 +329,7 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			this := call.This.ToObject(vm)
 			if cs := this.Get("__characterSet"); cs != nil && !goja.IsUndefined(cs) {
-				return cs
+				return vm.ToValue(strings.ToUpper(cs.String()))
 			}
 			return vm.ToValue("UTF-8")
 		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -612,10 +612,7 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		}
 		tag := call.Argument(0).String()
 		return js.wrapLiveHTMLCollection(n, func(c *nodes.Node) bool {
-			if tag == "*" {
-				return c.Type() == html.ElementNode
-			}
-			return c.Type() == html.ElementNode && strings.EqualFold(c.DomSubtree.Data, tag)
+			return js.matchesTagName(c, tag)
 		}, true)
 	})
 
@@ -668,17 +665,7 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		ns := call.Argument(0).String()
 		tag := call.Argument(1).String()
 		return js.wrapLiveHTMLCollection(n, func(c *nodes.Node) bool {
-			if c.Type() != html.ElementNode {
-				return false
-			}
-			data := c.DomSubtree
-			if tag != "*" && !strings.EqualFold(data.Data, tag) {
-				return false
-			}
-			if ns != "*" && !namespaceMatches(data.Namespace, ns) {
-				return false
-			}
-			return true
+			return js.matchesTagNameNS(c, ns, tag)
 		}, true)
 	})
 
@@ -734,6 +721,8 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		docNode := js.unwrapNode(call.This)
 		if docNode != nil && !js.isHTMLDocument(docNode) {
 			namespace = ""
+		} else {
+			tag = asciiLower(tag)
 		}
 		n := &nodes.Node{
 			DomSubtree: &html.Node{
@@ -771,8 +760,9 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 				Namespace: ns,
 				DataAtom:  atom.Lookup([]byte(strings.ToLower(localName))),
 			},
-			Wrappable: true,
-			Owner:     js.unwrapNode(call.This),
+			Wrappable:     true,
+			Owner:         js.unwrapNode(call.This),
+			NullNamespace: ns == "",
 		}
 		return js.wrapNode(n)
 	})
@@ -851,7 +841,9 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		if !js.isValidAttributeName(name) {
 			js.throwDOMException("InvalidCharacterError", "Invalid attribute name")
 		}
-		return js.wrapAttr(html.Attribute{Key: name}, nil)
+		obj := js.wrapAttr(html.Attribute{Key: name}, nil)
+		obj.Set("__node", vm.ToValue(js.unwrapNode(call.This)))
+		return obj
 	})
 
 	docProto.Set("createAttributeNS", func(call goja.FunctionCall) goja.Value {
@@ -864,7 +856,9 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		ns, prefix, localName := js.validateAndExtractNamespaceAndQName(ns, name, true)
 		_ = prefix
 		_ = localName
-		return js.wrapAttr(html.Attribute{Namespace: ns, Key: name}, nil)
+		obj := js.wrapAttr(html.Attribute{Namespace: ns, Key: name}, nil)
+		obj.Set("__node", vm.ToValue(js.unwrapNode(call.This)))
+		return obj
 	})
 
 	docProto.Set("adoptNode", func(call goja.FunctionCall) goja.Value {

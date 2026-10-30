@@ -15,7 +15,8 @@ import (
 
 type MutationListener interface {
 	OnMutation(parent, child *Node, offset int, removal bool)
-	OnCharacterDataModified(node *Node)
+	OnCharacterDataModified(node *Node, oldValue string)
+	OnBeforeAttributeChange(node *Node, key, oldValue string)
 }
 
 func (n *Node) Style() style.Map {
@@ -51,11 +52,13 @@ type Node struct {
 	PublicID        string
 	SystemID        string
 	Children        []*Node
-	parent          *Node            `json:"-"`
-	Owner           *Node            `json:"-"`
-	Listener        MutationListener `json:"-"`
-	IsSecondary     bool
-	IsXMLDocument   bool
+	// NullNamespace marks elements created explicitly in the null namespace.
+	NullNamespace bool
+	parent        *Node            `json:"-"`
+	Owner         *Node            `json:"-"`
+	Listener      MutationListener `json:"-"`
+	IsSecondary   bool
+	IsXMLDocument bool
 
 	// Shadow DOM links. ShadowHost is set on a shadow root and points at its
 	// host element; ShadowRootNode is set on the host and points at the root.
@@ -164,14 +167,16 @@ func (n Node) Data() string {
 }
 
 func (n *Node) SetData(d string) {
+	old := ""
 	if n.DomSubtree != nil {
+		old = n.DomSubtree.Data
 		n.DomSubtree.Data = d
 		if n.Type() == html.TextNode {
 			n.Text = d
 		}
 	}
 	if n.OwnerDocument() != nil && n.OwnerDocument().Listener != nil {
-		n.OwnerDocument().Listener.OnCharacterDataModified(n)
+		n.OwnerDocument().Listener.OnCharacterDataModified(n, old)
 	}
 }
 
@@ -647,6 +652,7 @@ func (n *Node) SetAttrNS(ns, k, v string) {
 	for i, a := range n.DomSubtree.Attr {
 		_, aln := splitQName(a.Key)
 		if a.Namespace == ns && aln == ln {
+			n.notifyBeforeAttributeChange(a.Key, a.Val)
 			n.DomSubtree.Attr[i].Val = v
 			return
 		}
@@ -678,6 +684,7 @@ func (n *Node) RemoveAttributeNS(ns, localName string) {
 	for i, a := range n.DomSubtree.Attr {
 		_, aln := splitQName(a.Key)
 		if a.Namespace == ns && aln == localName {
+			n.notifyBeforeAttributeChange(a.Key, a.Val)
 			n.DomSubtree.Attr = append(n.DomSubtree.Attr[:i], n.DomSubtree.Attr[i+1:]...)
 			return
 		}
@@ -700,10 +707,24 @@ func (n *Node) SetAttribute(k, v string) {
 func (n *Node) RemoveAttribute(k string) {
 	for i, a := range n.DomSubtree.Attr {
 		if a.Namespace == "" && a.Key == k {
+			n.notifyBeforeAttributeChange(a.Key, a.Val)
 			n.DomSubtree.Attr = append(n.DomSubtree.Attr[:i], n.DomSubtree.Attr[i+1:]...)
 			return
 		}
 	}
+}
+
+// notifyBeforeAttributeChange gives the document listener a chance to capture
+// the previous attribute value before it is replaced or removed.
+func (n *Node) notifyBeforeAttributeChange(key, oldValue string) {
+	if n == nil {
+		return
+	}
+	doc := n.OwnerDocument()
+	if doc == nil || doc.Listener == nil {
+		return
+	}
+	doc.Listener.OnBeforeAttributeChange(n, key, oldValue)
 }
 
 func (n *Node) HasAttr(k string) bool {
@@ -1154,10 +1175,12 @@ func (n *Node) Clone(deep bool) *Node {
 	copy(cd.Attr, d.Attr)
 
 	cn := &Node{
-		DomSubtree: cd,
-		Text:       n.Text,
-		Wrappable:  n.Wrappable,
-		Map:        n.Map,
+		DomSubtree:    cd,
+		Text:          n.Text,
+		Wrappable:     n.Wrappable,
+		Map:           n.Map,
+		NullNamespace: n.NullNamespace,
+		IsCDATA:       n.IsCDATA,
 	}
 
 	if deep {
@@ -1236,7 +1259,7 @@ func (n *Node) NodeName() string {
 }
 
 func (n *Node) TextContent() string {
-	if n.Type() == html.TextNode || n.Type() == html.CommentNode {
+	if n.Type() == html.TextNode || n.Type() == html.CommentNode || n.Type() == html.NodeType(12) {
 		return n.Data()
 	}
 	var sb strings.Builder
@@ -1246,7 +1269,7 @@ func (n *Node) TextContent() string {
 
 func (n *Node) collectText(sb *strings.Builder) {
 	for _, c := range n.Children {
-		if c.Type() == html.TextNode {
+		if c.Type() == html.TextNode || c.Type() == html.NodeType(12) {
 			sb.WriteString(c.Data())
 		} else if c.Type() == html.ElementNode {
 			c.collectText(sb)

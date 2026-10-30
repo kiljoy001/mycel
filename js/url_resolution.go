@@ -41,6 +41,11 @@ func (js *JS) fallbackDocumentURL(n *nodes.Node) *url.URL {
 		if u := js.documentURLs[doc]; u != nil {
 			return cloneURL(u)
 		}
+		if doc != js.Root {
+			// Secondary documents (createDocument, createHTMLDocument, ...)
+			// have no URL until one is explicitly assigned.
+			return nil
+		}
 	}
 	if js.Fetcher != nil && js.Fetcher.Origin() != nil {
 		return cloneURL(js.Fetcher.Origin())

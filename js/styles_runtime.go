@@ -409,7 +409,7 @@ func (js *JS) handleElementAttributeMutation(n *nodes.Node, attr string) {
 
 	if !js.isMutationObserversSuppressed() {
 		for _, obs := range observers {
-			if js.isObserving(obs, n, "attributes") {
+			if js.isObserving(obs, n, "attributes") && js.observesAttribute(obs, attr) {
 				js.queueAttributeMutation(obs, n, attr)
 			}
 		}

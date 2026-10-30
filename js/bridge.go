@@ -161,6 +161,13 @@ func (js *JS) setupBridge() {
 		return vm.ToValue("about:blank")
 	}, nil)
 
+	loc.Set("toString", func(call goja.FunctionCall) goja.Value {
+		if js.Fetcher != nil && js.Fetcher.Origin() != nil {
+			return vm.ToValue(js.Fetcher.Origin().String())
+		}
+		return vm.ToValue("about:blank")
+	})
+	loc.Set("valueOf", loc.Get("toString"))
 	loc.Set("reload", func(call goja.FunctionCall) goja.Value {
 		return goja.Undefined()
 	})
@@ -618,6 +625,19 @@ func (js *JS) setupBridge() {
 		return js.getSelection(call)
 	})
 
+	if vm.Get("MutationRecord") == nil || goja.IsUndefined(vm.Get("MutationRecord")) {
+		mrProto := vm.NewObject()
+		symToStringTag := vm.Get("Symbol").ToObject(vm).Get("toStringTag")
+		if sym, ok := symToStringTag.(*goja.Symbol); ok {
+			mrProto.SetSymbol(sym, vm.ToValue("MutationRecord"))
+		}
+		mrCtorVal, _ := vm.RunString("(function MutationRecord() { throw new TypeError('Illegal constructor'); })")
+		mrCtor := mrCtorVal.ToObject(vm)
+		mrCtor.Set("prototype", mrProto)
+		mrProto.DefineDataProperty("constructor", mrCtor, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+		window.Set("MutationRecord", mrCtor)
+		js.protos["MutationRecord"] = mrProto
+	}
 	window.Set("MutationObserver", func(call goja.ConstructorCall) *goja.Object {
 		callback := call.Argument(0)
 		obj := vm.NewObject()
@@ -639,7 +659,15 @@ func (js *JS) setupBridge() {
 			childList := false
 			subtree := false
 			attributes := false
+			attributesSet := false
 			characterData := false
+			attributeOldValue := false
+			attributeOldValuePresent := false
+			characterDataOldValue := false
+			characterDataOldValuePresent := false
+			characterDataSet := false
+			attributeFilterPresent := false
+			var attributeFilter []string
 
 			if optObj != nil {
 				if val := optObj.Get("childList"); val != nil {
@@ -648,16 +676,48 @@ func (js *JS) setupBridge() {
 				if val := optObj.Get("subtree"); val != nil {
 					subtree = val.ToBoolean()
 				}
-				if val := optObj.Get("attributes"); val != nil {
+				if val := optObj.Get("attributes"); val != nil && !goja.IsUndefined(val) && !goja.IsNull(val) {
 					attributes = val.ToBoolean()
+					attributesSet = true
 				}
-				if val := optObj.Get("characterData"); val != nil {
+				if val := optObj.Get("characterData"); val != nil && !goja.IsUndefined(val) && !goja.IsNull(val) {
 					characterData = val.ToBoolean()
+					characterDataSet = true
+				}
+				if val := optObj.Get("attributeOldValue"); val != nil && !goja.IsUndefined(val) && !goja.IsNull(val) {
+					attributeOldValue = val.ToBoolean()
+					attributeOldValuePresent = true
+				}
+				if val := optObj.Get("characterDataOldValue"); val != nil && !goja.IsUndefined(val) && !goja.IsNull(val) {
+					characterDataOldValue = val.ToBoolean()
+					characterDataOldValuePresent = true
+				}
+				if val := optObj.Get("attributeFilter"); val != nil && !goja.IsUndefined(val) && !goja.IsNull(val) {
+					attributeFilterPresent = true
+					if arr := val.ToObject(vm).Get("length"); arr != nil && !goja.IsUndefined(arr) {
+						objArr := val.ToObject(vm)
+						n := int(objArr.Get("length").ToInteger())
+						for i := 0; i < n; i++ {
+							attributeFilter = append(attributeFilter, objArr.Get(strconv.Itoa(i)).String())
+						}
+					}
+				}
+				if !attributesSet && (attributeOldValue || attributeFilter != nil) {
+					attributes = true
+				}
+				if characterDataOldValue && optObj.Get("characterData") == nil {
+					characterData = true
 				}
 			}
 
 			if !childList && !attributes && !characterData {
 				panic(vm.NewTypeError("Failed to execute 'observe' on 'MutationObserver': The options object must set at least one of 'attributes', 'characterData', or 'childList' to true."))
+			}
+			if attributesSet && !attributes && (attributeOldValuePresent || attributeFilterPresent) {
+				panic(vm.NewTypeError("Failed to execute 'observe' on 'MutationObserver': The options object must have attributes set to true if attributeOldValue or attributeFilter is present."))
+			}
+			if characterDataSet && !characterData && characterDataOldValuePresent {
+				panic(vm.NewTypeError("Failed to execute 'observe' on 'MutationObserver': The options object must have characterData set to true if characterDataOldValue is present."))
 			}
 
 			js.mu.Lock()
@@ -667,11 +727,14 @@ func (js *JS) setupBridge() {
 			for i, o := range targets {
 				if o.target == n {
 					targets[i] = observation{
-						target:        n,
-						childList:     childList,
-						subtree:       subtree,
-						attributes:    attributes,
-						characterData: characterData,
+						target:                n,
+						childList:             childList,
+						subtree:               subtree,
+						attributes:            attributes,
+						characterData:         characterData,
+						attributeOldValue:     attributeOldValue,
+						attributeFilter:       attributeFilter,
+						characterDataOldValue: characterDataOldValue,
 					}
 					foundTarget = true
 					break
@@ -679,11 +742,14 @@ func (js *JS) setupBridge() {
 			}
 			if !foundTarget {
 				js.observerTargets[obj] = append(targets, observation{
-					target:        n,
-					childList:     childList,
-					subtree:       subtree,
-					attributes:    attributes,
-					characterData: characterData,
+					target:                n,
+					childList:             childList,
+					subtree:               subtree,
+					attributes:            attributes,
+					characterData:         characterData,
+					attributeOldValue:     attributeOldValue,
+					attributeFilter:       attributeFilter,
+					characterDataOldValue: characterDataOldValue,
 				})
 			}
 
@@ -868,6 +934,13 @@ func (js *JS) setupBridge() {
 		location.Set("__hash", "#"+url.PathEscape(raw))
 		return goja.Undefined()
 	})
+	location.Set("toString", func(call goja.FunctionCall) goja.Value {
+		if href := location.Get("href"); href != nil && !goja.IsUndefined(href) {
+			return href
+		}
+		return vm.ToValue("about:blank")
+	})
+	location.Set("valueOf", location.Get("toString"))
 	vm.Set("location", location)
 	window.Set("origin", location.Get("origin"))
 	window.Set("self", window)
