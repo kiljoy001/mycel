@@ -141,6 +141,19 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		return goja.Null()
 	})
 
+	elementProto.Set("getAttributeNames", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			panic(vm.NewTypeError("Value of 'this' is not an Element"))
+		}
+		arr := vm.NewArray()
+		for i, a := range n.DomSubtree.Attr {
+			arr.Set(strconv.Itoa(i), a.Key)
+		}
+		arr.Set("length", len(n.DomSubtree.Attr))
+		return arr
+	})
+
 	elementProto.Set("setAttributeNS", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
 		if n == nil {
@@ -171,9 +184,17 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			ns = arg.String()
 		}
 		name := call.Argument(1).String()
-		_, localName := splitQualifiedName(name)
+		localName := name
+		if ns != "" {
+			_, localName = splitQualifiedName(name)
+		}
 		if !n.HasAttributeNS(ns, localName) {
 			return goja.Undefined()
+		}
+		idx := findAttrNS(n, ns, localName)
+		if idx >= 0 {
+			a := n.DomSubtree.Attr[idx]
+			js.detachAttr(n, a.Namespace, a.Key)
 		}
 		js.setPendingAttributeNS(n, localName, ns)
 		n.RemoveAttributeNS(ns, name)
@@ -192,6 +213,120 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		}
 		name := call.Argument(1).String()
 		return vm.ToValue(n.HasAttributeNS(ns, name))
+	})
+
+	attrParts := func(v goja.Value) (*goja.Object, string, string, *nodes.Node, bool) {
+		if v == nil || goja.IsUndefined(v) || goja.IsNull(v) {
+			return nil, "", "", nil, false
+		}
+		obj := v.ToObject(vm)
+		marker := obj.Get("__isAttr")
+		if marker == nil || goja.IsUndefined(marker) || !marker.ToBoolean() {
+			return nil, "", "", nil, false
+		}
+		ns := ""
+		if nsv := obj.Get("__attrNamespace"); nsv != nil && !goja.IsUndefined(nsv) && !goja.IsNull(nsv) {
+			ns = nsv.String()
+		}
+		key := obj.Get("__attrKey").String()
+		return obj, ns, key, js.unwrapNode(v), true
+	}
+
+	elementProto.Set("getAttributeNode", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			panic(vm.NewTypeError("Value of 'this' is not an Element"))
+		}
+		name := call.Argument(0).String()
+		if js.isHTMLElementNode(n) && js.isHTMLDocument(n.OwnerDocument()) {
+			name = strings.ToLower(name)
+		}
+		if idx := js.findAttributeIndex(n, name); idx >= 0 {
+			return js.wrapAttr(n.DomSubtree.Attr[idx], n)
+		}
+		return goja.Null()
+	})
+	elementProto.Set("getAttributeNodeNS", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			panic(vm.NewTypeError("Value of 'this' is not an Element"))
+		}
+		ns := ""
+		if arg := call.Argument(0); !goja.IsNull(arg) && !goja.IsUndefined(arg) {
+			ns = arg.String()
+		}
+		local := call.Argument(1).String()
+		if idx := findAttrNS(n, ns, local); idx >= 0 {
+			return js.wrapAttr(n.DomSubtree.Attr[idx], n)
+		}
+		return goja.Null()
+	})
+	setAttrNode := func(call goja.FunctionCall, byNS bool) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			panic(vm.NewTypeError("Value of 'this' is not an Element"))
+		}
+		obj, ns, key, owner, ok := attrParts(call.Argument(0))
+		if !ok {
+			panic(vm.NewTypeError("Argument 1 is not an Attr node"))
+		}
+		val := obj.Get("value").String()
+		if owner != nil && owner != n {
+			js.throwDOMException("InUseAttributeError", "The attribute is already in use")
+		}
+		local := localNameForKey(key)
+		existing := findAttrNS(n, ns, local)
+		var oldVal goja.Value = goja.Null()
+		if existing >= 0 {
+			oldAttr := n.DomSubtree.Attr[existing]
+			if owner == n && oldAttr.Key == key && oldAttr.Namespace == ns {
+				return obj
+			}
+			oldObj := js.wrapAttr(oldAttr, n)
+			oldObj.Set("__attrValue", vm.ToValue(oldAttr.Val))
+			js.detachAttr(n, oldAttr.Namespace, oldAttr.Key)
+			oldVal = oldObj
+			old := n.DomSubtree.Attr[existing].Val
+			n.NotifyAttributeChange(key, old)
+			n.DomSubtree.Attr[existing] = html.Attribute{Namespace: ns, Key: key, Val: val}
+		} else {
+			n.DomSubtree.Attr = append(n.DomSubtree.Attr, html.Attribute{Namespace: ns, Key: key, Val: val})
+		}
+		obj.Set("__node", vm.ToValue(n))
+		obj.Set("__attrValue", vm.ToValue(val))
+		js.attachAttrWrapper(n, ns, key, obj)
+		js.handleElementAttributeMutation(n, key)
+		js.markDirty()
+		return oldVal
+	}
+	elementProto.Set("setAttributeNode", func(call goja.FunctionCall) goja.Value {
+		return setAttrNode(call, false)
+	})
+	elementProto.Set("setAttributeNodeNS", func(call goja.FunctionCall) goja.Value {
+		return setAttrNode(call, true)
+	})
+	elementProto.Set("removeAttributeNode", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			panic(vm.NewTypeError("Value of 'this' is not an Element"))
+		}
+		obj, ns, key, _, ok := attrParts(call.Argument(0))
+		if !ok {
+			panic(vm.NewTypeError("Argument 1 is not an Attr node"))
+		}
+		local := localNameForKey(key)
+		idx := findAttrNS(n, ns, local)
+		if idx < 0 {
+			js.throwDOMException("NotFoundError", "The attribute is not present")
+		}
+		a := n.DomSubtree.Attr[idx]
+		n.NotifyAttributeChange(a.Key, a.Val)
+		n.DomSubtree.Attr = append(n.DomSubtree.Attr[:idx], n.DomSubtree.Attr[idx+1:]...)
+		js.detachAttr(n, a.Namespace, a.Key)
+		obj.Set("__attrValue", vm.ToValue(a.Val))
+		js.handleElementAttributeMutation(n, a.Key)
+		js.markDirty()
+		return obj
 	})
 
 	elementProto.DefineAccessorProperty("tagName",
@@ -259,8 +394,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
 		name := call.Argument(0).String()
-		// HTML spec: attribute names should be ASCII lowercase in HTML documents
-		if js.isHTMLDocument(n.OwnerDocument()) {
+		if js.isHTMLElementNode(n) && js.isHTMLDocument(n.OwnerDocument()) {
 			name = strings.ToLower(name)
 		}
 		idx := js.findAttributeIndex(n, name)
@@ -270,6 +404,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		a := n.DomSubtree.Attr[idx]
 		n.NotifyAttributeChange(a.Key, a.Val)
 		n.DomSubtree.Attr = append(n.DomSubtree.Attr[:idx], n.DomSubtree.Attr[idx+1:]...)
+		js.detachAttr(n, a.Namespace, a.Key)
 		js.handleElementAttributeMutation(n, name)
 		js.markDirty()
 		return goja.Undefined()
@@ -281,8 +416,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
 		name := call.Argument(0).String()
-		// HTML spec: attribute names should be ASCII lowercase in HTML documents
-		if js.isHTMLDocument(n.OwnerDocument()) {
+		if js.isHTMLElementNode(n) && js.isHTMLDocument(n.OwnerDocument()) {
 			name = strings.ToLower(name)
 		}
 		return vm.ToValue(js.findAttributeIndex(n, name) >= 0)
@@ -349,8 +483,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			js.throwDOMException("InvalidCharacterError", "Invalid attribute name")
 		}
 		val := call.Argument(1).String()
-		// HTML spec: attribute names should be ASCII lowercase in HTML documents
-		if js.isHTMLDocument(n.OwnerDocument()) {
+		if js.isHTMLElementNode(n) && js.isHTMLDocument(n.OwnerDocument()) {
 			name = strings.ToLower(name)
 		}
 		if idx := js.findAttributeIndex(n, name); idx >= 0 {
@@ -377,7 +510,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if !js.isValidAttributeName(name) {
 			js.throwDOMException("InvalidCharacterError", "Invalid attribute name")
 		}
-		if js.isHTMLDocument(n.OwnerDocument()) {
+		if js.isHTMLElementNode(n) && js.isHTMLDocument(n.OwnerDocument()) {
 			name = strings.ToLower(name)
 		}
 
@@ -390,6 +523,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 					a := n.DomSubtree.Attr[attrIdx]
 					n.NotifyAttributeChange(a.Key, a.Val)
 					n.DomSubtree.Attr = append(n.DomSubtree.Attr[:attrIdx], n.DomSubtree.Attr[attrIdx+1:]...)
+					js.detachAttr(n, a.Namespace, a.Key)
 					js.handleElementAttributeMutation(n, name)
 					js.markDirty()
 					return vm.ToValue(false)
@@ -410,6 +544,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			a := n.DomSubtree.Attr[attrIdx]
 			n.NotifyAttributeChange(a.Key, a.Val)
 			n.DomSubtree.Attr = append(n.DomSubtree.Attr[:attrIdx], n.DomSubtree.Attr[attrIdx+1:]...)
+			js.detachAttr(n, a.Namespace, a.Key)
 			js.handleElementAttributeMutation(n, name)
 			js.markDirty()
 			return vm.ToValue(false)
@@ -523,8 +658,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
 		name := call.Argument(0).String()
-		// HTML spec: attribute names should be ASCII lowercase in HTML documents
-		if js.isHTMLDocument(n.OwnerDocument()) {
+		if js.isHTMLElementNode(n) && js.isHTMLDocument(n.OwnerDocument()) {
 			name = strings.ToLower(name)
 		}
 		if idx := js.findAttributeIndex(n, name); idx >= 0 {
@@ -678,50 +812,12 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		return vm.ToValue(len(n.DomSubtree.Attr) > 0)
 	})
 
-	elementProto.Set("getAttributeNode", func(call goja.FunctionCall) goja.Value {
-		n := js.unwrapNode(call.This)
-		if n == nil {
-			panic(vm.NewTypeError("Value of 'this' is not an Element"))
-		}
-		name := call.Argument(0).String()
-		for _, a := range n.DomSubtree.Attr {
-			if a.Key == name {
-				return js.wrapAttr(a, n)
-			}
-		}
-		return goja.Null()
-	})
-
-	elementProto.Set("setAttributeNode", func(call goja.FunctionCall) goja.Value {
-		n := js.unwrapNode(call.This)
-		if n == nil {
-			panic(vm.NewTypeError("Value of 'this' is not an Element"))
-		}
-		attrObj := call.Argument(0).ToObject(vm)
-		name := attrObj.Get("name").String()
-		val := attrObj.Get("value").String()
-		n.SetAttr(name, val)
-		return goja.Null() // Spec says it returns the old attr node if replaced, but let's keep it simple for now
-	})
-
 	elementProto.Set("scrollIntoView", func(call goja.FunctionCall) goja.Value {
 		n := js.unwrapNode(call.This)
 		if n != nil {
 			log.Infof("JS: scrollIntoView called for element: %v", n.Data())
 		}
 		return goja.Undefined()
-	})
-
-	elementProto.Set("removeAttributeNode", func(call goja.FunctionCall) goja.Value {
-		n := js.unwrapNode(call.This)
-		if n == nil {
-			panic(vm.NewTypeError("Value of 'this' is not an Element"))
-		}
-		attrObj := call.Argument(0).ToObject(vm)
-		name := attrObj.Get("name").String()
-		n.RemoveAttribute(name)
-		js.handleElementAttributeMutation(n, name)
-		return attrObj
 	})
 
 	elementProto.Set("querySelector", func(call goja.FunctionCall) goja.Value {

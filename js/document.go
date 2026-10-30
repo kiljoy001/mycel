@@ -842,7 +842,7 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 			js.throwDOMException("InvalidCharacterError", "Invalid attribute name")
 		}
 		obj := js.wrapAttr(html.Attribute{Key: name}, nil)
-		obj.Set("__node", vm.ToValue(js.unwrapNode(call.This)))
+		obj.Set("__ownerDocument", vm.ToValue(js.unwrapNode(call.This)))
 		return obj
 	})
 
@@ -857,7 +857,7 @@ func (js *JS) initDocumentPrototype(createProto func(string, *goja.Object) *goja
 		_ = prefix
 		_ = localName
 		obj := js.wrapAttr(html.Attribute{Namespace: ns, Key: name}, nil)
-		obj.Set("__node", vm.ToValue(js.unwrapNode(call.This)))
+		obj.Set("__ownerDocument", vm.ToValue(js.unwrapNode(call.This)))
 		return obj
 	})
 

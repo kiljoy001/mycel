@@ -7,6 +7,7 @@ import (
 	"github.com/dop251/goja"
 	log "github.com/psilva261/mycel/logger"
 	"github.com/psilva261/mycel/nodes"
+	"golang.org/x/net/html"
 )
 
 const htmlNamespace = "http://www.w3.org/1999/xhtml"
@@ -1049,6 +1050,90 @@ func (js *JS) initCollectionsPrototypes(createProto func(string, *goja.Object) *
 	// Store the wrapper function for use in element.go
 	js.domTokenListProxyWrapper = wrapDOMTokenListWithProxy
 
+	namedNodeMapProto := createProto("NamedNodeMap", nil)
+	namedNodeMapProto.Set("__node", goja.Null())
+	namedNodeMapProto.DefineAccessorProperty("length", vm.ToValue(func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			return vm.ToValue(0)
+		}
+		return vm.ToValue(len(n.DomSubtree.Attr))
+	}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	namedNodeMapProto.Set("item", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			return goja.Null()
+		}
+		idx := int(call.Argument(0).ToInteger())
+		if idx >= 0 && idx < len(n.DomSubtree.Attr) {
+			return js.wrapAttr(n.DomSubtree.Attr[idx], n)
+		}
+		return goja.Null()
+	})
+	namedNodeMapProto.Set("getNamedItem", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			return goja.Null()
+		}
+		name := call.Argument(0).String()
+		if idx := js.findAttributeIndex(n, name); idx >= 0 {
+			return js.wrapAttr(n.DomSubtree.Attr[idx], n)
+		}
+		return goja.Null()
+	})
+	namedNodeMapProto.Set("getNamedItemNS", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			return goja.Null()
+		}
+		ns := ""
+		if arg := call.Argument(0); !goja.IsNull(arg) && !goja.IsUndefined(arg) {
+			ns = arg.String()
+		}
+		if idx := findAttrNS(n, ns, call.Argument(1).String()); idx >= 0 {
+			return js.wrapAttr(n.DomSubtree.Attr[idx], n)
+		}
+		return goja.Null()
+	})
+	namedNodeMapProto.Set("setNamedItem", func(call goja.FunctionCall) goja.Value {
+		return js.namedNodeMapSet(call)
+	})
+	namedNodeMapProto.Set("setNamedItemNS", func(call goja.FunctionCall) goja.Value {
+		return js.namedNodeMapSet(call)
+	})
+	namedNodeMapProto.Set("removeNamedItem", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			return goja.Null()
+		}
+		idx := js.findAttributeIndex(n, call.Argument(0).String())
+		if idx < 0 {
+			js.throwDOMException("NotFoundError", "No such attribute")
+		}
+		return js.removeAttrAt(n, idx)
+	})
+	namedNodeMapProto.Set("removeNamedItemNS", func(call goja.FunctionCall) goja.Value {
+		n := js.unwrapNode(call.This)
+		if n == nil {
+			return goja.Null()
+		}
+		ns := ""
+		if arg := call.Argument(0); !goja.IsNull(arg) && !goja.IsUndefined(arg) {
+			ns = arg.String()
+		}
+		idx := findAttrNS(n, ns, call.Argument(1).String())
+		if idx < 0 {
+			js.throwDOMException("NotFoundError", "No such attribute")
+		}
+		return js.removeAttrAt(n, idx)
+	})
+
+	for _, name := range []string{"__node", "item", "getNamedItem", "getNamedItemNS", "setNamedItem", "setNamedItemNS", "removeNamedItem", "removeNamedItemNS"} {
+		if v := namedNodeMapProto.Get(name); v != nil && !goja.IsUndefined(v) {
+			namedNodeMapProto.DefineDataProperty(name, v, goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)
+		}
+	}
+
 	nodeListProto := createProto("NodeList", nil)
 	js.initCollection(nodeListProto, true)
 	nodeListProto.Set("forEach", func(call goja.FunctionCall) goja.Value {
@@ -1344,4 +1429,56 @@ func (js *JS) initCollection(proto *goja.Object, isNodeList bool) {
 			return iter
 		})
 	}
+}
+
+// namedNodeMapSet implements NamedNodeMap.setNamedItem.
+func (js *JS) namedNodeMapSet(call goja.FunctionCall) goja.Value {
+	vm := js.Runtime
+	n := js.unwrapNode(call.This)
+	if n == nil {
+		return goja.Null()
+	}
+	attrObj := call.Argument(0).ToObject(vm)
+	ns := ""
+	if nsv := attrObj.Get("__attrNamespace"); nsv != nil && !goja.IsUndefined(nsv) && !goja.IsNull(nsv) {
+		ns = nsv.String()
+	}
+	key := attrObj.Get("__attrKey").String()
+	val := attrObj.Get("value").String()
+	owner := js.unwrapNode(call.Argument(0))
+	if owner != nil && owner != n {
+		js.throwDOMException("InUseAttributeError", "The attribute is already in use")
+	}
+	local := localNameForKey(key)
+	idx := findAttrNS(n, ns, local)
+	var old goja.Value = goja.Null()
+	if idx >= 0 {
+		oldAttr := n.DomSubtree.Attr[idx]
+		oldObj := js.wrapAttr(oldAttr, n)
+		oldObj.Set("__attrValue", vm.ToValue(oldAttr.Val))
+		js.detachAttr(n, oldAttr.Namespace, oldAttr.Key)
+		old = oldObj
+		n.NotifyAttributeChange(key, oldAttr.Val)
+		n.DomSubtree.Attr[idx] = html.Attribute{Namespace: ns, Key: key, Val: val}
+	} else {
+		n.DomSubtree.Attr = append(n.DomSubtree.Attr, html.Attribute{Namespace: ns, Key: key, Val: val})
+	}
+	attrObj.Set("__node", vm.ToValue(n))
+	attrObj.Set("__attrValue", vm.ToValue(val))
+	js.attachAttrWrapper(n, ns, key, attrObj)
+	js.handleElementAttributeMutation(n, key)
+	js.markDirty()
+	return old
+}
+
+// removeAttrAt removes the attribute at idx and returns its wrapper.
+func (js *JS) removeAttrAt(n *nodes.Node, idx int) goja.Value {
+	a := n.DomSubtree.Attr[idx]
+	w := js.wrapAttr(a, n)
+	n.NotifyAttributeChange(a.Key, a.Val)
+	n.DomSubtree.Attr = append(n.DomSubtree.Attr[:idx], n.DomSubtree.Attr[idx+1:]...)
+	js.detachAttr(n, a.Namespace, a.Key)
+	js.handleElementAttributeMutation(n, a.Key)
+	js.markDirty()
+	return w
 }

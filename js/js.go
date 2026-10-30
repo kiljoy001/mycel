@@ -22,6 +22,12 @@ var (
 	LayoutHook func(root *nodes.Node)
 )
 
+type attrIdentity struct {
+	node *nodes.Node
+	ns   string
+	key  string
+}
+
 type observation struct {
 	target                *nodes.Node
 	childList             bool
@@ -113,6 +119,7 @@ type JS struct {
 	adoptedSheetArrays        map[*nodes.Node]*goja.Object
 	loadedStyleLinks          map[*nodes.Node]bool
 	nonceValues               map[*nodes.Node]string
+	attrWrappers              map[attrIdentity]*goja.Object
 	pointerCapture            map[int64]*nodes.Node
 	optionSelected            map[*nodes.Node]bool
 	slotSignatures            map[*nodes.Node]string

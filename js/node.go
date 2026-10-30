@@ -1456,6 +1456,13 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 		vm.ToValue(func(call goja.FunctionCall) goja.Value {
 			n := js.unwrapNode(call.This)
 			if n == nil {
+				if obj, ok := call.This.(*goja.Object); ok {
+					if docVal := obj.Get("__ownerDocument"); docVal != nil && !goja.IsUndefined(docVal) && !goja.IsNull(docVal) {
+						n = js.unwrapNode(docVal)
+					}
+				}
+			}
+			if n == nil {
 				return vm.ToValue("about:blank")
 			}
 			if u := js.documentBaseURL(js.documentNodeForURL(n)); u != nil {
@@ -2187,34 +2194,13 @@ func (js *JS) wrapNamedNodeMap(n *nodes.Node) goja.Value {
 	vm := js.Runtime
 	obj := vm.NewObject()
 	obj.SetPrototype(js.protos["NamedNodeMap"])
-	obj.Set("__node", js.wrapNode(n))
-
-	obj.DefineAccessorProperty("length", vm.ToValue(func(call goja.FunctionCall) goja.Value {
-		return vm.ToValue(len(n.DomSubtree.Attr))
-	}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
-
-	obj.Set("getNamedItem", func(call goja.FunctionCall) goja.Value {
-		name := call.Argument(0).String()
-		if n.HasAttr(name) {
-			for _, a := range n.DomSubtree.Attr {
-				if a.Key == name {
-					return js.wrapAttr(a, n)
-				}
-			}
-		}
-		return goja.Null()
-	})
-
-	obj.Set("item", func(call goja.FunctionCall) goja.Value {
-		idx := int(call.Argument(0).ToInteger())
-		if idx >= 0 && idx < len(n.DomSubtree.Attr) {
-			return js.wrapAttr(n.DomSubtree.Attr[idx], n)
-		}
-		return goja.Null()
-	})
+	obj.Set("__node", vm.ToValue(n))
 
 	proxyCtor, _ := goja.AssertConstructor(vm.Get("Proxy"))
 	handler := vm.NewObject()
+	handler.Set("getPrototypeOf", func(call goja.FunctionCall) goja.Value {
+		return call.Argument(0).ToObject(vm).Prototype()
+	})
 	handler.Set("get", func(call goja.FunctionCall) goja.Value {
 		target := call.Argument(0).ToObject(vm)
 		propVal := call.Argument(1)
@@ -2257,8 +2243,13 @@ func (js *JS) wrapNamedNodeMap(n *nodes.Node) goja.Value {
 			keys = append(keys, vm.ToValue(key))
 		}
 
-		// Add named properties (attribute names)
+		// Add named properties (attribute names). For HTML elements in HTML
+		// documents only all-lowercase qualified names are exposed.
+		htmlNames := js.isHTMLElementNode(n) && js.isHTMLDocument(n.OwnerDocument())
 		for _, a := range n.DomSubtree.Attr {
+			if htmlNames && asciiLower(a.Key) != a.Key {
+				continue
+			}
 			if !seen[a.Key] {
 				seen[a.Key] = true
 				keys = append(keys, vm.ToValue(a.Key))
@@ -2309,14 +2300,25 @@ func (js *JS) wrapNamedNodeMap(n *nodes.Node) goja.Value {
 
 func (js *JS) wrapAttr(attr html.Attribute, owner *nodes.Node) *goja.Object {
 	vm := js.Runtime
+	if owner != nil {
+		id := attrIdentity{node: owner, ns: attr.Namespace, key: attr.Key}
+		js.mu.Lock()
+		if cached := js.attrWrappers[id]; cached != nil {
+			js.mu.Unlock()
+			return cached
+		}
+		js.mu.Unlock()
+	}
 	obj := vm.NewObject()
 	obj.SetPrototype(js.protos["Attr"])
 
 	localName := attr.Key
 	prefix := ""
-	if idx := strings.Index(attr.Key, ":"); idx != -1 {
-		prefix = attr.Key[:idx]
-		localName = attr.Key[idx+1:]
+	if attr.Namespace != "" {
+		if idx := strings.Index(attr.Key, ":"); idx != -1 {
+			prefix = attr.Key[:idx]
+			localName = attr.Key[idx+1:]
+		}
 	}
 
 	def := func(name string, v goja.Value) {
@@ -2324,11 +2326,7 @@ func (js *JS) wrapAttr(attr html.Attribute, owner *nodes.Node) *goja.Object {
 	}
 	def("name", vm.ToValue(attr.Key))
 	def("nodeName", vm.ToValue(attr.Key))
-	def("value", vm.ToValue(attr.Val))
-	def("nodeValue", vm.ToValue(attr.Val))
 	def("nodeType", vm.ToValue(2))
-	def("textContent", vm.ToValue(attr.Val))
-	def("ownerElement", js.wrapNode(owner))
 	def("localName", vm.ToValue(localName))
 	if prefix == "" {
 		def("prefix", goja.Null())
@@ -2344,7 +2342,113 @@ func (js *JS) wrapAttr(attr html.Attribute, owner *nodes.Node) *goja.Object {
 	obj.Set("__node", vm.ToValue(owner))
 	obj.Set("__isAttr", true)
 	obj.Set("__attrKey", attr.Key)
+	obj.Set("__attrNamespace", attr.Namespace)
+	obj.Set("__attrValue", attr.Val)
+
+	valueGetter := func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		if o := js.unwrapNode(call.This); o != nil {
+			if idx := findAttrExact(o, attr.Namespace, attr.Key); idx >= 0 {
+				return vm.ToValue(o.DomSubtree.Attr[idx].Val)
+			}
+		}
+		return this.Get("__attrValue")
+	}
+	valueSetter := func(call goja.FunctionCall) goja.Value {
+		this := call.This.ToObject(vm)
+		val := call.Argument(0).String()
+		if o := js.unwrapNode(call.This); o != nil {
+			if idx := findAttrExact(o, attr.Namespace, attr.Key); idx >= 0 {
+				old := o.DomSubtree.Attr[idx].Val
+				o.NotifyAttributeChange(attr.Key, old)
+				o.DomSubtree.Attr[idx].Val = val
+				js.handleElementAttributeMutation(o, attr.Key)
+				js.markDirty()
+			}
+		}
+		this.Set("__attrValue", vm.ToValue(val))
+		return goja.Undefined()
+	}
+	obj.DefineAccessorProperty("value", vm.ToValue(valueGetter), vm.ToValue(valueSetter), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	obj.DefineAccessorProperty("nodeValue", vm.ToValue(valueGetter), vm.ToValue(valueSetter), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	obj.DefineAccessorProperty("textContent", vm.ToValue(valueGetter), vm.ToValue(valueSetter), goja.FLAG_TRUE, goja.FLAG_TRUE)
+	obj.DefineAccessorProperty("ownerElement",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			o := js.unwrapNode(call.This)
+			if o == nil {
+				return goja.Null()
+			}
+			return js.wrapNode(o)
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	if owner != nil {
+		id := attrIdentity{node: owner, ns: attr.Namespace, key: attr.Key}
+		js.mu.Lock()
+		if js.attrWrappers == nil {
+			js.attrWrappers = make(map[attrIdentity]*goja.Object)
+		}
+		js.attrWrappers[id] = obj
+		js.mu.Unlock()
+	}
 	return obj
+}
+
+// detachAttr marks a cached Attr wrapper as detached from its element.
+func (js *JS) detachAttr(owner *nodes.Node, ns, key string) {
+	if owner == nil {
+		return
+	}
+	id := attrIdentity{node: owner, ns: ns, key: key}
+	js.mu.Lock()
+	if w := js.attrWrappers[id]; w != nil {
+		w.Set("__node", goja.Null())
+		delete(js.attrWrappers, id)
+	}
+	js.mu.Unlock()
+}
+
+// attachAttrWrapper caches w as the wrapper for an attribute on owner.
+func (js *JS) attachAttrWrapper(owner *nodes.Node, ns, key string, w *goja.Object) {
+	if owner == nil || w == nil {
+		return
+	}
+	js.mu.Lock()
+	if js.attrWrappers == nil {
+		js.attrWrappers = make(map[attrIdentity]*goja.Object)
+	}
+	js.attrWrappers[attrIdentity{node: owner, ns: ns, key: key}] = w
+	js.mu.Unlock()
+}
+
+// findAttrExact locates an attribute by namespace and qualified key.
+func findAttrExact(n *nodes.Node, ns, key string) int {
+	if n == nil || n.DomSubtree == nil {
+		return -1
+	}
+	for i, a := range n.DomSubtree.Attr {
+		if a.Namespace == ns && a.Key == key {
+			return i
+		}
+	}
+	return -1
+}
+
+// findAttrNS locates an attribute by namespace and local name.
+func findAttrNS(n *nodes.Node, ns, localName string) int {
+	if n == nil || n.DomSubtree == nil {
+		return -1
+	}
+	for i, a := range n.DomSubtree.Attr {
+		keyLocal := a.Key
+		if ns != "" {
+			if j := strings.LastIndex(keyLocal, ":"); j >= 0 {
+				keyLocal = keyLocal[j+1:]
+			}
+		}
+		if a.Namespace == ns && keyLocal == localName {
+			return i
+		}
+	}
+	return -1
 }
 
 func (js *JS) unwrapArgNodes(args []goja.Value) map[*nodes.Node]bool {

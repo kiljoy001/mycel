@@ -648,9 +648,15 @@ func splitQName(qname string) (prefix, localName string) {
 }
 
 func (n *Node) SetAttrNS(ns, k, v string) {
-	_, ln := splitQName(k)
+	ln := k
+	if ns != "" {
+		_, ln = splitQName(k)
+	}
 	for i, a := range n.DomSubtree.Attr {
-		_, aln := splitQName(a.Key)
+		aln := a.Key
+		if ns != "" {
+			_, aln = splitQName(a.Key)
+		}
 		if a.Namespace == ns && aln == ln {
 			n.notifyBeforeAttributeChange(a.Key, a.Val)
 			n.DomSubtree.Attr[i].Val = v
@@ -669,7 +675,10 @@ func (n *Node) AttributeNS(ns, localName string) (string, bool) {
 		return "", false
 	}
 	for _, a := range n.DomSubtree.Attr {
-		_, aln := splitQName(a.Key)
+		aln := a.Key
+		if ns != "" {
+			_, aln = splitQName(a.Key)
+		}
 		if a.Namespace == ns && aln == localName {
 			return a.Val, true
 		}
@@ -682,7 +691,10 @@ func (n *Node) RemoveAttributeNS(ns, localName string) {
 		return
 	}
 	for i, a := range n.DomSubtree.Attr {
-		_, aln := splitQName(a.Key)
+		aln := a.Key
+		if ns != "" {
+			_, aln = splitQName(a.Key)
+		}
 		if a.Namespace == ns && aln == localName {
 			n.notifyBeforeAttributeChange(a.Key, a.Val)
 			n.DomSubtree.Attr = append(n.DomSubtree.Attr[:i], n.DomSubtree.Attr[i+1:]...)
