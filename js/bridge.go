@@ -1411,6 +1411,21 @@ func (js *JS) setupBridge() {
 		return obj
 	})
 	window.Set("getComputedStyle", vm.Get("getComputedStyle"))
+	if _, err := vm.RunString(`(function(){
+		function Option(text, value, defaultSelected, selected) {
+			var o = document.createElement("option");
+			if (text !== undefined) { o.text = String(text); }
+			if (value === undefined) { if (text !== undefined) { o.value = String(text); } }
+			else { o.value = String(value); }
+			if (defaultSelected) { o.defaultSelected = true; }
+			if (selected) { o.selected = true; }
+			return o;
+		}
+		this.Option = Option;
+		window.Option = Option;
+	})();`); err != nil {
+		log.Errorf("Option constructor setup failed: %v", err)
+	}
 
 	// matchMedia
 	window.Set("matchMedia", func(call goja.FunctionCall) goja.Value {

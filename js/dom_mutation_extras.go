@@ -97,15 +97,23 @@ func (js *JS) optionSelectedness(opt *nodes.Node) bool {
 		return true
 	}
 	if sel := nearestSelect(opt); sel != nil && !sel.HasAttr("multiple") {
+		explicit := false
 		for _, o := range selectOptionList(sel) {
-			if o == opt {
-				// The first option in a single-selection list is selected
-				// when no earlier option is selected.
-				return true
+			if o.HasAttr("selected") {
+				explicit = true
+				break
 			}
-			if js.optionSelectedness(o) {
-				return false
+			js.mu.Lock()
+			_, ok := js.optionSelected[o]
+			js.mu.Unlock()
+			if ok {
+				explicit = true
+				break
 			}
+		}
+		if !explicit {
+			opts := selectOptionList(sel)
+			return len(opts) > 0 && opts[0] == opt
 		}
 	}
 	return false

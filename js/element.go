@@ -4567,6 +4567,23 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					return goja.Undefined()
 				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 		}
+		if e == "HTMLTextAreaElement" {
+			proto.DefineAccessorProperty("defaultValue",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n == nil {
+						return vm.ToValue("")
+					}
+					return vm.ToValue(n.InnerText())
+				}),
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n != nil {
+						n.SetInnerText(call.Argument(0).String())
+					}
+					return goja.Undefined()
+				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+		}
 		if e == "HTMLInputElement" {
 			proto.DefineAccessorProperty("valueAsDate",
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -4763,6 +4780,58 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		}
 
 		if e == "HTMLSelectElement" {
+			proto.Set("add", func(call goja.FunctionCall) goja.Value {
+				sel := js.unwrapNode(call.This)
+				opt := js.unwrapNode(call.Argument(0))
+				if sel == nil || opt == nil {
+					return goja.Undefined()
+				}
+				var ref *nodes.Node
+				if len(call.Arguments) > 1 && !goja.IsUndefined(call.Argument(1)) && !goja.IsNull(call.Argument(1)) {
+					before := call.Argument(1)
+					if before.Export() != nil {
+						if elem := js.unwrapNode(before); elem != nil {
+							ref = elem
+						}
+					}
+					if ref == nil {
+						if idx := int(before.ToInteger()); idx >= 0 && idx < len(selectOptionList(sel)) {
+							ref = selectOptionList(sel)[idx]
+						}
+					}
+				}
+				if ref != nil && ref.ParentNode() == sel {
+					sel.InsertBefore(opt, ref)
+				} else {
+					sel.AppendChild(opt)
+				}
+				js.updateSelectAfterInsertion(sel, opt)
+				js.markDirty()
+				return goja.Undefined()
+			})
+			proto.Set("remove", func(call goja.FunctionCall) goja.Value {
+				sel := js.unwrapNode(call.This)
+				if sel == nil {
+					return goja.Undefined()
+				}
+				if len(call.Arguments) == 0 || goja.IsUndefined(call.Argument(0)) {
+					if parent := sel.ParentNode(); parent != nil {
+						parent.RemoveChild(sel)
+						js.markDirty()
+					}
+					return goja.Undefined()
+				}
+				idx := int(call.Argument(0).ToInteger())
+				opts := selectOptionList(sel)
+				if idx >= 0 && idx < len(opts) {
+					js.updateSelectAfterRemoval(sel, opts[idx], idx)
+					if p := opts[idx].ParentNode(); p != nil {
+						p.RemoveChild(opts[idx])
+					}
+					js.markDirty()
+				}
+				return goja.Undefined()
+			})
 			proto.DefineAccessorProperty("options",
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
 					n := js.unwrapNode(call.This)

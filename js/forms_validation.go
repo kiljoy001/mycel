@@ -110,32 +110,41 @@ func (js *JS) validityFor(n *nodes.Node) validityFlags {
 		return v
 	}
 	value := js.controlValue(n)
-	value = sanitizeControlValue(value, typ)
 	if tag == "input" && (typ == "submit" || typ == "reset" || typ == "button" || typ == "hidden" || typ == "image") {
 		return v
 	}
-	if n.HasAttr("required") {
-		if tag == "input" && typ == "radio" {
-			name := n.Attr("name")
-			if name == "" {
+	if tag == "input" && typ == "radio" {
+		name := n.Attr("name")
+		if name == "" {
+			if n.HasAttr("required") {
 				v.valueMissing = false
-			} else {
-				groupChecked := false
-				root := n
-				for root.ParentNode() != nil {
-					root = root.ParentNode()
-				}
-				form := js.formOwner(n)
-				root.Traverse(func(_ int, r *nodes.Node) {
-					if r.Type() == html.ElementNode && strings.EqualFold(r.Data(), "input") &&
-						strings.EqualFold(inputType(r), "radio") && r.Attr("name") == name &&
-						js.formOwner(r) == form && js.inputChecked(r) {
+			}
+		} else {
+			groupChecked := false
+			groupRequired := false
+			root := n
+			for root.ParentNode() != nil {
+				root = root.ParentNode()
+			}
+			form := js.formOwner(n)
+			root.Traverse(func(_ int, r *nodes.Node) {
+				if r.Type() == html.ElementNode && strings.EqualFold(r.Data(), "input") &&
+					strings.EqualFold(inputType(r), "radio") && r.Attr("name") == name &&
+					js.formOwner(r) == form {
+					if js.inputChecked(r) {
 						groupChecked = true
 					}
-				})
+					if r.HasAttr("required") {
+						groupRequired = true
+					}
+				}
+			})
+			if groupRequired {
 				v.valueMissing = !groupChecked
 			}
-		} else if tag == "input" && typ == "checkbox" {
+		}
+	} else if n.HasAttr("required") {
+		if tag == "input" && typ == "checkbox" {
 			v.valueMissing = !js.inputChecked(n)
 		} else {
 			v.valueMissing = strings.TrimSpace(value) == ""
@@ -194,31 +203,50 @@ func (js *JS) validityFor(n *nodes.Node) validityFlags {
 				}
 			}
 		}
-		if k, ok := typedValueKey(typ, value); ok {
-			if mn := n.Attr("min"); mn != "" {
-				if mk, ok := typedValueKey(typ, mn); ok && k < mk {
+		if u, ok := inputUnits(typ, value); ok {
+			minU, maxU, hasMin, hasMax := inputValueBounds(n, typ)
+			if hasMin && hasMax && minU > maxU {
+				if u > maxU && u < minU {
+					v.rangeUnderflow = true
+					v.rangeOverflow = true
+				}
+			} else {
+				if hasMin && u < minU {
 					v.rangeUnderflow = true
 				}
-			}
-			if mx := n.Attr("max"); mx != "" {
-				if mk, ok := typedValueKey(typ, mx); ok && k > mk {
+				if hasMax && u > maxU {
 					v.rangeOverflow = true
 				}
 			}
-			if st := strings.ToLower(strings.TrimSpace(n.Attr("step"))); st != "" && st != "any" {
-				base := typedBaseKey(typ)
-				if mn := n.Attr("min"); mn != "" {
-					if bk, ok := typedValueKey(typ, mn); ok {
-						base = bk
+			defaultStep, steppable := inputSteppable(typ)
+			if steppable {
+				step := defaultStep
+				if st := strings.ToLower(strings.TrimSpace(n.Attr("step"))); st != "" && st != "any" {
+					if f, err := strconv.ParseFloat(st, 64); err == nil && f > 0 {
+						step = f
 					}
 				}
-				if mismatchRatInt(k, base, st, typedStepScale(typ)) {
+				base := inputDefaultBase(typ)
+				if mn := n.Attr("min"); mn != "" {
+					if mu, ok := inputUnits(typ, mn); ok {
+						base = mu
+					}
+				}
+				ratio := (u - base) / step
+				if math.Abs(ratio-math.Round(ratio)) > 1e-6 {
 					v.stepMismatch = true
 				}
 			}
 		}
 	}
-	if n.HasAttr("disabled") || n.HasAttr("readonly") {
+	supportsReadonly := tag == "textarea"
+	if tag == "input" {
+		switch typ {
+		case "text", "search", "url", "tel", "email", "password", "date", "month", "week", "time", "datetime-local", "number":
+			supportsReadonly = true
+		}
+	}
+	if supportsReadonly && (n.HasAttr("disabled") || n.HasAttr("readonly")) {
 		v.valueMissing = false
 	}
 	if js.customValidity[n] != "" {
@@ -513,17 +541,12 @@ func (js *JS) willValidate(n *nodes.Node) bool {
 		return false
 	}
 	for cur := n; cur != nil; cur = cur.ParentNode() {
-		if cur.Type() != html.ElementNode {
-			continue
-		}
-		if strings.EqualFold(cur.Data(), "datalist") {
+		if cur.Type() == html.ElementNode && strings.EqualFold(cur.Data(), "datalist") {
 			return false
 		}
-		if cur.HasAttr("disabled") {
-			if cur == n || strings.EqualFold(cur.Data(), "fieldset") {
-				return false
-			}
-		}
+	}
+	if js.isDisabledFocusableElement(n) {
+		return false
 	}
 	return true
 }
