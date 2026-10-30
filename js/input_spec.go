@@ -730,6 +730,7 @@ func (js *JS) setInputValue(n *nodes.Node, val string) {
 		js.inputValues = make(map[*nodes.Node]string)
 	}
 	js.inputValues[n] = sanitizeInputValueNode(n, val)
+	js.stylesDirty = true
 }
 
 // resetInputValue restores the default value from the content attribute.
@@ -895,6 +896,7 @@ func (js *JS) setInputChecked(n *nodes.Node, checked bool) {
 		js.checkedValues = make(map[*nodes.Node]bool)
 	}
 	js.checkedValues[n] = checked
+	js.stylesDirty = true
 	if !checked || !strings.EqualFold(inputType(n), "radio") {
 		return
 	}

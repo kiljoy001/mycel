@@ -937,6 +937,7 @@ var reFirstLine = regexp.MustCompile(`::first-line\b`)
 var reFirstLetter = regexp.MustCompile(`::first-letter\b`)
 
 func compile(v string) (cs cascadia.SelectorGroup, err error) {
+	v = replaceDynamicPseudos(v)
 	lv := strings.ToLower(v)
 	for _, pe := range []string{"::after", "::before", "::first-letter", "::first-line", "::marker", "::placeholder", "::selection"} {
 		if strings.Contains(lv, pe) {
@@ -4923,7 +4924,7 @@ func NormalizeSelectorText(v string) (string, bool) {
 	if strings.ContainsAny(v, "{}") {
 		return "", false
 	}
-	validation := v
+	validation := replaceDynamicPseudos(v)
 	validation = strings.ReplaceAll(validation, "[*|", "[")
 	validation = regexp.MustCompile(`(?:\*|[A-Za-z_][A-Za-z0-9_-]*)\|([*A-Za-z_.:#\[])`).ReplaceAllString(validation, "$1")
 	pseudoElems := []string{"::after", "::before", "::first-letter", "::first-line", "::marker", "::placeholder", "::selection"}
@@ -5352,4 +5353,22 @@ func selectorBalance(s string) int {
 		}
 	}
 	return depth
+}
+
+// replaceDynamicPseudos rewrites state-dependent pseudo-classes to marker
+// attributes that are synchronised before style matching.
+func replaceDynamicPseudos(v string) string {
+	for _, name := range []string{"checked", "disabled", "enabled", "required", "optional", "indeterminate", "placeholder-shown", "in-range", "out-of-range", "default", "read-write", "read-only", "valid", "invalid", "autofill"} {
+		v = strings.ReplaceAll(v, ":"+name, "[data-mycel-pc-"+name+"]")
+	}
+	v = strings.ReplaceAll(v, ":-webkit-autofill", "[data-mycel-pc-autofill]")
+	v = strings.ReplaceAll(v, ":any-link", "[data-mycel-pc-link]")
+	v = strings.ReplaceAll(v, ":link", "[data-mycel-pc-link]")
+	v = regexp.MustCompile(`(?i):dir\(\s*(ltr|rtl)\s*\)`).ReplaceAllString(v, "[data-mycel-dir-$1]")
+	v = strings.ReplaceAll(v, ":focus-visible", "[data-mycel-focus]")
+	v = strings.ReplaceAll(v, ":focus-within", "[data-mycel-focus-within]")
+	v = strings.ReplaceAll(v, ":focus", "[data-mycel-focus]")
+	v = strings.ReplaceAll(v, ":active", "[data-mycel-active]")
+	v = strings.ReplaceAll(v, ":popover-open", "[data-popover-open]")
+	return v
 }

@@ -96,7 +96,7 @@ func (js *JS) optionSelectedness(opt *nodes.Node) bool {
 	if opt.HasAttr("selected") {
 		return true
 	}
-	if sel := nearestSelect(opt); sel != nil {
+	if sel := nearestSelect(opt); sel != nil && !sel.HasAttr("multiple") {
 		for _, o := range selectOptionList(sel) {
 			if o == opt {
 				// The first option in a single-selection list is selected
@@ -112,6 +112,7 @@ func (js *JS) optionSelectedness(opt *nodes.Node) bool {
 }
 
 func (js *JS) setOptionSelectedness(opt *nodes.Node, selected bool) {
+	js.stylesDirty = true
 	if opt == nil {
 		return
 	}

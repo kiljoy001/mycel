@@ -380,7 +380,9 @@ func (js *JS) queryAllFor(n *nodes.Node, sel string) ([]*nodes.Node, error) {
 			}
 		}
 	}
-	return n.QueryWithScope(sel, scope)
+	prepared, cleanup := js.prepareDynamicSelector(n, sel)
+	defer cleanup()
+	return n.QueryWithScope(prepared, scope)
 }
 
 // attributeNameEquals compares an existing attribute key with a requested
@@ -1018,7 +1020,7 @@ func toUSVString(s string) string {
 	return strings.ToValidUTF8(s, "\uFFFD")
 }
 
-func matchDirectionSelector(n *nodes.Node, sel string) (bool, bool) {
+func (js *JS) matchDirectionSelector(n *nodes.Node, sel string) (bool, bool) {
 	idx := strings.LastIndex(sel, ":dir(")
 	if idx < 0 || !strings.HasSuffix(sel, ")") {
 		return false, false
@@ -1030,7 +1032,7 @@ func matchDirectionSelector(n *nodes.Node, sel string) (bool, bool) {
 			return false, true
 		}
 	}
-	return htmlDirection(n) == want, true
+	return strings.ToLower(js.pseudoDirection(n)) == want, true
 }
 
 func viewportMathValue(v string) bool {
@@ -1076,4 +1078,421 @@ func utf16Substring(s string, start, end int) string {
 		end = len(u)
 	}
 	return string(utf16.Decode(u[start:end]))
+}
+
+var dynamicPseudoSelectors = []string{
+	"checked", "disabled", "enabled", "required", "optional", "indeterminate",
+	"placeholder-shown", "in-range", "out-of-range", "default", "any-link",
+	"link", "read-write", "read-only", "valid", "invalid", "autofill",
+}
+
+// prepareDynamicSelector marks elements matching dynamic pseudo-classes with
+// temporary attributes so the generic selector engine can match them.
+func (js *JS) prepareDynamicSelector(n *nodes.Node, sel string) (string, func()) {
+	root := n
+	for root != nil && root.ParentNode() != nil {
+		root = root.ParentNode()
+	}
+	if root == nil {
+		return sel, func() {}
+	}
+	hasDir := strings.Contains(sel, ":dir(")
+	if hasDir {
+		re := regexp.MustCompile(`(?i):dir\(\s*(ltr|rtl)\s*\)`)
+		sel = re.ReplaceAllStringFunc(sel, func(m string) string {
+			v := strings.ToLower(strings.TrimSpace(m[5 : len(m)-1]))
+			return "[data-mycel-dir-" + v + "]"
+		})
+	}
+	var needed []string
+	for _, name := range dynamicPseudoSelectors {
+		if strings.Contains(sel, ":"+name) {
+			needed = append(needed, name)
+		}
+	}
+	if strings.Contains(sel, ":-webkit-autofill") && !containsString(needed, "autofill") {
+		needed = append(needed, "autofill")
+	}
+	if len(needed) == 0 && !hasDir {
+		return sel, func() {}
+	}
+	type added struct {
+		node *nodes.Node
+		key  string
+	}
+	var pending []added
+	root.Traverse(func(_ int, c *nodes.Node) {
+		if c.Type() != html.ElementNode {
+			return
+		}
+		if hasDir {
+			dir := js.pseudoDirection(c)
+			if dir == "ltr" || dir == "rtl" {
+				key := "data-mycel-dir-" + dir
+				c.SetAttr(key, "")
+				pending = append(pending, added{c, key})
+			}
+		}
+		for _, name := range needed {
+			if js.matchesDynamicPseudo(c, name) {
+				key := "data-mycel-pc-" + name
+				c.SetAttr(key, "")
+				pending = append(pending, added{c, key})
+			}
+		}
+	})
+	return sel, func() {
+		for _, e := range pending {
+			e.node.RemoveAttribute(e.key)
+		}
+	}
+}
+
+// matchesDynamicPseudo evaluates a dynamic pseudo-class for an element.
+func (js *JS) matchesDynamicPseudo(n *nodes.Node, name string) bool {
+	if n == nil || n.Type() != html.ElementNode {
+		return false
+	}
+	tag := strings.ToLower(n.Data())
+	switch name {
+	case "checked":
+		if tag == "input" {
+			t := inputType(n)
+			return (t == "checkbox" || t == "radio") && js.inputChecked(n)
+		}
+		if tag == "option" {
+			return js.optionSelectedness(n)
+		}
+		return false
+	case "disabled":
+		return js.isDisabledFocusableElement(n)
+	case "enabled":
+		switch tag {
+		case "button", "input", "select", "textarea", "option", "optgroup", "fieldset":
+			return !js.isDisabledFocusableElement(n)
+		}
+		return false
+	case "required":
+		return (tag == "input" || tag == "select" || tag == "textarea") && n.HasAttr("required") && !(tag == "input" && inputType(n) == "hidden")
+	case "optional":
+		return (tag == "input" || tag == "select" || tag == "textarea") && !(n.HasAttr("required") && !(tag == "input" && inputType(n) == "hidden"))
+	case "indeterminate":
+		if tag == "progress" {
+			return !n.HasAttr("value")
+		}
+		if tag == "input" {
+			t := inputType(n)
+			if t == "checkbox" {
+				return js.indeterminateValues != nil && js.indeterminateValues[n]
+			}
+			if t == "radio" {
+				// A radio group with no checked member is indeterminate.
+				if js.inputChecked(n) {
+					return false
+				}
+				name := n.Attr("name")
+				if name == "" {
+					return true
+				}
+				root := n
+				for root.ParentNode() != nil {
+					root = root.ParentNode()
+				}
+				form := js.formOwner(n)
+				checked := false
+				root.Traverse(func(_ int, r *nodes.Node) {
+					if r.Type() == html.ElementNode && strings.EqualFold(r.Data(), "input") &&
+						strings.EqualFold(inputType(r), "radio") && r.Attr("name") == name &&
+						js.formOwner(r) == form && js.inputChecked(r) {
+						checked = true
+					}
+				})
+				return !checked
+			}
+		}
+		return false
+	case "placeholder-shown":
+		if tag != "input" && tag != "textarea" {
+			return false
+		}
+		if !n.HasAttr("placeholder") || js.inputValue(n) != "" {
+			return false
+		}
+		if tag == "input" {
+			switch inputType(n) {
+			case "hidden", "date", "time", "datetime-local", "month", "week", "number", "range", "color", "checkbox", "radio", "file", "submit", "image", "reset", "button":
+				return false
+			}
+		}
+		return true
+	case "in-range", "out-of-range":
+		switch tag {
+		case "input":
+			switch inputType(n) {
+			case "number", "range", "date", "time", "datetime-local", "month", "week":
+			default:
+				return false
+			}
+		default:
+			return false
+		}
+		if !js.willValidate(n) {
+			return false
+		}
+		_, _, hasMin, hasMax := inputValueBounds(n, inputType(n))
+		if !hasMin && !hasMax && inputType(n) != "range" {
+			return false
+		}
+		v := js.validityFor(n)
+		if name == "in-range" {
+			return !v.rangeUnderflow && !v.rangeOverflow
+		}
+		return v.rangeUnderflow || v.rangeOverflow
+	case "default":
+		if tag == "option" {
+			return n.HasAttr("selected")
+		}
+		if tag == "input" {
+			t := inputType(n)
+			if t == "checkbox" || t == "radio" {
+				return n.HasAttr("checked")
+			}
+		}
+		return js.isFormDefaultButton(n)
+	case "link", "any-link":
+		return (tag == "a" || tag == "area") && n.HasAttr("href")
+	case "read-only":
+		if js.designModeOn(n) {
+			return false
+		}
+		if js.nodeContentEditable(n) {
+			return false
+		}
+		if tag == "input" || tag == "textarea" || tag == "select" {
+			return js.elementReadOnly(n)
+		}
+		return true
+	case "read-write":
+		if tag == "input" || tag == "textarea" {
+			return !js.elementReadOnly(n)
+		}
+		return js.designModeOn(n) || js.nodeContentEditable(n)
+	case "valid":
+		return js.elementValid(n)
+	case "invalid":
+		return js.elementInvalid(n)
+	case "autofill":
+		return false
+	}
+	return false
+}
+
+// isFormDefaultButton reports whether n is its form's default button.
+func (js *JS) isFormDefaultButton(n *nodes.Node) bool {
+	if n == nil || n.Type() != html.ElementNode {
+		return false
+	}
+	tag := strings.ToLower(n.Data())
+	typ := ""
+	switch tag {
+	case "button":
+		typ = buttonEffectiveType(n)
+	case "input":
+		typ = inputType(n)
+		if typ != "submit" && typ != "image" {
+			return false
+		}
+	default:
+		return false
+	}
+	if tag == "button" {
+		if typ == "reset" || typ == "button" {
+			return false
+		}
+	}
+	form := js.formOwner(n)
+	if form == nil {
+		return false
+	}
+	found := (*nodes.Node)(nil)
+	root := form
+	for root.ParentNode() != nil {
+		root = root.ParentNode()
+	}
+	root.Traverse(func(_ int, c *nodes.Node) {
+		if found != nil || c.Type() != html.ElementNode {
+			return
+		}
+		if js.formOwner(c) != form {
+			return
+		}
+		ct := strings.ToLower(c.Data())
+		if ct == "button" {
+			t := buttonEffectiveType(c)
+			if t == "submit" {
+				found = c
+			}
+		} else if ct == "input" {
+			t := inputType(c)
+			if t == "submit" || t == "image" {
+				found = c
+			}
+		}
+	})
+	return found == n
+}
+
+func containsString(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
+}
+
+// pseudoDirection computes element directionality for the :dir() selector.
+func (js *JS) pseudoDirection(n *nodes.Node) string {
+	if n == nil || n.Type() != html.ElementNode {
+		return "ltr"
+	}
+	tag := strings.ToLower(n.Data())
+	dir := strings.ToLower(strings.TrimSpace(n.Attr("dir")))
+	if tag == "input" {
+		switch dir {
+		case "rtl":
+			return "rtl"
+		case "auto":
+			if d := firstStrongRune(js.inputValue(n)); d != "" {
+				return d
+			}
+		}
+		return "ltr"
+	}
+	if tag == "textarea" {
+		switch dir {
+		case "rtl":
+			return "rtl"
+		case "ltr":
+			return "ltr"
+		case "auto":
+			if d := firstStrongRune(js.inputValue(n)); d != "" {
+				return d
+			}
+			return "ltr"
+		}
+	}
+	return htmlDirection(n)
+}
+
+// nodeContentEditable reports whether an element is editable via contenteditable.
+func (js *JS) nodeContentEditable(n *nodes.Node) bool {
+	for cur := n; cur != nil; cur = cur.ParentNode() {
+		if cur.Type() != html.ElementNode {
+			continue
+		}
+		val := strings.ToLower(strings.TrimSpace(cur.Attr("contenteditable")))
+		switch val {
+		case "true", "", "plaintext-only":
+			if cur.HasAttr("contenteditable") {
+				return true
+			}
+		case "false":
+			return false
+		}
+	}
+	return false
+}
+
+// markAllDynamicPseudoAttributes temporarily marks every element with the
+// dynamic pseudo-class markers used by the style matcher.
+func (js *JS) markAllDynamicPseudoAttributes() func() {
+	root := js.Root
+	if root == nil {
+		return func() {}
+	}
+	type added struct {
+		node *nodes.Node
+		key  string
+	}
+	var pending []added
+	root.Traverse(func(_ int, c *nodes.Node) {
+		if c.Type() != html.ElementNode {
+			return
+		}
+		dir := js.pseudoDirection(c)
+		if dir == "ltr" || dir == "rtl" {
+			key := "data-mycel-dir-" + dir
+			c.SetAttr(key, "")
+			pending = append(pending, added{c, key})
+		}
+		for _, name := range dynamicPseudoSelectors {
+			if js.matchesDynamicPseudo(c, name) {
+				key := "data-mycel-pc-" + name
+				c.SetAttr(key, "")
+				pending = append(pending, added{c, key})
+			}
+		}
+	})
+	return func() {
+		for _, e := range pending {
+			e.node.RemoveAttribute(e.key)
+		}
+	}
+}
+
+// designModeOn reports whether the owning document has designMode enabled.
+func (js *JS) designModeOn(n *nodes.Node) bool {
+	if n == nil {
+		return false
+	}
+	doc := n.OwnerDocument()
+	if doc == nil {
+		return false
+	}
+	js.mu.Lock()
+	on := js.designModes[doc] == "on"
+	js.mu.Unlock()
+	return on
+}
+
+// setActiveChain marks the :active chain for a pointer press.
+func (js *JS) setActiveChain(n *nodes.Node) {
+	js.clearActiveChain()
+	if n == nil {
+		return
+	}
+	if js.activeElements == nil {
+		js.activeElements = make(map[*nodes.Node]bool)
+	}
+	add := func(x *nodes.Node) {
+		if x == nil || x.Type() != html.ElementNode {
+			return
+		}
+		if !js.activeElements[x] {
+			js.activeElements[x] = true
+			x.SetAttr("data-mycel-active", "")
+			js.markDirty()
+		}
+	}
+	// A label activates its associated control as well.
+	if strings.EqualFold(n.Data(), "label") {
+		if id := n.Attr("for"); id != "" {
+			if doc := n.OwnerDocument(); doc != nil {
+				add(js.findByID(doc, id))
+			}
+		}
+	}
+	for cur := n; cur != nil; cur = cur.ParentNode() {
+		add(cur)
+	}
+}
+
+func (js *JS) clearActiveChain() {
+	for n := range js.activeElements {
+		n.RemoveAttribute("data-mycel-active")
+	}
+	if js.activeElements != nil {
+		js.activeElements = make(map[*nodes.Node]bool)
+	}
 }

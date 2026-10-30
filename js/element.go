@@ -41,7 +41,7 @@ func (js *JS) isDisabledFocusableElement(n *nodes.Node) bool {
 				}
 			}
 		}
-		if tag == "input" || tag == "button" || tag == "select" || tag == "textarea" {
+		if tag == "input" || tag == "button" || tag == "select" || tag == "textarea" || tag == "fieldset" {
 			for p := n.ParentNode(); p != nil; p = p.ParentNode() {
 				if p.Type() != html.ElementNode || strings.ToLower(p.Data()) != "fieldset" || !p.HasAttr("disabled") {
 					continue
@@ -781,7 +781,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			panic(vm.NewTypeError("Value of 'this' is not an Element"))
 		}
 		sel := call.Argument(0).String()
-		if res, handled := matchDirectionSelector(n, sel); handled {
+		if res, handled := js.matchDirectionSelector(n, sel); handled {
 			return vm.ToValue(res)
 		}
 		if sel == ":invalid" {
@@ -880,7 +880,7 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			return vm.ToValue(false)
 		}
 		selStr := call.Argument(0).String()
-		if res, handled := matchDirectionSelector(n, selStr); handled {
+		if res, handled := js.matchDirectionSelector(n, selStr); handled {
 			return vm.ToValue(res)
 		}
 		if selStr == ":invalid" {
@@ -5490,6 +5490,8 @@ func (js *JS) elementValid(n *nodes.Node) bool {
 	switch tag {
 	case "input", "select", "textarea":
 		return js.willValidate(n) && js.validityFor(n).valid()
+	case "form", "fieldset":
+		return !js.elementInvalid(n)
 	}
 	return false
 }

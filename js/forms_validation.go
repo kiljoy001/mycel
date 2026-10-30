@@ -45,7 +45,7 @@ func (js *JS) controlValue(n *nodes.Node) string {
 	case "select":
 		if opts, err := n.Query("option"); err == nil {
 			for _, o := range opts {
-				if o.HasAttr("selected") {
+				if js.optionSelectedness(o) {
 					if o.HasAttr("value") {
 						return o.Attr("value")
 					}
@@ -380,6 +380,7 @@ func (js *JS) initFormValidation() {
 					js.customValidity = make(map[*nodes.Node]string)
 				}
 				js.customValidity[n] = call.Argument(0).String()
+				js.stylesDirty = true
 			}
 			return goja.Undefined()
 		})

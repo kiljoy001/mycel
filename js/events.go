@@ -532,6 +532,12 @@ func (js *JS) dispatchEventJS(call goja.FunctionCall) goja.Value {
 		}
 	}
 
+	if eventType == "pointerdown" || eventType == "mousedown" {
+		js.setActiveChain(n)
+	} else if eventType == "pointerup" || eventType == "mouseup" || eventType == "pointercancel" {
+		js.clearActiveChain()
+	}
+
 	// Legacy pre-click activation happens before dispatch.
 	clickActivation := false
 	activationNode := (*nodes.Node)(nil)

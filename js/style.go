@@ -942,6 +942,10 @@ func (js *JS) syncSheetFromOwner(this *goja.Object) {
 	if n == nil {
 		return
 	}
+	// A sheet keeps its rules after its owning element is disconnected.
+	if !nodeConnectedToDocument(n) {
+		return
+	}
 	if dv := this.Get("__dirty"); dv != nil && !goja.IsUndefined(dv) && dv.ToBoolean() {
 		if !(n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "style")) {
 			return
@@ -980,6 +984,7 @@ func (js *JS) setSheetRules(this *goja.Object, rules []string) {
 	this.Set("__dirty", true)
 	this.Set("__rules", append([]string{}, rules...))
 	this.Set("__cssText", strings.Join(rules, "\n"))
+	js.cachedRuleList(this)
 	js.refreshAdoptedStyleTexts()
 	owner := this.Get("__ownerNode")
 	if owner == nil || goja.IsUndefined(owner) || goja.IsNull(owner) {
@@ -1934,6 +1939,10 @@ func (js *JS) initStylePrototypes(createProto func(string, *goja.Object) *goja.O
 	cssNS.Set("supports", func(call goja.FunctionCall) goja.Value {
 		if len(call.Arguments) == 1 {
 			expr := strings.TrimSpace(call.Argument(0).String())
+			if strings.HasPrefix(strings.ToLower(expr), "selector(") && strings.HasSuffix(expr, ")") {
+				_, ok := cssmodel.NormalizeSelectorText(expr[len("selector(") : len(expr)-1])
+				return vm.ToValue(ok)
+			}
 			colon := strings.Index(expr, ":")
 			if colon <= 0 {
 				return vm.ToValue(false)

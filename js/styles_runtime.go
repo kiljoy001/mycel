@@ -222,6 +222,8 @@ func (js *JS) collectDocumentStyles(doc *nodes.Node) []string {
 }
 
 func (js *JS) refreshDocumentStyles() {
+	cleanupPseudo := js.markAllDynamicPseudoAttributes()
+	defer cleanupPseudo()
 	js.keyframesCache = nil
 	doc := js.documentForStyles()
 	if doc == nil || doc.DomSubtree == nil {
@@ -335,6 +337,7 @@ func (js *JS) handleElementAttributeMutation(n *nodes.Node, attr string) {
 	tag := strings.ToLower(n.Data())
 	attr = strings.ToLower(attr)
 	js.markLayoutDirty()
+	js.stylesDirty = true
 
 	if tag == "input" {
 		switch attr {
