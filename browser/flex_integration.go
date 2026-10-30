@@ -2,6 +2,7 @@ package browser
 
 import (
 	"image"
+	"strings"
 
 	"9fans.net/go/draw"
 	"github.com/kjk/flex"
@@ -118,6 +119,14 @@ func (fb *FlexBox) flexToUI(fn *flex.Node) duit.UI {
 			}
 		}
 		return pl
+	}
+
+	// Tables use the dedicated table/grid renderer rather than the flex
+	// children path. This keeps table rows and columns intact.
+	if strings.EqualFold(n.Data(), "table") {
+		if ui := NodeToBox(0, fb.Browser, n); ui != nil {
+			return ui
+		}
 	}
 
 	// Leaf Nodes (Text, Image, Input...)

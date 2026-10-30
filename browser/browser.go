@@ -2044,6 +2044,10 @@ func traverseTree(r int, ui duit.UI, f func(ui duit.UI)) {
 		for _, kid := range v.Kids {
 			traverseTree(r+1, kid.UI, f)
 		}
+	case *duit.Box:
+		for _, kid := range v.Kids {
+			traverseTree(r+1, kid.UI, f)
+		}
 	case *duit.Scroll:
 		if v.Kid.UI != nil {
 			traverseTree(r+1, v.Kid.UI, f)

@@ -97,11 +97,24 @@ func (t *Table) Element(r int, b *Browser, n *nodes.Node) *Element {
 	valigns := make([]duit.Valign, 0, numRows*numCols)
 
 	for _, row := range t.rows {
+		colsUsed := 0
+		addEmpty := func() {
+			uis = append(uis, &duit.Box{})
+			haligns = append(haligns, duit.HalignLeft)
+			valigns = append(valigns, duit.ValignTop)
+			colSpans = append(colSpans, 1)
+			rowSpans = append(rowSpans, 1)
+		}
 		for _, td := range row.columns {
-			uis = append(uis, NodeToBox(r+1, b, td))
-
+			var cellUI duit.UI = NodeToBox(r+1, b, td)
+			if cellUI == nil {
+				cellUI = &duit.Box{}
+			}
+			uis = append(uis, cellUI)
 			haligns = append(haligns, td.Style().TextAlign())
 			valigns = append(valigns, td.Style().VerticalAlign())
+			colSpans = append(colSpans, 1)
+			rowSpans = append(rowSpans, 1)
 
 			cs := 1
 			if val := td.Attr("colspan"); val != "" {
@@ -109,18 +122,17 @@ func (t *Table) Element(r int, b *Browser, n *nodes.Node) *Element {
 					cs = n
 				}
 			}
-			rs := 1
-			if val := td.Attr("rowspan"); val != "" {
-				if n, err := strconv.Atoi(val); err == nil && n > 0 {
-					rs = n
-				}
+			// The grid renderer positions one kid per column. Expand colspan by
+			// adding empty cells so each row has exactly numCols kids.
+			for k := 1; k < cs; k++ {
+				addEmpty()
 			}
-			// In duitx.Grid: RowSpans is colspan, ColSpans is rowspan
-			colSpans = append(colSpans, cs)
-			rowSpans = append(rowSpans, rs)
+			colsUsed += cs
+		}
+		for ; colsUsed < numCols; colsUsed++ {
+			addEmpty()
 		}
 	}
-
 	padding := make([]duit.Space, numCols)
 	for i := 0; i < numCols; i++ {
 		p := duit.SpaceXY(0, 3)
