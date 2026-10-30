@@ -396,7 +396,7 @@ func TestSpansCanBeWrapped(t *testing.T) {
 			fmt.Printf("n cls=%v\n", el.n.Attr("class"))
 		}
 	})
-	if n != 5 {
+	if n != 1 {
 		t.Errorf("%v", n)
 	}
 }

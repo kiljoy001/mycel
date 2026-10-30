@@ -144,6 +144,7 @@ ins, u {
 
 td, th {
   display: table-cell;
+  text-align: left;
 }
 
 i, em, cite, dfn {

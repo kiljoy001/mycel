@@ -847,6 +847,16 @@ func (n *Node) CB() (blk *Node) {
 
 // CBItems returns items that are within this containing block
 func (n *Node) CBItems() (cbis []*Node) {
+	return n.cbItems(false)
+}
+
+// CBItemsWithWhitespace includes whitespace-only text nodes so the renderer can
+// preserve inline word spacing while ignoring indentation-only nodes.
+func (n *Node) CBItemsWithWhitespace() (cbis []*Node) {
+	return n.cbItems(true)
+}
+
+func (n *Node) cbItems(includeWhitespace bool) (cbis []*Node) {
 	cbis = make([]*Node, 0, len(n.Children))
 
 	if n.IsContainingBlock("absolute") {
@@ -856,7 +866,7 @@ func (n *Node) CBItems() (cbis []*Node) {
 		}
 	}
 	for _, c := range n.Children {
-		if c.Type() == html.CommentNode || (c.Type() == html.TextNode && strings.TrimSpace(c.Data()) == "") {
+		if c.Type() == html.CommentNode || (!includeWhitespace && c.Type() == html.TextNode && strings.TrimSpace(c.Data()) == "") {
 			continue
 		}
 		if c.CB() == n && c.Css("position") != "absolute" {

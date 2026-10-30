@@ -223,29 +223,16 @@ func toRoman(n int, upper bool) string {
 
 func NewText(b *Browser, content []string, n *nodes.Node) (el []*Element) {
 	tt := strings.Join(content, " ")
-
-	// '\n' is nowhere visible
-	tt = strings.Replace(tt, "\n", " ", -1)
-
-	ts := strings.Split(tt, " ")
-	ls := make([]*Element, 0, len(ts))
-
-	for _, t := range ts {
-		t = strings.TrimSpace(t)
-
-		if t == "" {
-			continue
-		}
-
-		l := &Element{
-			b:  b,
-			UI: NewLabel(t, n),
-			n:  n,
-		}
-		ls = append(ls, l)
+	tt = strings.ReplaceAll(tt, "\n", " ")
+	tt = strings.Join(strings.Fields(tt), " ")
+	if tt == "" {
+		return nil
 	}
-
-	return ls
+	return []*Element{{
+		b:  b,
+		UI: NewLabel(tt, n),
+		n:  n,
+	}}
 }
 
 func (ui *Label) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig image.Point, m draw.Mouse, force bool) {
@@ -684,7 +671,7 @@ func (el *Element) Draw(dui *duit.DUI, self *duit.Kid, img *draw.Image, orig ima
 
 	var oldClip draw.Rectangle
 	clipped := false
-	if el.n != nil && st.Overflow() == "hidden" {
+	if el.n != nil && st.Overflow() == "hidden" && !strings.EqualFold(el.n.Data(), "td") && !strings.EqualFold(el.n.Data(), "th") {
 		oldClip = img.Clipr
 		clipped = true
 		img.ReplClipr(false, self.R.Add(orig))
@@ -1968,15 +1955,103 @@ func isWrapped(n *nodes.Node) bool {
 }
 
 func InnerNodesToBox(r int, b *Browser, n *nodes.Node) *Element {
-	items := n.CBItems()
+	items := n.CBItemsWithWhitespace()
 	els := make([]*Element, 0, len(items))
 
-	for _, c := range items {
+	inlineSibling := func(c *nodes.Node) bool {
+		if c == nil || c.IsDisplayNone() {
+			return false
+		}
+		if c.Type() == html.TextNode {
+			return strings.TrimSpace(c.ContentString(false)) != ""
+		}
+		if c.Type() != html.ElementNode {
+			return false
+		}
+		d := strings.TrimSpace(c.Css("display"))
+		if d == "" {
+			return c.IsInline()
+		}
+		return d == "inline" || d == "inline-block" || d == "inline-flex"
+	}
+	spaceElement := func(c *nodes.Node) *Element {
+		return &Element{
+			b: b,
+			UI: &duitx.Label{
+				Text:       " ",
+				Font:       c.Font(),
+				WhiteSpace: "pre",
+			},
+			n: c,
+		}
+	}
+	hasPrevInline := func(idx int) bool {
+		return idx > 0 && inlineSibling(items[idx-1])
+	}
+	hasNextInline := func(idx int) bool {
+		return idx+1 < len(items) && inlineSibling(items[idx+1])
+	}
+	parentPrevInline := func() bool {
+		p := n.ParentNode()
+		if p == nil {
+			return false
+		}
+		for s := n.PrevSibling(); s != nil; s = s.PrevSibling() {
+			if s.Type() == html.CommentNode {
+				continue
+			}
+			return inlineSibling(s)
+		}
+		return false
+	}
+	parentNextInline := func() bool {
+		p := n.ParentNode()
+		if p == nil {
+			return false
+		}
+		for s := n.NextSibling(); s != nil; s = s.NextSibling() {
+			if s.Type() == html.CommentNode {
+				continue
+			}
+			return inlineSibling(s)
+		}
+		return false
+	}
+
+	for idx, c := range items {
 		if c.IsDisplayNone() {
+			continue
+		}
+		if c.Type() == html.TextNode {
+			raw := c.Text
+			prevOK := hasPrevInline(idx) || (idx == 0 && parentPrevInline())
+			nextOK := hasNextInline(idx) || (idx+1 == len(items) && parentNextInline())
+			if strings.TrimSpace(raw) == "" {
+				if prevOK && nextOK {
+					els = append(els, spaceElement(c))
+				}
+				continue
+			}
+			leading := len(raw) > 0 && unicode.IsSpace(rune(raw[0]))
+			trailing := len(raw) > 0 && unicode.IsSpace(rune(raw[len(raw)-1]))
+			if leading && prevOK {
+				els = append(els, spaceElement(c))
+			}
+			ls := NewText(b, c.Content(false), c)
+			els = append(els, ls...)
+			if trailing && nextOK {
+				els = append(els, spaceElement(c))
+			}
 			continue
 		}
 		if isWrapped(c) {
 			ls := NewText(b, c.Content(false), c)
+			if c.Type() == html.ElementNode && len(ls) > 0 {
+				if el := NewElement(b, horizontalSeq(b, c, true, ls), c); el != nil {
+					els = append(els, el)
+					continue
+				}
+			}
 			els = append(els, ls...)
 		} else if nodes.IsPureTextContent(*n) && n.IsInline() {
 			// Handle text wrapped in unwrappable tags like p, div, ...
