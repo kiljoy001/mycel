@@ -224,15 +224,7 @@ func (js *JS) reflectSet(spec reflectSpec, call goja.FunctionCall) goja.Value {
 			}
 		}
 		n.SetAttr(spec.attr, s)
-		if resetChecked {
-			newType := strings.ToLower(strings.TrimSpace(s))
-			if newType == "" {
-				newType = "text"
-			}
-			if newType != oldType {
-				n.RemoveAttribute("checked")
-			}
-		}
+		_ = oldType
 		js.handleElementAttributeMutation(n, spec.attr)
 	}
 

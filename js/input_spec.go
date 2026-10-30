@@ -336,12 +336,12 @@ func (js *JS) inputValueAsNumber(n *nodes.Node) goja.Value {
 func (js *JS) setInputValueAsNumber(call goja.FunctionCall, n *nodes.Node) {
 	vm := js.Runtime
 	typ := inputType(n)
-	if _, ok := inputSteppable(typ); !ok {
-		js.throwDOMException("InvalidStateError", "valueAsNumber is not applicable to this input type")
-	}
 	f := call.Argument(0).ToFloat()
 	if math.IsNaN(f) || math.IsInf(f, 0) {
 		panic(vm.NewTypeError("valueAsNumber must be a finite number"))
+	}
+	if _, ok := inputSteppable(typ); !ok {
+		js.throwDOMException("InvalidStateError", "valueAsNumber is not applicable to this input type")
 	}
 	var units float64
 	switch typ {
@@ -408,25 +408,30 @@ func (js *JS) inputStep(call goja.FunctionCall, n *nodes.Node, sign float64) {
 		base = minU
 	}
 	cur, hasCur := inputUnits(typ, js.inputValue(n))
+	hadValue := hasCur
 	if !hasCur {
-		cur = base
+		if typ == "range" {
+			cur = base
+		} else {
+			cur = 0
+		}
 	}
-	if hasMin && cur < minU {
+	if hadValue && hasMin && cur < minU {
 		return
 	}
-	if hasMax && cur > maxU {
+	if hadValue && hasMax && cur > maxU {
 		return
 	}
 	target := cur + sign*count*step
 	if hasMax && target > maxU {
 		target = alignDown(maxU, base, step)
-		if target < cur {
+		if hadValue && target < cur {
 			return
 		}
 	}
 	if hasMin && target < minU {
 		target = alignUp(minU, base, step)
-		if target > cur {
+		if hadValue && target > cur {
 			return
 		}
 	}
@@ -755,7 +760,7 @@ func formatTimeUnits(units float64) string {
 // applyInputTypeChange runs the value reset/sanitization steps when an input's
 // type changes.
 func (js *JS) applyInputTypeChange(n *nodes.Node) {
-	if n == nil || js.inputValues == nil {
+	if n == nil {
 		return
 	}
 	typ := inputType(n)
@@ -765,6 +770,9 @@ func (js *JS) applyInputTypeChange(n *nodes.Node) {
 	case "checkbox", "radio":
 		if cur, ok := js.inputValues[n]; ok && cur == "" {
 			delete(js.inputValues, n)
+		}
+		if typ == "radio" && js.inputChecked(n) {
+			js.setInputChecked(n, true)
 		}
 	default:
 		if cur, ok := js.inputValues[n]; ok {
@@ -778,8 +786,15 @@ func (js *JS) resetForm(form *nodes.Node) {
 	if form == nil {
 		return
 	}
-	form.Traverse(func(_ int, c *nodes.Node) {
-		if c.Type() != html.ElementNode {
+	root := form
+	for root.ParentNode() != nil {
+		root = root.ParentNode()
+	}
+	root.Traverse(func(_ int, c *nodes.Node) {
+		if c == form || c.Type() != html.ElementNode {
+			return
+		}
+		if js.formOwner(c) != form {
 			return
 		}
 		switch strings.ToLower(c.Data()) {
@@ -787,14 +802,145 @@ func (js *JS) resetForm(form *nodes.Node) {
 			js.resetInputValue(c)
 			typ := inputType(c)
 			if typ == "checkbox" || typ == "radio" {
-				if c.HasAttr("checked") {
-					c.SetAttr("checked", "checked")
-				} else {
-					c.RemoveAttribute("checked")
+				if js.checkedValues != nil {
+					delete(js.checkedValues, c)
 				}
 			}
 		case "textarea":
 			js.resetInputValue(c)
 		}
 	})
+}
+
+// labelsFor returns the labels associated with a labelable element.
+func (js *JS) labelsFor(n *nodes.Node) goja.Value {
+	var labels []*nodes.Node
+	if n == nil {
+		return js.wrapNodeList(nil)
+	}
+	if id := n.Attr("id"); id != "" {
+		if doc := n.OwnerDocument(); doc != nil {
+			doc.Traverse(func(_ int, c *nodes.Node) {
+				if c.Type() == html.ElementNode && strings.EqualFold(c.Data(), "label") && c.Attr("for") == id {
+					labels = append(labels, c)
+				}
+			})
+		}
+	}
+	for p := n.ParentNode(); p != nil; p = p.ParentNode() {
+		if p.Type() == html.ElementNode && strings.EqualFold(p.Data(), "label") {
+			labels = append(labels, p)
+		}
+	}
+	return js.wrapNodeList(labels)
+}
+
+// copyCloneState copies per-element dirty state into a clone.
+func (js *JS) copyCloneState(old, clone *nodes.Node) {
+	if old == nil || clone == nil {
+		return
+	}
+	copyInputState := func(o, c *nodes.Node) {
+		if js.inputValues != nil {
+			if v, ok := js.inputValues[o]; ok {
+				if js.inputValues == nil {
+					js.inputValues = make(map[*nodes.Node]string)
+				}
+				js.inputValues[c] = v
+			}
+		}
+		if js.checkedValues != nil {
+			if v, ok := js.checkedValues[o]; ok {
+				if js.checkedValues == nil {
+					js.checkedValues = make(map[*nodes.Node]bool)
+				}
+				js.checkedValues[c] = v
+			}
+		}
+		if js.indeterminateValues != nil {
+			if v, ok := js.indeterminateValues[o]; ok {
+				if js.indeterminateValues == nil {
+					js.indeterminateValues = make(map[*nodes.Node]bool)
+				}
+				js.indeterminateValues[c] = v
+			}
+		}
+	}
+	copyInputState(old, clone)
+	for i := 0; i < len(old.Children) && i < len(clone.Children); i++ {
+		js.copyCloneState(old.Children[i], clone.Children[i])
+	}
+}
+
+// inputChecked returns the current checkedness of a checkbox or radio.
+func (js *JS) inputChecked(n *nodes.Node) bool {
+	if n == nil {
+		return false
+	}
+	if js.checkedValues != nil {
+		if v, ok := js.checkedValues[n]; ok {
+			return v
+		}
+	}
+	return n.HasAttr("checked")
+}
+
+// setInputChecked sets the current checkedness without touching the content
+// attribute (which remains the default checkedness).
+func (js *JS) setInputChecked(n *nodes.Node, checked bool) {
+	if n == nil {
+		return
+	}
+	if js.checkedValues == nil {
+		js.checkedValues = make(map[*nodes.Node]bool)
+	}
+	js.checkedValues[n] = checked
+	if !checked || !strings.EqualFold(inputType(n), "radio") {
+		return
+	}
+	name := n.Attr("name")
+	if name == "" {
+		return
+	}
+	form := js.formOwner(n)
+	root := n
+	for root.ParentNode() != nil {
+		root = root.ParentNode()
+	}
+	var uncheck func(*nodes.Node)
+	uncheck = func(cur *nodes.Node) {
+		if cur.Type() == html.ElementNode && strings.EqualFold(cur.Data(), "input") && cur != n &&
+			strings.EqualFold(inputType(cur), "radio") && cur.Attr("name") == name && js.formOwner(cur) == form {
+			if js.inputChecked(cur) {
+				js.checkedValues[cur] = false
+			}
+		}
+		for _, c := range cur.Children {
+			uncheck(c)
+		}
+	}
+	uncheck(root)
+}
+
+// fixRadioGroups enforces radio-group exclusivity for checked radios in a
+// newly inserted subtree. Disconnected trees without a form owner keep the
+// checkedness of all their radios.
+func (js *JS) fixRadioGroups(root *nodes.Node) {
+	if root == nil {
+		return
+	}
+	var walk func(*nodes.Node)
+	walk = func(n *nodes.Node) {
+		if n == nil {
+			return
+		}
+		if n.Type() == html.ElementNode && strings.EqualFold(n.Data(), "input") &&
+			strings.EqualFold(inputType(n), "radio") && js.inputChecked(n) && js.formOwner(n) != nil {
+			js.setInputChecked(n, true)
+		}
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	walk(root)
 }

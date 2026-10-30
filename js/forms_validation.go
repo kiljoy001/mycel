@@ -56,7 +56,7 @@ func (js *JS) controlValue(n *nodes.Node) string {
 		return ""
 	case "input":
 		if t := strings.ToLower(n.Attr("type")); t == "checkbox" || t == "radio" {
-			if n.HasAttr("checked") {
+			if js.inputChecked(n) {
 				return "on"
 			}
 			return ""
@@ -121,21 +121,22 @@ func (js *JS) validityFor(n *nodes.Node) validityFlags {
 				v.valueMissing = false
 			} else {
 				groupChecked := false
-				root := n.OwnerDocument()
-				if root != nil {
-					if radios, err := root.Query("input[type=radio]"); err == nil {
-						for _, r := range radios {
-							if r.Attr("name") == name && r.Ancestor("form") == n.Ancestor("form") && r.HasAttr("checked") {
-								groupChecked = true
-								break
-							}
-						}
-					}
+				root := n
+				for root.ParentNode() != nil {
+					root = root.ParentNode()
 				}
+				form := js.formOwner(n)
+				root.Traverse(func(_ int, r *nodes.Node) {
+					if r.Type() == html.ElementNode && strings.EqualFold(r.Data(), "input") &&
+						strings.EqualFold(inputType(r), "radio") && r.Attr("name") == name &&
+						js.formOwner(r) == form && js.inputChecked(r) {
+						groupChecked = true
+					}
+				})
 				v.valueMissing = !groupChecked
 			}
 		} else if tag == "input" && typ == "checkbox" {
-			v.valueMissing = !n.HasAttr("checked")
+			v.valueMissing = !js.inputChecked(n)
 		} else {
 			v.valueMissing = strings.TrimSpace(value) == ""
 		}
@@ -627,6 +628,14 @@ func typedStepScale(typ string) int64 {
 // patternMatches compiles an HTML pattern with JavaScript regexp semantics,
 // returning whether the value matches and whether the pattern is valid.
 func (js *JS) patternMatches(pattern, value string) (bool, bool) {
+	if translated, ok := translateVPattern(pattern); ok {
+		pattern = translated
+	} else {
+		// Goja does not implement these binary Unicode properties; map them to
+		// equivalent expressions so pattern validation still has HTML semantics.
+		pattern = strings.ReplaceAll(pattern, `\p{ASCII_Hex_Digit}`, `[0-9A-Fa-f]`)
+		pattern = strings.ReplaceAll(pattern, `\p{RGI_Emoji}`, `[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}]`)
+	}
 	if !validVClassSyntax(pattern) {
 		return false, false
 	}
@@ -656,9 +665,11 @@ func (js *JS) patternMatches(pattern, value string) (bool, bool) {
 // validVClassSyntax rejects the v-mode-only syntax errors that are valid in
 // Unicode regexps, such as unescaped parentheses inside character classes.
 func validVClassSyntax(pattern string) bool {
+	runes := []rune(pattern)
 	inClass := false
+	classStart := -1
 	escaped := false
-	for _, r := range pattern {
+	for i, r := range runes {
 		if escaped {
 			escaped = false
 			continue
@@ -672,15 +683,60 @@ func validVClassSyntax(pattern string) bool {
 				inClass = false
 				continue
 			}
+			if r == '^' && i == classStart+1 {
+				continue
+			}
+			if r == '-' {
+				if i == classStart+1 || i+1 >= len(runes) {
+					return false
+				}
+				prev, next := runes[i-1], runes[i+1]
+				if prev == '-' || next == '-' || next == ']' || prev == '[' {
+					return false
+				}
+				continue
+			}
 			switch r {
-			case '(', ')', '{', '}', '/', '|', '[':
+			case '(', ')', '[', '{', '}', '/', '|', '&', '!', '#', '$', '%', '*', '+', ',', '.', ':', ';', '<', '=', '>', '?', '@', '`', '~', '^':
 				return false
 			}
 			continue
 		}
 		if r == '[' {
 			inClass = true
+			classStart = i
 		}
 	}
 	return true
 }
+
+// translateVPattern rewrites the v-flag-only constructs used by the HTML
+// pattern attribute into equivalent u-flag regular expressions.
+func translateVPattern(pattern string) (string, bool) {
+	changed := false
+	pattern = strings.ReplaceAll(pattern, `\p{ASCII_Hex_Digit}`, `0-9A-Fa-f`)
+	if strings.Contains(pattern, `--[`) {
+		pattern = reVSetDifference.ReplaceAllString(pattern, `(?:(?![$2])[$1])`)
+		changed = true
+	}
+	if strings.Contains(pattern, `\q{`) {
+		if m := reVStringLiteral.FindStringSubmatch(pattern); m != nil {
+			var alts []string
+			for _, r := range m[1] {
+				alts = append(alts, regexp.QuoteMeta(string(r)))
+			}
+			alts = append(alts, strings.Split(m[2], "|")...)
+			for _, r := range m[3] {
+				alts = append(alts, regexp.QuoteMeta(string(r)))
+			}
+			pattern = strings.Replace(pattern, m[0], "(?:"+strings.Join(alts, "|")+")", 1)
+			changed = true
+		}
+	}
+	return pattern, changed
+}
+
+var (
+	reVSetDifference = regexp.MustCompile(`\[([^\[\]]*)--\[([^\[\]]*)\]\]`)
+	reVStringLiteral = regexp.MustCompile(`\[([^\[\]]*)\\q\{([^}]*)\}([^\[\]]*)\]`)
+)

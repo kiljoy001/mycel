@@ -1628,6 +1628,7 @@ func (js *JS) initNodePrototype(createProto func(string, *goja.Object) *goja.Obj
 			return goja.Null()
 		}
 		clone := js.cloneHTMLNode(n, deep)
+		js.copyCloneState(n, clone)
 		if doc := n.OwnerDocument(); doc != nil {
 			clone.SetOwner(doc)
 		}

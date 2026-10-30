@@ -102,6 +102,8 @@ type JS struct {
 	customDefs                map[string]goja.Value
 	customValidity            map[*nodes.Node]string
 	inputValues               map[*nodes.Node]string
+	checkedValues             map[*nodes.Node]bool
+	indeterminateValues       map[*nodes.Node]bool
 	activeObservers           []*goja.Object
 	mutationQueues            map[*goja.Object][]*goja.Object
 	observerTargets           map[*goja.Object][]observation
@@ -604,6 +606,7 @@ func (js *JS) OnMutation(parent, child *nodes.Node, offset int, removal bool) {
 			}
 		}
 		if !atomic {
+			js.fixRadioGroups(child)
 			if js.scriptBatchDepth > 0 {
 				js.queueInsertionSteps(child)
 			} else if !parentIsScript {

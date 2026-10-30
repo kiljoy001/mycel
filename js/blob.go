@@ -109,6 +109,115 @@ func (js *JS) initBlobPrototypes(createProto func(string, *goja.Object) *goja.Ob
 	fileCtor.Set("prototype", fileProto)
 	fileProto.Set("constructor", fileCtor)
 	vm.Set("File", fileCtor)
+
+	fileListProto := createProto("FileList", nil)
+	fileListProto.DefineAccessorProperty("length",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			return vm.ToValue(fileListLength(vm, call.This.ToObject(vm)))
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	fileListProto.Set("item", func(call goja.FunctionCall) goja.Value {
+		files := fileListValues(vm, call.This.ToObject(vm))
+		i := int(call.Argument(0).ToInteger())
+		if i < 0 || i >= len(files) {
+			return goja.Null()
+		}
+		return files[i]
+	})
+	fileListCtor := vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
+		panic(vm.NewTypeError("Illegal constructor"))
+	}).ToObject(vm)
+	fileListCtor.Set("prototype", fileListProto)
+	fileListProto.Set("constructor", fileListCtor)
+	vm.Set("FileList", fileListCtor)
+
+	dtProto := createProto("DataTransfer", nil)
+	dtProto.DefineAccessorProperty("files",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			return js.dataTransferFiles(call.This.ToObject(vm))
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	dtProto.DefineAccessorProperty("items",
+		vm.ToValue(func(call goja.FunctionCall) goja.Value {
+			return vm.NewArray()
+		}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+	dtProto.Set("setData", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
+	dtProto.Set("getData", func(call goja.FunctionCall) goja.Value { return vm.ToValue("") })
+	dtProto.Set("clearData", func(call goja.FunctionCall) goja.Value { return goja.Undefined() })
+	dtCtor := vm.ToValue(func(call goja.ConstructorCall) *goja.Object {
+		obj := call.This
+		obj.SetPrototype(dtProto)
+		if obj.Get("__files") == nil || goja.IsUndefined(obj.Get("__files")) {
+			obj.Set("__files", js.newFileListObject(nil))
+		}
+		return obj
+	}).ToObject(vm)
+	dtCtor.Set("prototype", dtProto)
+	dtProto.Set("constructor", dtCtor)
+	vm.Set("DataTransfer", dtCtor)
+}
+
+func (js *JS) newFileListObject(files []goja.Value) *goja.Object {
+	vm := js.Runtime
+	obj := vm.NewObject()
+	if p := js.protos["FileList"]; p != nil {
+		obj.SetPrototype(p)
+	}
+	arr := vm.NewArray(valuesToInterfaces(files)...)
+	obj.Set("__files", arr)
+	for i, f := range files {
+		obj.Set(strconv.Itoa(i), f)
+	}
+	return obj
+}
+
+func fileListValues(vm *goja.Runtime, obj *goja.Object) []goja.Value {
+	arr := obj.Get("__files")
+	if arr == nil || goja.IsUndefined(arr) || goja.IsNull(arr) {
+		return nil
+	}
+	ao := arr.ToObject(vm)
+	lv := ao.Get("length")
+	if lv == nil || goja.IsUndefined(lv) {
+		return nil
+	}
+	n := int(lv.ToInteger())
+	out := make([]goja.Value, 0, n)
+	for i := 0; i < n; i++ {
+		v := ao.Get(strconv.Itoa(i))
+		if v == nil {
+			v = goja.Undefined()
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+func valuesToInterfaces(vals []goja.Value) []interface{} {
+	out := make([]interface{}, len(vals))
+	for i, v := range vals {
+		out[i] = v
+	}
+	return out
+}
+
+func fileListLength(vm *goja.Runtime, obj *goja.Object) int {
+	arr := obj.Get("__files")
+	if arr == nil || goja.IsUndefined(arr) || goja.IsNull(arr) {
+		return 0
+	}
+	lv := arr.ToObject(vm).Get("length")
+	if lv == nil || goja.IsUndefined(lv) {
+		return 0
+	}
+	return int(lv.ToInteger())
+}
+
+func (js *JS) dataTransferFiles(obj *goja.Object) goja.Value {
+	if v := obj.Get("__files"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+		return v
+	}
+	v := js.newFileListObject(nil)
+	obj.Set("__files", v)
+	return v
 }
 
 func (js *JS) newBlobObject(data []byte, typ string) goja.Value {

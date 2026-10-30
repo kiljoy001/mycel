@@ -475,7 +475,7 @@ func (js *JS) constructFormDataSet(form, submitter *nodes.Node) []formDataEntry 
 			}
 			switch inputType {
 			case "checkbox", "radio":
-				if !n.HasAttr("checked") {
+				if !js.inputChecked(n) {
 					return
 				}
 				value := js.formControlValue(n)

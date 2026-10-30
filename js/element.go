@@ -785,6 +785,15 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if sel == ":invalid" {
 			return vm.ToValue(js.elementInvalid(n))
 		}
+		if sel == ":valid" {
+			return vm.ToValue(js.elementValid(n))
+		}
+		if sel == ":read-only" {
+			return vm.ToValue(js.elementReadOnly(n))
+		}
+		if sel == ":read-write" {
+			return vm.ToValue(!js.elementReadOnly(n) && (strings.EqualFold(n.Data(), "input") || strings.EqualFold(n.Data(), "textarea")))
+		}
 		res, err := n.Matches(sel)
 		if err != nil {
 			return vm.ToValue(false)
@@ -863,6 +872,15 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if selStr == ":invalid" {
 			return vm.ToValue(js.elementInvalid(n))
 		}
+		if selStr == ":valid" {
+			return vm.ToValue(js.elementValid(n))
+		}
+		if selStr == ":read-only" {
+			return vm.ToValue(js.elementReadOnly(n))
+		}
+		if selStr == ":read-write" {
+			return vm.ToValue(!js.elementReadOnly(n) && (strings.EqualFold(n.Data(), "input") || strings.EqualFold(n.Data(), "textarea")))
+		}
 		match, err := n.MatchesWithScope(selStr, n)
 		if err != nil {
 			js.throwDOMException("SyntaxError", "Invalid selector: "+selStr)
@@ -882,6 +900,12 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 			if curr.Type() == html.ElementNode {
 				if sel == ":invalid" {
 					if js.elementInvalid(curr) {
+						return js.wrapNode(curr)
+					}
+					continue
+				}
+				if sel == ":valid" {
+					if js.elementValid(curr) {
 						return js.wrapNode(curr)
 					}
 					continue
@@ -4492,11 +4516,36 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					if doc == nil {
 						return goja.Null()
 					}
-					if found := js.findByID(doc, id); found != nil {
+					if found := js.findByID(doc, id); found != nil && strings.EqualFold(found.Data(), "datalist") {
 						return js.wrapNode(found)
 					}
 					return goja.Null()
 				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+			proto.DefineAccessorProperty("labels",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					return js.labelsFor(js.unwrapNode(call.This))
+				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+			proto.DefineAccessorProperty("indeterminate",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n == nil {
+						return vm.ToValue(false)
+					}
+					if js.indeterminateValues != nil {
+						return vm.ToValue(js.indeterminateValues[n])
+					}
+					return vm.ToValue(false)
+				}),
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n != nil {
+						if js.indeterminateValues == nil {
+							js.indeterminateValues = make(map[*nodes.Node]bool)
+						}
+						js.indeterminateValues[n] = call.Argument(0).ToBoolean()
+					}
+					return goja.Undefined()
+				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 			js.defineInputSelection(proto)
 			proto.DefineAccessorProperty("files",
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
@@ -4504,13 +4553,30 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					if n == nil || !strings.EqualFold(inputType(n), "file") {
 						return goja.Null()
 					}
-					obj := vm.NewObject()
-					if p := js.protos["FileList"]; p != nil {
-						obj.SetPrototype(p)
+					this := call.This.ToObject(vm)
+					if v := this.Get("__files"); v != nil && !goja.IsUndefined(v) && !goja.IsNull(v) {
+						return v
 					}
-					obj.Set("length", 0)
+					obj := js.newFileListObject(nil)
+					this.Set("__files", obj)
 					return obj
-				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+				}),
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n == nil || !strings.EqualFold(inputType(n), "file") {
+						return goja.Undefined()
+					}
+					arg := call.Argument(0)
+					if goja.IsNull(arg) || goja.IsUndefined(arg) {
+						return goja.Undefined()
+					}
+					obj := js.UnwrapAs(arg, "FileList")
+					if obj == nil {
+						panic(vm.NewTypeError("files must be a FileList"))
+					}
+					call.This.ToObject(vm).Set("__files", obj)
+					return goja.Undefined()
+				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 			proto.Set("stepUp", func(call goja.FunctionCall) goja.Value {
 				n := js.unwrapNode(call.This)
 				if n == nil {
@@ -4530,19 +4596,15 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			proto.DefineAccessorProperty("checked",
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
 					n := js.unwrapNode(call.This)
-					if n != nil {
-						return vm.ToValue(n.HasAttr("checked"))
+					if n == nil {
+						return goja.Null()
 					}
-					return goja.Null()
+					return vm.ToValue(js.inputChecked(n))
 				}),
 				vm.ToValue(func(call goja.FunctionCall) goja.Value {
 					n := js.unwrapNode(call.This)
 					if n != nil {
-						if call.Argument(0).ToBoolean() {
-							n.SetAttr("checked", "checked")
-						} else {
-							n.RemoveAttribute("checked")
-						}
+						js.setInputChecked(n, call.Argument(0).ToBoolean())
 					}
 					return goja.Undefined()
 				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -4908,29 +4970,38 @@ func (js *JS) preClickActivation(n *nodes.Node, event *goja.Object) bool {
 	if typ != "checkbox" && typ != "radio" {
 		return false
 	}
+	if js.isDisabledFocusableElement(n) {
+		return false
+	}
+	// Pre-click activation always clears the indeterminate flag.
+	indeterminate := false
+	if js.indeterminateValues != nil {
+		indeterminate = js.indeterminateValues[n]
+	}
+	if event != nil {
+		event.Set("__preActivationIndeterminate", indeterminate)
+	}
+	if js.indeterminateValues == nil {
+		js.indeterminateValues = make(map[*nodes.Node]bool)
+	}
+	js.indeterminateValues[n] = false
 	if typ == "checkbox" {
+		wasChecked := js.inputChecked(n)
 		if event != nil {
 			event.Set("__activationKind", "checkbox")
-			event.Set("__preActivationChecked", n.HasAttr("checked"))
+			event.Set("__preActivationChecked", wasChecked)
 		}
-		if n.HasAttr("checked") {
-			n.RemoveAttribute("checked")
-		} else {
-			n.SetAttr("checked", "checked")
-		}
-		if nodeConnectedToDocument(n) {
-			js.fireBubblingEvent(n, "input")
-		}
+		js.setInputChecked(n, !wasChecked)
 		return true
 	}
-	if n.HasAttr("checked") {
+	if js.inputChecked(n) {
 		return false
 	}
 	if event != nil {
 		event.Set("__activationKind", "radio")
 	}
 	name := n.Attr("name")
-	form := ancestorElement(n, "form")
+	form := js.formOwner(n)
 	root := n
 	for root.ParentNode() != nil {
 		root = root.ParentNode()
@@ -4940,9 +5011,9 @@ func (js *JS) preClickActivation(n *nodes.Node, event *goja.Object) bool {
 	walk = func(cur *nodes.Node) {
 		if cur.Type() == html.ElementNode && strings.EqualFold(cur.Data(), "input") &&
 			strings.EqualFold(inputType(cur), "radio") && cur != n {
-			if name != "" && cur.Attr("name") == name && ancestorElement(cur, "form") == form && cur.HasAttr("checked") {
+			if name != "" && cur.Attr("name") == name && js.formOwner(cur) == form && js.inputChecked(cur) {
 				previous = cur
-				cur.RemoveAttribute("checked")
+				js.setInputChecked(cur, false)
 			}
 		}
 		for _, c := range cur.Children {
@@ -4953,10 +5024,7 @@ func (js *JS) preClickActivation(n *nodes.Node, event *goja.Object) bool {
 	if previous != nil && event != nil {
 		event.Set("__previousRadio", js.wrapNode(previous))
 	}
-	n.SetAttr("checked", "checked")
-	if nodeConnectedToDocument(n) {
-		js.fireBubblingEvent(n, "input")
-	}
+	js.setInputChecked(n, true)
 	return true
 }
 
@@ -5002,22 +5070,26 @@ func (js *JS) revertPreClickActivation(n *nodes.Node, event *goja.Object) {
 	if kv := event.Get("__activationKind"); kv != nil && !goja.IsUndefined(kv) && !goja.IsNull(kv) {
 		kind = kv.String()
 	}
+	oldIndeterminate := false
+	if iv := event.Get("__preActivationIndeterminate"); iv != nil && !goja.IsUndefined(iv) && !goja.IsNull(iv) {
+		oldIndeterminate = iv.ToBoolean()
+	}
+	if js.indeterminateValues == nil {
+		js.indeterminateValues = make(map[*nodes.Node]bool)
+	}
+	js.indeterminateValues[n] = oldIndeterminate
 	switch kind {
 	case "checkbox":
 		oldChecked := false
 		if cv := event.Get("__preActivationChecked"); cv != nil && !goja.IsUndefined(cv) && !goja.IsNull(cv) {
 			oldChecked = cv.ToBoolean()
 		}
-		if oldChecked {
-			n.SetAttr("checked", "checked")
-		} else {
-			n.RemoveAttribute("checked")
-		}
+		js.setInputChecked(n, oldChecked)
 	case "radio":
-		n.RemoveAttribute("checked")
+		js.setInputChecked(n, false)
 		if prevVal := event.Get("__previousRadio"); prevVal != nil && !goja.IsUndefined(prevVal) && !goja.IsNull(prevVal) {
 			if prev := js.unwrapNode(prevVal); prev != nil {
-				prev.SetAttr("checked", "checked")
+				js.setInputChecked(prev, true)
 			}
 		}
 	}
@@ -5035,10 +5107,32 @@ func (js *JS) postClickActivation(n *nodes.Node, event *goja.Object, changed boo
 		return
 	}
 	if changed && nodeConnectedToDocument(n) {
+		js.fireBubblingEvent(n, "input")
 		js.fireBubblingEvent(n, "change")
 	}
+	if js.isDisabledFocusableElement(n) {
+		return
+	}
+	tag := strings.ToLower(n.Data())
+	typ := ""
+	if tag == "input" || tag == "button" {
+		typ = strings.ToLower(strings.TrimSpace(n.Attr("type")))
+		if typ == "" {
+			if tag == "input" {
+				typ = "text"
+			} else {
+				typ = "submit"
+			}
+		}
+	}
+	if tag == "button" && typ == "reset" || tag == "input" && typ == "reset" {
+		if form := js.formOwner(n); form != nil && js.isConnectedToDocument(form) {
+			js.resetForm(form)
+		}
+		return
+	}
 	if js.isSubmitButton(n) {
-		if form := ancestorElement(n, "form"); form != nil && js.isConnectedToDocument(form) {
+		if form := js.formOwner(n); form != nil && js.isConnectedToDocument(form) {
 			js.submitFormFrom(form, n)
 		}
 	}
@@ -5286,25 +5380,44 @@ func (js *JS) elementInvalid(n *nodes.Node) bool {
 		}
 		return walk(n)
 	case "input", "select", "textarea":
-		if !n.HasAttr("required") || n.HasAttr("disabled") {
-			return false
-		}
-		if n.HasAttr("readonly") && tag != "select" {
-			return false
-		}
-		val := strings.TrimSpace(n.Attr("value"))
-		if tag == "select" {
-			for _, opt := range selectOptionList(n) {
-				if js.optionSelectedness(opt) {
-					return false
-				}
-			}
+		return js.willValidate(n) && !js.validityFor(n).valid()
+	}
+	return false
+}
+
+// elementValid reports whether an element matches :valid.
+func (js *JS) elementValid(n *nodes.Node) bool {
+	if n == nil || n.Type() != html.ElementNode {
+		return false
+	}
+	tag := strings.ToLower(n.Data())
+	switch tag {
+	case "input", "select", "textarea":
+		return js.willValidate(n) && js.validityFor(n).valid()
+	}
+	return false
+}
+
+// elementReadOnly reports whether an element matches :read-only.
+func (js *JS) elementReadOnly(n *nodes.Node) bool {
+	if n == nil || n.Type() != html.ElementNode {
+		return false
+	}
+	tag := strings.ToLower(n.Data())
+	switch tag {
+	case "input":
+		if js.isDisabledFocusableElement(n) || n.HasAttr("readonly") {
 			return true
 		}
-		if tag == "textarea" {
-			val = strings.TrimSpace(n.InnerText())
+		switch inputType(n) {
+		case "checkbox", "radio", "file", "button", "submit", "reset", "image", "hidden", "range", "color":
+			return true
 		}
-		return val == ""
+		return false
+	case "textarea":
+		return js.isDisabledFocusableElement(n) || n.HasAttr("readonly")
+	case "select":
+		return js.isDisabledFocusableElement(n)
 	}
 	return false
 }
