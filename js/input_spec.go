@@ -944,3 +944,27 @@ func (js *JS) fixRadioGroups(root *nodes.Node) {
 	}
 	walk(root)
 }
+
+// requestFormReset fires a cancelable reset event and resets the form when it
+// is not canceled.
+func (js *JS) requestFormReset(form *nodes.Node) {
+	if form == nil {
+		return
+	}
+	vm := js.Runtime
+	ctor, ok := goja.AssertConstructor(vm.Get("Event"))
+	if !ok {
+		js.resetForm(form)
+		return
+	}
+	ev, err := ctor(nil, vm.ToValue("reset"), vm.ToValue(map[string]any{"bubbles": true, "cancelable": true}))
+	if err != nil || ev == nil {
+		js.resetForm(form)
+		return
+	}
+	res := js.dispatchEventJS(goja.FunctionCall{This: js.wrapNode(form), Arguments: []goja.Value{ev}})
+	if res != nil && !goja.IsUndefined(res) && !res.ToBoolean() {
+		return
+	}
+	js.resetForm(form)
+}

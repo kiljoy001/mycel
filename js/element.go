@@ -76,6 +76,8 @@ func (js *JS) isDisabledFocusableElement(n *nodes.Node) bool {
 func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.Object) {
 	vm := js.Runtime
 	elementProto := createProto("Element", js.protos["Node"])
+	createProto("SVGElement", elementProto)
+	createProto("MathMLElement", elementProto)
 	js.addChildNodeMethods(elementProto)
 	js.addNonDocumentTypeChildNodeMethods(elementProto)
 
@@ -794,6 +796,18 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		if sel == ":read-write" {
 			return vm.ToValue(!js.elementReadOnly(n) && (strings.EqualFold(n.Data(), "input") || strings.EqualFold(n.Data(), "textarea")))
 		}
+		if sel == ":modal" {
+			js.mu.Lock()
+			modal := js.modalDialogs[n] && strings.EqualFold(n.Data(), "dialog") && n.HasAttr("open")
+			js.mu.Unlock()
+			return vm.ToValue(modal)
+		}
+		if sel == ":fullscreen" {
+			js.mu.Lock()
+			fs := js.fullscreenElement == n
+			js.mu.Unlock()
+			return vm.ToValue(fs)
+		}
 		res, err := n.Matches(sel)
 		if err != nil {
 			return vm.ToValue(false)
@@ -880,6 +894,18 @@ func (js *JS) initElementPrototype(createProto func(string, *goja.Object) *goja.
 		}
 		if selStr == ":read-write" {
 			return vm.ToValue(!js.elementReadOnly(n) && (strings.EqualFold(n.Data(), "input") || strings.EqualFold(n.Data(), "textarea")))
+		}
+		if selStr == ":modal" {
+			js.mu.Lock()
+			modal := js.modalDialogs[n] && strings.EqualFold(n.Data(), "dialog") && n.HasAttr("open")
+			js.mu.Unlock()
+			return vm.ToValue(modal)
+		}
+		if selStr == ":fullscreen" {
+			js.mu.Lock()
+			fs := js.fullscreenElement == n
+			js.mu.Unlock()
+			return vm.ToValue(fs)
 		}
 		match, err := n.MatchesWithScope(selStr, n)
 		if err != nil {
@@ -3187,6 +3213,10 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 						js.topLayer = make(map[*nodes.Node]bool)
 					}
 					js.topLayer[n] = true
+					if js.modalDialogs == nil {
+						js.modalDialogs = make(map[*nodes.Node]bool)
+					}
+					js.modalDialogs[n] = true
 					js.markDirty()
 				}
 				return goja.Undefined()
@@ -3199,6 +3229,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					}
 					n.RemoveAttribute("open")
 					delete(js.topLayer, n)
+					delete(js.modalDialogs, n)
 					js.markDirty()
 				}
 				return goja.Undefined()
@@ -3327,6 +3358,19 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 					}
 					return vm.ToValue(true)
 				}), nil, goja.FLAG_TRUE, goja.FLAG_TRUE)
+			proto.DefineAccessorProperty("muted",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					thisObj := call.This.ToObject(vm)
+					if v := thisObj.Get("__muted"); v != nil && !goja.IsUndefined(v) {
+						return vm.ToValue(v.ToBoolean())
+					}
+					return vm.ToValue(false)
+				}),
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					thisObj := call.This.ToObject(vm)
+					thisObj.Set("__muted", call.Argument(0).ToBoolean())
+					return goja.Undefined()
+				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
 			proto.Set("play", func(call goja.FunctionCall) goja.Value {
 				thisObj := call.This.ToObject(vm)
 				thisObj.Set("__paused", false)
@@ -4262,7 +4306,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 			})
 			proto.Set("reset", func(call goja.FunctionCall) goja.Value {
 				n := js.unwrapNode(call.This)
-				js.resetForm(n)
+				js.requestFormReset(n)
 				return goja.Undefined()
 			})
 			proto.DefineAccessorProperty("action",
@@ -4467,6 +4511,41 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 						if e == "HTMLInputElement" {
 							js.applyInputTypeChange(n)
 						}
+					}
+					return goja.Undefined()
+				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+		}
+		if e == "HTMLButtonElement" {
+			proto.DefineAccessorProperty("command",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n == nil {
+						return vm.ToValue("")
+					}
+					return vm.ToValue(js.buttonCommandValue(n))
+				}),
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n != nil {
+						arg := call.Argument(0)
+						val := ""
+						if !goja.IsNull(arg) && !goja.IsUndefined(arg) {
+							val = arg.String()
+						}
+						n.SetAttr("command", val)
+						js.handleElementAttributeMutation(n, "command")
+					}
+					return goja.Undefined()
+				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
+			proto.DefineAccessorProperty("commandForElement",
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					return js.buttonCommandForElement(n, call.This.ToObject(vm))
+				}),
+				vm.ToValue(func(call goja.FunctionCall) goja.Value {
+					n := js.unwrapNode(call.This)
+					if n != nil {
+						setButtonCommandForElement(js, call, n)
 					}
 					return goja.Undefined()
 				}), goja.FLAG_TRUE, goja.FLAG_TRUE)
@@ -4762,7 +4841,7 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 		"webkitanimationstart", "webkitanimationend", "webkitanimationiteration",
 		"transitionrun", "transitionstart", "transitionend", "transitioncancel",
 		"webkittransitionend",
-		"click", "load", "error", "focus", "blur", "change", "input", "submit",
+		"click", "load", "error", "focus", "blur", "change", "input", "submit", "command",
 	}
 	for _, name := range onHandlers {
 		js.DefineEventHandler(htmlElementProto, name)
@@ -5114,6 +5193,23 @@ func (js *JS) postClickActivation(n *nodes.Node, event *goja.Object, changed boo
 		return
 	}
 	tag := strings.ToLower(n.Data())
+	if tag == "button" {
+		formAssoc := js.formOwner(n) != nil
+		typeAttr := strings.ToLower(strings.TrimSpace(n.Attr("type")))
+		validType := typeAttr == "submit" || typeAttr == "reset" || typeAttr == "button"
+		if (!formAssoc || (validType && typeAttr == "button")) && nodeConnectedToDocument(n) {
+			trusted := false
+			if tv := event.Get("isTrusted"); tv != nil && !goja.IsUndefined(tv) && !goja.IsNull(tv) {
+				trusted = tv.ToBoolean()
+			}
+			if js.dispatchInvokerCommand(n, trusted) {
+				return
+			}
+		}
+		if formAssoc && !validType {
+			return
+		}
+	}
 	typ := ""
 	if tag == "input" || tag == "button" {
 		typ = strings.ToLower(strings.TrimSpace(n.Attr("type")))
@@ -5127,7 +5223,7 @@ func (js *JS) postClickActivation(n *nodes.Node, event *goja.Object, changed boo
 	}
 	if tag == "button" && typ == "reset" || tag == "input" && typ == "reset" {
 		if form := js.formOwner(n); form != nil && js.isConnectedToDocument(form) {
-			js.resetForm(form)
+			js.requestFormReset(form)
 		}
 		return
 	}

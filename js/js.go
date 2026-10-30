@@ -104,6 +104,7 @@ type JS struct {
 	inputValues               map[*nodes.Node]string
 	checkedValues             map[*nodes.Node]bool
 	indeterminateValues       map[*nodes.Node]bool
+	modalDialogs              map[*nodes.Node]bool
 	activeObservers           []*goja.Object
 	mutationQueues            map[*goja.Object][]*goja.Object
 	observerTargets           map[*goja.Object][]observation

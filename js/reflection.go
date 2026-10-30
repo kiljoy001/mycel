@@ -116,6 +116,9 @@ func (js *JS) reflectGet(spec reflectSpec, call goja.FunctionCall) goja.Value {
 	if n == nil {
 		return goja.Undefined()
 	}
+	if spec.proto == "HTMLButtonElement" && spec.prop == "type" {
+		return vm.ToValue(buttonEffectiveType(n))
+	}
 	raw := n.Attr(spec.attr)
 	if spec.kind == refURL {
 		raw = toUSVString(js.stripURLChars(raw))

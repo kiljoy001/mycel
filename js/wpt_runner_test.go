@@ -743,6 +743,11 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 					__report_test(name, 0, ""); 
 				},
 				add_cleanup: function(f) { cleaners.push(f); },
+				get_signal: function() {
+					var c = new AbortController();
+					cleaners.push(function() { try { c.abort(); } catch(e) {} });
+					return c.signal;
+				},
 				unreached_func: function(msg) {
 					return function() {
 						throw new Error("Assertion failed: reached unreachable function: " + (msg || ""));
@@ -1018,6 +1023,11 @@ func runWPTWithOptions(t *testing.T, relPath string, query string, opts wptRunOp
 					});
 				},
 					add_cleanup: function(f) { cleaners.push(f); },
+					get_signal: function() {
+						var c = new AbortController();
+						cleaners.push(function() { try { c.abort(); } catch(e) {} });
+						return c.signal;
+					},
 					unreached_func: function(msg) {
 						return function() { throw new Error("Assertion failed: reached unreachable function: " + (msg || "")); };
 					},
@@ -1954,6 +1964,7 @@ const wptTestdriverVendorJS = `
     } else {
       ev = new MouseEvent(type, {bubbles: true, cancelable: cancelable, clientX: x, clientY: y, button: 0});
     }
+    ev._isTrusted = true;
     el.dispatchEvent(ev);
   }
   function passive(type, el) {
