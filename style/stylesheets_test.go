@@ -778,3 +778,17 @@ func TestVar(t *testing.T) {
 		t.Errorf("--main-bg: got %v, want red", got)
 	}
 }
+
+func TestMapLengthCalcVar(t *testing.T) {
+	m := Map{Declarations: map[string]Declaration{
+		"--gap":      {Prop: "--gap", Val: "10px"},
+		"margin-top": {Prop: "margin-top", Val: "calc(var(--gap) + 2px)"},
+	}}
+	f, unit, err := m.Length("margin-top")
+	if err != nil {
+		t.Fatalf("Length: %v", err)
+	}
+	if f != 12 || unit != "px" {
+		t.Fatalf("Length: got %v%s, want 12px", f, unit)
+	}
+}

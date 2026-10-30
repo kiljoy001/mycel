@@ -2920,6 +2920,9 @@ var reBcInput = regexp.MustCompile(`^[0-9\+\*\-\/\(\)\\.\s,a-z%]+$`)
 
 func calc(cs *Map, l string) (f float64, unit string, err error) {
 	if strings.Contains(l, "var(") {
+		if cs == nil {
+			return 0, "", fmt.Errorf("calc with variables requires a style context")
+		}
 		l = cs.ResolveVars(l)
 	}
 
@@ -4348,7 +4351,7 @@ func (cs Map) Length(propName string) (f float64, unit string, err error) {
 	if !ok {
 		return 0, "", fmt.Errorf("property doesn't exist")
 	}
-	return ParseLength(nil, d.Val)
+	return ParseLength(&cs, d.Val)
 }
 
 func extractLangSelector(sel string) (want, base string, ok bool) {
