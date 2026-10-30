@@ -4800,10 +4800,15 @@ func (js *JS) initHTMLElementPrototype(createProto func(string, *goja.Object) *g
 						}
 					}
 				}
-				if ref != nil && ref.ParentNode() == sel {
-					sel.InsertBefore(opt, ref)
+				var parent *nodes.Node = sel
+				if ref != nil && ref.ParentNode() != nil {
+					parent = ref.ParentNode()
+				}
+				js.checkPreInsertionValidity(parent, opt, ref, false, false)
+				if ref != nil && ref.ParentNode() == parent {
+					parent.InsertBefore(opt, ref)
 				} else {
-					sel.AppendChild(opt)
+					parent.AppendChild(opt)
 				}
 				js.updateSelectAfterInsertion(sel, opt)
 				js.markDirty()

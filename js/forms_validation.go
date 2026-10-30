@@ -146,6 +146,21 @@ func (js *JS) validityFor(n *nodes.Node) validityFlags {
 	} else if n.HasAttr("required") {
 		if tag == "input" && typ == "checkbox" {
 			v.valueMissing = !js.inputChecked(n)
+		} else if tag == "select" {
+			var selected *nodes.Node
+			for _, o := range selectOptionList(n) {
+				if js.optionSelectedness(o) {
+					selected = o
+					break
+				}
+			}
+			if selected == nil {
+				v.valueMissing = true
+			} else if js.selectPlaceholderOption(n) == selected {
+				v.valueMissing = true
+			} else {
+				v.valueMissing = false
+			}
 		} else {
 			v.valueMissing = strings.TrimSpace(value) == ""
 		}
@@ -537,7 +552,7 @@ func (js *JS) willValidate(n *nodes.Node) bool {
 	default:
 		return false
 	}
-	if n.HasAttr("readonly") {
+	if tag != "select" && n.HasAttr("readonly") {
 		return false
 	}
 	for cur := n; cur != nil; cur = cur.ParentNode() {
@@ -764,3 +779,27 @@ var (
 	reVSetDifference = regexp.MustCompile(`\[([^\[\]]*)--\[([^\[\]]*)\]\]`)
 	reVStringLiteral = regexp.MustCompile(`\[([^\[\]]*)\\q\{([^}]*)\}([^\[\]]*)\]`)
 )
+
+// selectPlaceholderOption returns the select's placeholder option, if any.
+func (js *JS) selectPlaceholderOption(sel *nodes.Node) *nodes.Node {
+	if sel == nil || sel.HasAttr("multiple") || selectHasDisplaySize(sel) {
+		return nil
+	}
+	for _, c := range sel.Children {
+		if c.Type() != html.ElementNode {
+			continue
+		}
+		if strings.EqualFold(c.Data(), "option") {
+			val := strings.TrimSpace(c.InnerText())
+			if c.HasAttr("value") {
+				val = c.Attr("value")
+			}
+			if val == "" {
+				return c
+			}
+			return nil
+		}
+		return nil
+	}
+	return nil
+}

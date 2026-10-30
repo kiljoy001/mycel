@@ -96,7 +96,7 @@ func (js *JS) optionSelectedness(opt *nodes.Node) bool {
 	if opt.HasAttr("selected") {
 		return true
 	}
-	if sel := nearestSelect(opt); sel != nil && !sel.HasAttr("multiple") {
+	if sel := nearestSelect(opt); sel != nil && !sel.HasAttr("multiple") && !selectHasDisplaySize(sel) {
 		explicit := false
 		for _, o := range selectOptionList(sel) {
 			if o.HasAttr("selected") {
@@ -144,6 +144,9 @@ func (js *JS) materializeSelect(sel *nodes.Node) {
 // selected the first option becomes selected, and when several options are
 // selected only the preferred (or first) one stays selected.
 func (js *JS) resetSelect(sel *nodes.Node, preferred *nodes.Node) {
+	if sel == nil {
+		return
+	}
 	opts := selectOptionList(sel)
 	if len(opts) == 0 {
 		return
@@ -155,6 +158,9 @@ func (js *JS) resetSelect(sel *nodes.Node, preferred *nodes.Node) {
 		}
 	}
 	if len(selected) == 0 {
+		if sel.HasAttr("multiple") || selectHasDisplaySize(sel) {
+			return
+		}
 		for _, opt := range opts {
 			if !opt.HasAttr("disabled") {
 				js.setOptionSelectedness(opt, true)
@@ -234,6 +240,7 @@ func (js *JS) updateSelectAfterRemoval(parent, child *nodes.Node, idx int) {
 				js.setOptionSelectedness(opt, false)
 			}
 		}
+		js.resetSelect(sel, nil)
 	}
 	js.resetSelect(sel, nil)
 }
@@ -440,4 +447,22 @@ func (js *JS) fireFullscreenChange() {
 		return
 	}
 	js.TriggerEvent(js.Document, "fullscreenchange")
+}
+
+func selectHasDisplaySize(sel *nodes.Node) bool {
+	if sel == nil {
+		return false
+	}
+	raw := strings.TrimSpace(sel.Attr("size"))
+	if raw == "" {
+		return false
+	}
+	n := 0
+	for _, r := range raw {
+		if r < '0' || r > '9' {
+			return false
+		}
+		n = n*10 + int(r-'0')
+	}
+	return n > 1
 }
