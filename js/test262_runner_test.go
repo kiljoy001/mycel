@@ -198,6 +198,13 @@ func t262ErrName(err error) string {
 				if n := o.Get("name"); n != nil && !goja.IsUndefined(n) && !goja.IsNull(n) {
 					return n.String()
 				}
+				// Test262Error (and other harness errors) do not set a `name`
+				// property; fall back to the constructor's name.
+				if c, ok := o.Get("constructor").(*goja.Object); ok {
+					if n := c.Get("name"); n != nil && !goja.IsUndefined(n) && !goja.IsNull(n) {
+						return n.String()
+					}
+				}
 			}
 			if s, ok := v.Export().(string); ok {
 				return s
