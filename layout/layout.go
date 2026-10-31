@@ -114,6 +114,8 @@ type Style struct {
 	WidthAuto, HeightAuto                                bool
 	MinWidth, MaxWidth, MinHeight, MaxHeight             float64
 	HasMinWidth, HasMaxWidth, HasMinHeight, HasMaxHeight bool
+	MinHeightPct, MaxHeightPct                           float64
+	MinHeightPctSet, MaxHeightPctSet                     bool
 	FontSize                                             float64
 	LineHeight                                           float64
 	TextAlign                                            string
@@ -624,10 +626,18 @@ func styleFor(n *nodes.Node) Style {
 	if v, ok := explicitLength(n, "max-width", 0); ok {
 		st.MaxWidth, st.HasMaxWidth = v, true
 	}
-	if v, ok := explicitLength(n, "min-height", 0); ok {
+	if raw := strings.ToLower(strings.TrimSpace(lengthValue(n, "min-height"))); strings.HasSuffix(raw, "%") {
+		if pct, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(raw, "%")), 64); err == nil {
+			st.MinHeightPct, st.MinHeightPctSet = pct/100, true
+		}
+	} else if v, ok := explicitLength(n, "min-height", 0); ok {
 		st.MinHeight, st.HasMinHeight = v, true
 	}
-	if v, ok := explicitLength(n, "max-height", 0); ok {
+	if raw := strings.ToLower(strings.TrimSpace(lengthValue(n, "max-height"))); strings.HasSuffix(raw, "%") {
+		if pct, err := strconv.ParseFloat(strings.TrimSpace(strings.TrimSuffix(raw, "%")), 64); err == nil {
+			st.MaxHeightPct, st.MaxHeightPctSet = pct/100, true
+		}
+	} else if v, ok := explicitLength(n, "max-height", 0); ok {
 		st.MaxHeight, st.HasMaxHeight = v, true
 	}
 	return st

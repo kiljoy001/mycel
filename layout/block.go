@@ -783,8 +783,18 @@ func (c *layoutContext) layoutBlock(b *Box, cbW, contentY float64) blockMetrics 
 			if b.Style.HasMinHeight && contentH < b.Style.MinHeight {
 				contentH = b.Style.MinHeight
 			}
+			if b.Style.MinHeightPctSet && c.cbHeight > 0 {
+				if h := b.Style.MinHeightPct * c.cbHeight; contentH < h {
+					contentH = h
+				}
+			}
 			if b.Style.HasMaxHeight && b.Style.MaxHeight > 0 && contentH > b.Style.MaxHeight {
 				contentH = b.Style.MaxHeight
+			}
+			if b.Style.MaxHeightPctSet && c.cbHeight > 0 {
+				if h := b.Style.MaxHeightPct * c.cbHeight; contentH > h {
+					contentH = h
+				}
 			}
 		}
 		if contentH < 0 {
@@ -975,8 +985,18 @@ func (c *layoutContext) layoutBlock(b *Box, cbW, contentY float64) blockMetrics 
 		if b.Style.HasMinHeight && contentH < b.Style.MinHeight {
 			contentH = b.Style.MinHeight
 		}
+		if b.Style.MinHeightPctSet && c.cbHeight > 0 {
+			if h := b.Style.MinHeightPct * c.cbHeight; contentH < h {
+				contentH = h
+			}
+		}
 		if b.Style.HasMaxHeight && b.Style.MaxHeight > 0 && contentH > b.Style.MaxHeight {
 			contentH = b.Style.MaxHeight
+		}
+		if b.Style.MaxHeightPctSet && c.cbHeight > 0 {
+			if h := b.Style.MaxHeightPct * c.cbHeight; contentH > h {
+				contentH = h
+			}
 		}
 	}
 	if bfcRoot {
