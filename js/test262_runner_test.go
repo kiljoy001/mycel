@@ -367,9 +367,6 @@ func (r *t262Runner) loadFile(h *t262Host, rel string) error {
 
 // unsupportedReason reports host capabilities that this runner cannot provide.
 func unsupportedReason(src string, meta test262Meta) string {
-	if meta.hasFlag("module") {
-		return "modules are not supported by goja"
-	}
 	switch {
 	case strings.Contains(src, "$262.createRealm"):
 		return "$262.createRealm is not supported"
@@ -407,6 +404,9 @@ func (r *t262Runner) runVariant(rel, src string, meta test262Meta, strict bool) 
 		}
 	}
 
+	if meta.hasFlag("module") {
+		return r.runModuleTest(rel, src, meta, vm)
+	}
 	code := src
 	if strict {
 		code = `"use strict";` + "\n" + code
@@ -853,4 +853,51 @@ func runTest262(t *testing.T, relPath string) {
 	if err != nil {
 		t.Fatalf("%s: %v", relPath, err)
 	}
+}
+
+// runModuleTest executes a test262 module test through goja's module system.
+func (r *t262Runner) runModuleTest(rel, src string, meta test262Meta, vm *goja.Runtime) (err error) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			if meta.NegativePhase != "" {
+				err = nil
+				return
+			}
+			err = fmt.Errorf("panic in goja: %v", rec)
+		}
+	}()
+	name := filepath.ToSlash(rel)
+	defined := map[string]bool{name: true}
+	vm.SetModuleLoader(func(spec, referrer string) (string, error) {
+		dir := filepath.Dir(referrer)
+		target := filepath.ToSlash(filepath.Clean(filepath.Join(dir, spec)))
+		path := filepath.Join(r.root, "test", filepath.FromSlash(target))
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return "", err
+		}
+		if !defined[target] {
+			defined[target] = true
+			if err := vm.DefineModule(target, string(data)); err != nil {
+				return "", err
+			}
+		}
+		return target, nil
+	})
+	if err := vm.DefineModule(name, src); err != nil {
+		if meta.NegativePhase != "" {
+			return nil
+		}
+		return fmt.Errorf("compile: %w", err)
+	}
+	if _, err := vm.ModuleNamespace(name); err != nil {
+		if meta.NegativePhase != "" {
+			return nil
+		}
+		return fmt.Errorf("evaluate: %w", err)
+	}
+	if meta.NegativePhase != "" {
+		return fmt.Errorf("expected %s, but module evaluation succeeded", meta.NegativeType)
+	}
+	return nil
 }
