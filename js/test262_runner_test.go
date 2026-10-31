@@ -265,9 +265,21 @@ func (h *t262Host) install() {
 		return goja.Undefined()
 	}
 	vm.Set("$DONE", doneFn)
-	vm.Set("require", func(call goja.FunctionCall) goja.Value {
-		panic(vm.NewTypeError("Failed to fetch dynamically imported module"))
-	})
+	// goja has no import() syntax. rewriteDynamicImport turns calls into this
+	// host hook, which models a failed module fetch (the common browser
+	// outcome for test262 specifiers).
+	if _, err := vm.RunString(`
+		globalThis.__mycelImport = function (specifier) {
+			try {
+				String(specifier);
+			} catch (e) {
+				return Promise.reject(e);
+			}
+			return Promise.reject(new TypeError("Failed to fetch dynamically imported module: " + specifier));
+		};
+	`); err != nil {
+		panic(err)
+	}
 
 	obj := vm.NewObject()
 	obj.Set("global", vm.GlobalObject())
@@ -395,7 +407,10 @@ func (r *t262Runner) runVariant(rel, src string, meta test262Meta, strict bool) 
 	// goja has no async generator syntax. Lower it with the same esbuild
 	// transform mycel uses for page scripts. Negative parse tests must keep
 	// their original source so SyntaxError expectations stay meaningful.
-	if meta.NegativePhase != "parse" && (needsAsyncLowering(code) || strings.Contains(code, "import(")) {
+	if meta.NegativePhase != "parse" && strings.Contains(code, "import(") {
+		code = rewriteDynamicImport(code)
+	}
+	if meta.NegativePhase != "parse" && needsAsyncLowering(code) {
 		if lowered, terr := transpileForGoja(code); terr == nil {
 			code = lowered
 		}
@@ -499,15 +514,6 @@ func transpileForGoja(code string) (string, error) {
 		Target: api.ES2017,
 		Loader: api.LoaderJS,
 	}
-	// goja has no dynamic import. Lower import(...) to a Promise-wrapped
-	// require call so the syntax is accepted; the host's require rejects the
-	// way a browser rejects an unloadable module.
-	if strings.Contains(code, "import(") {
-		// esbuild keeps import() for ES2017 targets; ES2015 + CommonJS lowers
-		// it to a Promise-wrapped require call.
-		opts.Target = api.ES2015
-		opts.Format = api.FormatCommonJS
-	}
 	res := api.Transform(code, opts)
 	if len(res.Errors) > 0 {
 		return "", fmt.Errorf("esbuild: %v", res.Errors[0].Text)
@@ -524,6 +530,92 @@ func needsAsyncLowering(src string) bool {
 		strings.Contains(src, "function *") ||
 		strings.Contains(src, "for await") ||
 		strings.Contains(src, "forawait")
+}
+
+// rewriteDynamicImport replaces the import() keyword with a host hook while
+// skipping strings and comments. goja's parser otherwise rejects the syntax.
+func rewriteDynamicImport(src string) string {
+	var b strings.Builder
+	isIdent := func(c byte) bool {
+		return c == '_' || c == '$' || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+	}
+	for i := 0; i < len(src); {
+		c := src[i]
+		switch c {
+		case '\'', '"':
+			quote := c
+			b.WriteByte(c)
+			i++
+			for i < len(src) {
+				b.WriteByte(src[i])
+				if src[i] == '\\' && i+1 < len(src) {
+					i++
+					b.WriteByte(src[i])
+					i++
+					continue
+				}
+				if src[i] == quote {
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		case '`':
+			b.WriteByte(c)
+			i++
+			for i < len(src) {
+				b.WriteByte(src[i])
+				if src[i] == '\\' && i+1 < len(src) {
+					i++
+					b.WriteByte(src[i])
+					i++
+					continue
+				}
+				if src[i] == '`' {
+					i++
+					break
+				}
+				i++
+			}
+			continue
+		case '/':
+			if i+1 < len(src) && src[i+1] == '/' {
+				end := strings.IndexByte(src[i:], '\n')
+				if end < 0 {
+					b.WriteString(src[i:])
+					return b.String()
+				}
+				b.WriteString(src[i : i+end])
+				i += end
+				continue
+			}
+			if i+1 < len(src) && src[i+1] == '*' {
+				end := strings.Index(src[i+2:], "*/")
+				if end < 0 {
+					b.WriteString(src[i:])
+					return b.String()
+				}
+				b.WriteString(src[i : i+2+end+2])
+				i += 2 + end + 2
+				continue
+			}
+		}
+		if c == 'i' && (i == 0 || !isIdent(src[i-1])) && strings.HasPrefix(src[i:], "import") && (i+6 == len(src) || !isIdent(src[i+6])) {
+			j := i + 6
+			for j < len(src) && (src[j] == ' ' || src[j] == '\t' || src[j] == '\n' || src[j] == '\r') {
+				j++
+			}
+			if j < len(src) && src[j] == '(' && (i == 0 || src[i-1] != '.') {
+				b.WriteString("globalThis.__mycelImport")
+				i += 6
+				continue
+			}
+		}
+		b.WriteByte(c)
+		i++
+	}
+	return b.String()
 }
 
 // failureKind normalizes an error into a stable signature for the summary.

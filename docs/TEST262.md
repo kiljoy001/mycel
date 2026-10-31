@@ -48,6 +48,12 @@ Promise-based helpers) before compiling. This mirrors mycel's own page-script
 pipeline and turns roughly 4,000 previously unparseable tests into executable
 ones. Negative parse tests are never lowered.
 
+goja also has no `import()` syntax. The runner rewrites the keyword to a host
+hook (`HostImportModuleDynamically`) that rejects the way a browser rejects an
+unloadable module, so syntax and rejection tests run. Tests that need to fetch
+and evaluate a real module fixture still fail (the host hook does not implement
+a module loader).
+
 ## Runtime polyfills
 
 goja does not ship the explicit-resource-management or keyed-promise APIs.
@@ -94,7 +100,7 @@ counted as skipped with an explicit reason:
 With a current test262 checkout and the default exclusions for `staging/`:
 
 ```
-pass=39552 fail=10566 skip=1451 total=51569
+pass=39720 fail=10398 skip=1451 total=51569
 ```
 
 Remaining failures are dominated by engine features that goja does not
