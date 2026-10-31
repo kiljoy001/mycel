@@ -34,7 +34,7 @@ require (
 
 require golang.org/x/crypto v0.53.0
 
-require github.com/dlclark/regexp2/v2 v2.11.0 // indirect
+require github.com/dlclark/regexp2/v2 v2.12.0 // indirect
 
 require (
 	github.com/Plan9-Archive/libauth v0.0.0-20180917063427-d1ca9e94969d
@@ -50,3 +50,5 @@ require (
 )
 
 replace github.com/psilva261/go-libtab v0.0.0 => /home/scott/Repo/go-libtab
+
+replace github.com/dop251/goja => github.com/kiljoy001/goja v0.0.0-20261031124934-f0dfdd168250
