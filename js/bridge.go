@@ -864,6 +864,9 @@ func (js *JS) setupBridge() {
 	window.Set("localStorage", js.createStorage(vm, js.localStorage))
 	window.Set("sessionStorage", js.createStorage(vm, js.sessionStorage))
 
+	// Runtime polyfills for built-ins goja does not implement yet.
+	installPolyfills(vm)
+
 	// Base64
 	window.Set("btoa", func(call goja.FunctionCall) goja.Value {
 		s := call.Argument(0).String()

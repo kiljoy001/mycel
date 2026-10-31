@@ -445,6 +445,11 @@ func (js *JS) wrapNode(n *nodes.Node) goja.Value {
 
 func (js *JS) wrapStaticNodeList(ns []*nodes.Node) *goja.Object {
 	vm := js.Runtime
+	if ns == nil {
+		// Exporting a nil typed slice can lose its type in goja; the NodeList
+		// length accessor relies on the concrete []*nodes.Node type.
+		ns = []*nodes.Node{}
+	}
 	obj := vm.NewObject()
 	obj.SetPrototype(js.protos["NodeList"])
 	obj.DefineDataProperty("__list", vm.ToValue(ns), goja.FLAG_TRUE, goja.FLAG_TRUE, goja.FLAG_FALSE)

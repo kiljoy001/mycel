@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/dop251/goja"
+	"github.com/evanw/esbuild/pkg/api"
 )
 
 const defaultTest262Root = "/home/scott/Repo/test262"
@@ -264,6 +265,9 @@ func (h *t262Host) install() {
 		return goja.Undefined()
 	}
 	vm.Set("$DONE", doneFn)
+	vm.Set("require", func(call goja.FunctionCall) goja.Value {
+		panic(vm.NewTypeError("Failed to fetch dynamically imported module"))
+	})
 
 	obj := vm.NewObject()
 	obj.Set("global", vm.GlobalObject())
@@ -299,6 +303,8 @@ func (h *t262Host) install() {
 	agent.Set("timeouts", timeouts)
 	obj.Set("agent", agent)
 	vm.Set("$262", obj)
+
+	installPolyfills(vm)
 }
 
 type t262Runner struct {
@@ -385,6 +391,14 @@ func (r *t262Runner) runVariant(rel, src string, meta test262Meta, strict bool) 
 	code := src
 	if strict {
 		code = `"use strict";` + "\n" + code
+	}
+	// goja has no async generator syntax. Lower it with the same esbuild
+	// transform mycel uses for page scripts. Negative parse tests must keep
+	// their original source so SyntaxError expectations stay meaningful.
+	if meta.NegativePhase != "parse" && (needsAsyncLowering(code) || strings.Contains(code, "import(")) {
+		if lowered, terr := transpileForGoja(code); terr == nil {
+			code = lowered
+		}
 	}
 	prog, err := goja.Compile(rel, code, strict)
 	if meta.NegativePhase == "parse" {
@@ -477,6 +491,55 @@ func loadTest262List(listPath string) ([]string, error) {
 	return out, nil
 }
 
+// transpileAsyncGenerators lowers async generators and for-await to ES2017
+// (esbuild emits Promise-based helper code that goja can execute). The ES2017
+// target keeps destructuring and other syntax goja already supports intact.
+func transpileForGoja(code string) (string, error) {
+	opts := api.TransformOptions{
+		Target: api.ES2017,
+		Loader: api.LoaderJS,
+	}
+	// goja has no dynamic import. Lower import(...) to a Promise-wrapped
+	// require call so the syntax is accepted; the host's require rejects the
+	// way a browser rejects an unloadable module.
+	if strings.Contains(code, "import(") {
+		// esbuild keeps import() for ES2017 targets; ES2015 + CommonJS lowers
+		// it to a Promise-wrapped require call.
+		opts.Target = api.ES2015
+		opts.Format = api.FormatCommonJS
+	}
+	res := api.Transform(code, opts)
+	if len(res.Errors) > 0 {
+		return "", fmt.Errorf("esbuild: %v", res.Errors[0].Text)
+	}
+	return string(res.Code), nil
+}
+
+// needsAsyncLowering reports whether the source uses syntax that goja cannot
+// parse but esbuild can lower (async generators and for-await loops).
+func needsAsyncLowering(src string) bool {
+	return strings.Contains(src, "async *") ||
+		strings.Contains(src, "async*") ||
+		strings.Contains(src, "function*") ||
+		strings.Contains(src, "function *") ||
+		strings.Contains(src, "for await") ||
+		strings.Contains(src, "forawait")
+}
+
+// failureKind normalizes an error into a stable signature for the summary.
+func failureKind(err error) string {
+	msg := err.Error()
+	if i := strings.Index(msg, " at "); i >= 0 {
+		msg = msg[:i]
+	}
+	msg = strings.TrimPrefix(msg, "sloppy: ")
+	msg = strings.TrimPrefix(msg, "strict: ")
+	if len(msg) > 90 {
+		msg = msg[:90]
+	}
+	return msg
+}
+
 func shardIndex(rel string, shard, total int) int {
 	// Stable FNV-1a so shards are reproducible across runs.
 	var h uint32 = 2166136261
@@ -528,6 +591,8 @@ func TestTest262Suite(t *testing.T) {
 	runner := &t262Runner{root: root, progs: make(map[string]*goja.Program)}
 	var ran, passed, failed, skipped, unsupported int
 	var failedNames []string
+	failureKinds := make(map[string]int)
+	failureExamples := make(map[string][]string)
 	type areaStat struct{ pass, fail, skip int }
 	areas := make(map[string]*areaStat)
 	areaOf := func(rel string) string {
@@ -588,6 +653,11 @@ func TestTest262Suite(t *testing.T) {
 		if err != nil {
 			area(rel).fail++
 			failed++
+			kind := failureKind(err)
+			failureKinds[kind]++
+			if len(failureExamples[kind]) < 3 {
+				failureExamples[kind] = append(failureExamples[kind], rel)
+			}
 			if len(failedNames) < 500 {
 				failedNames = append(failedNames, fmt.Sprintf("%s: %v", rel, err))
 			}
@@ -617,6 +687,20 @@ func TestTest262Suite(t *testing.T) {
 		a := areas[k]
 		if a.fail > 0 {
 			t.Logf("area %-48s pass=%-6d fail=%-6d skip=%d", k, a.pass, a.fail, a.skip)
+		}
+	}
+	kinds := make([]string, 0, len(failureKinds))
+	for k := range failureKinds {
+		kinds = append(kinds, k)
+	}
+	sort.Slice(kinds, func(i, j int) bool { return failureKinds[kinds[i]] > failureKinds[kinds[j]] })
+	for i, k := range kinds {
+		if i >= 15 {
+			break
+		}
+		t.Logf("failure %4d x %s", failureKinds[k], k)
+		for _, ex := range failureExamples[k] {
+			t.Logf("    e.g. %s", ex)
 		}
 	}
 	if failed > 200 {

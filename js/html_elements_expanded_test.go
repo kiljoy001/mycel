@@ -70,27 +70,40 @@ func TestHTMLSelectElementProperties(t *testing.T) {
 func TestHTMLTableElementProperties(t *testing.T) {
 	js := newExpandedTestJS(t)
 
-	js.Runtime.RunString(`
+	if _, err := js.Runtime.RunString(`
 		let table = document.createElement('table');
 		let row1 = table.insertRow(0);
 		let cell1 = row1.insertCell(0);
 		cell1.innerText = 'c1';
 		let cell2 = row1.insertCell(1);
 		cell2.innerText = 'c2';
-	`)
+	`); err != nil {
+		t.Fatalf("table setup failed: %v", err)
+	}
 
-	val, _ := js.Runtime.RunString("table.rows.length")
+	val, verr := js.Runtime.RunString("table.rows.length")
+	if verr != nil {
+		t.Fatalf("rows.length: %v", verr)
+	}
 	if val.ToInteger() != 1 {
 		t.Errorf("expected 1 row, got %v", val.ToInteger())
 	}
 
-	val, _ = js.Runtime.RunString("row1.cells.length")
+	val, verr = js.Runtime.RunString("row1.cells.length")
+	if verr != nil {
+		t.Fatalf("cells.length: %v", verr)
+	}
 	if val.ToInteger() != 2 {
 		t.Errorf("expected 2 cells, got %v", val.ToInteger())
 	}
 
-	js.Runtime.RunString("table.deleteRow(0);")
-	val, _ = js.Runtime.RunString("table.rows.length")
+	if _, err := js.Runtime.RunString("table.deleteRow(0);"); err != nil {
+		t.Fatalf("deleteRow: %v", err)
+	}
+	val, verr = js.Runtime.RunString("table.rows.length")
+	if verr != nil {
+		t.Fatalf("rows.length after delete: %v", verr)
+	}
 	if val.ToInteger() != 0 {
 		t.Errorf("expected 0 rows after delete")
 	}

@@ -40,6 +40,31 @@ Useful flags:
 | `-test262-verbose` | log PASS/SKIP lines and the start of each test |
 | `-test262-staging` | include non-normative `staging/` tests |
 
+## Script lowering
+
+goja cannot parse async generators or `for await` yet. When a positive test
+uses that syntax, the runner lowers it with esbuild (target ES2017, then
+Promise-based helpers) before compiling. This mirrors mycel's own page-script
+pipeline and turns roughly 4,000 previously unparseable tests into executable
+ones. Negative parse tests are never lowered.
+
+## Runtime polyfills
+
+goja does not ship the explicit-resource-management or keyed-promise APIs.
+Mycel installs spec-shaped JS polyfills in every realm (and the test262 host
+uses the same code):
+
+- `Symbol.dispose` / `Symbol.asyncDispose`
+- `SuppressedError`
+- `DisposableStack` / `AsyncDisposableStack` (including `move`, suppression
+  chains, and async disposal ordering)
+- `Iterator.prototype[Symbol.dispose]`
+- `Array.fromAsync`
+- `Promise.allKeyed` / `Promise.allSettledKeyed`
+
+`using`/`await using` declarations still require parser support, so those tests
+remain failing.
+
 ## What the runner implements
 
 - YAML frontmatter parsing: `includes`, `flags` (`onlyStrict`, `noStrict`,
@@ -64,6 +89,26 @@ counted as skipped with an explicit reason:
 - `$262.createRealm`
 - Annex B `IsHTMLDDA`
 
-The suite also reports failures for language features goja does not implement
-yet (for example Temporal, ECMA-402/Intl, async generators in class methods,
-and newer proposal built-ins). Those are real gaps rather than runner errors.
+## Baseline (October 2026)
+
+With a current test262 checkout and the default exclusions for `staging/`:
+
+```
+pass=39552 fail=10566 skip=1451 total=51569
+```
+
+Remaining failures are dominated by engine features that goja does not
+implement at all:
+
+| Failure | Count | Cause |
+| --- | --- | --- |
+| `Temporal is not defined` | 6102 | Temporal proposal not implemented |
+| `Intl is not defined` | 1134 (+ ECMA-402 suites) | no Intl implementation |
+| `SharedArrayBuffer is not defined` | 269 | no SharedArrayBuffer |
+| `ArrayBuffer.prototype.resize` | 258 | no resizable ArrayBuffers |
+| `f is not defined` | 148 | Annex B eval block scoping |
+| RegExp `v` flag / Unicode tables | ~300 | engine regexp data |
+| `Atomics is not defined` | 104 | no Atomics |
+| `ShadowRealm`, `WeakRef`, `FinalizationRegistry` | ~124 | host objects not implemented |
+
+These are real gaps rather than runner errors.
