@@ -867,7 +867,6 @@ func (r *t262Runner) runModuleTest(rel, src string, meta test262Meta, vm *goja.R
 		}
 	}()
 	name := filepath.ToSlash(rel)
-	defined := map[string]bool{name: true}
 	vm.SetModuleLoader(func(spec, referrer string) (string, error) {
 		dir := filepath.Dir(referrer)
 		target := filepath.ToSlash(filepath.Clean(filepath.Join(dir, spec)))
@@ -876,11 +875,8 @@ func (r *t262Runner) runModuleTest(rel, src string, meta test262Meta, vm *goja.R
 		if err != nil {
 			return "", err
 		}
-		if !defined[target] {
-			defined[target] = true
-			if err := vm.DefineModule(target, string(data)); err != nil {
-				return "", err
-			}
+		if err := vm.DefineModule(target, string(data)); err != nil {
+			return "", err
 		}
 		return target, nil
 	})
